@@ -1,0 +1,17 @@
+# S.N.T.N.L — systemd USER unit (no root, loopback-only, auth on).
+# Installed by packaging/install-desktop.sh into ~/.config/systemd/user/.
+[Unit]
+Description=S.N.T.N.L — Sentinel Neural Terminal
+After=default.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/ai-workspace/10-Projects/sntnl
+Environment=APP_PORT=7000
+# APP_BIND defaults to 127.0.0.1 in app.py; AUTH_ENABLED defaults to true.
+ExecStart=%h/ai-workspace/10-Projects/sntnl/.venv/bin/python app.py
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

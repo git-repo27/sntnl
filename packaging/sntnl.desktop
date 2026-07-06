@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=S.N.T.N.L
+GenericName=Sentinel Neural Terminal
+Comment=Local AI operating system HUD
+Exec=sh -c "$HOME/ai-workspace/10-Projects/sntnl/packaging/sntnl-launch.sh"
+Icon=sntnl
+Terminal=false
+Categories=Utility;Development;
+Keywords=ai;hud;sentinel;jarvis;
+StartupNotify=false
