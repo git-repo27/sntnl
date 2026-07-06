@@ -80,7 +80,18 @@ class STTService:
                     use_cuda = False
                 device = "cuda" if use_cuda else "cpu"
                 compute_type = "float16" if device == "cuda" else "int8"
-                self._whisper_model = WhisperModel(model_size, device=device, compute_type=compute_type)
+                # Prefer the local model cache with no network at all — the
+                # HF hub otherwise phones home for etag checks on every model
+                # load even when fully cached (observed live). Only fall back
+                # to a network download the first time the model is missing.
+                try:
+                    self._whisper_model = WhisperModel(
+                        model_size, device=device, compute_type=compute_type,
+                        local_files_only=True,
+                    )
+                except Exception:
+                    logger.info(f"Whisper model '{model_size}' not cached; downloading once")
+                    self._whisper_model = WhisperModel(model_size, device=device, compute_type=compute_type)
                 logger.info(f"faster-whisper model '{model_size}' loaded on {device}")
             except Exception as e:
                 logger.error(f"Failed to load whisper model: {e}")
