@@ -150,13 +150,8 @@ button:focus-visible {
   opacity: 0.28;
 }
 
-.hud-topbar,
-.hud-rail,
-#core-stage {
-  border: 1px solid var(--border);
-  background: linear-gradient(180deg, var(--panel-strong), var(--panel));
-  box-shadow: 0 20px 52px var(--shadow), inset 0 0 0 1px var(--sheen-faint);
-}
+/* Open HUD field — the topbar, rails and core sit directly on the dark
+   background (mockup fidelity), no panel chrome. */
 
 .hud-topbar {
   display: grid;
@@ -230,20 +225,17 @@ button:focus-visible {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 8px;
+  gap: 6px 22px;
 }
 
 .subsystem-pill {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  min-height: 26px;
-  padding: 4px 10px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
+  min-height: 22px;
   color: var(--text);
-  background: var(--shade);
-  font-size: 11px;
+  font-size: 10px;
+  letter-spacing: 0.08em;
   white-space: nowrap;
 }
 
@@ -253,17 +245,8 @@ button:focus-visible {
   animation: sntnl-soft-pulse 2.6s ease-in-out infinite;
 }
 
-.subsystem-pill.is-online {
-  border-color: rgba(121, 211, 138, 0.42);
-}
-
 .subsystem-pill.is-online [data-led] {
   color: var(--good);
-}
-
-.subsystem-pill.is-retry,
-.subsystem-pill.is-stale {
-  border-color: rgba(232, 179, 74, 0.42);
 }
 
 .subsystem-pill.is-retry [data-led],
@@ -272,7 +255,7 @@ button:focus-visible {
 }
 
 .subsystem-pill.is-down {
-  border-color: rgba(255, 109, 87, 0.48);
+  color: var(--danger);
 }
 
 .subsystem-pill.is-down [data-led] {
@@ -295,7 +278,9 @@ button:focus-visible {
   padding: 3px 12px;
   border-radius: 3px;
   color: var(--accent);
+  background: transparent;
   font-size: 11px;
+  letter-spacing: 0.08em;
 }
 
 .hud-clock {
@@ -407,37 +392,47 @@ button:focus-visible {
   font-size: 12px;
   font-weight: 600;
   font-variant-caps: all-small-caps;
+  letter-spacing: 0.14em;
+}
+
+.section-tag {
+  flex: 0 0 auto;
+  color: var(--text-dim);
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
 }
 
 .command-header {
-  align-items: flex-start;
+  align-items: center;
 }
 
 .command-header::after {
-  align-self: center;
+  display: none;
 }
 
 .command-header p {
-  flex: 0 0 auto;
-  max-width: 150px;
+  flex: 0 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   text-align: right;
+  font-size: 10px;
+  letter-spacing: 0.08em;
 }
 
 .vitals-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  grid-template-columns: 1fr;
+  gap: 12px;
 }
 
 .metric-card {
   position: relative;
-  min-height: 128px;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--panel-radius);
-  background:
-    linear-gradient(145deg, var(--sheen), transparent 45%),
-    var(--shade-solid);
+  min-height: 110px;
+  padding: 4px 0 10px;
   overflow: hidden;
 }
 
@@ -464,13 +459,13 @@ button:focus-visible {
   border: 1px solid var(--border);
   color: var(--warn);
   font-size: 9px;
-  background: var(--shade-solid);
+  letter-spacing: 0.1em;
 }
 
 .metric-value {
-  margin-top: 11px;
+  margin-top: 9px;
   color: var(--text-hi);
-  font-size: 31px;
+  font-size: 34px;
   line-height: 1;
   font-weight: 600;
 }
@@ -492,14 +487,10 @@ button:focus-visible {
 .sparkline {
   display: block;
   width: 100%;
-  height: 34px;
+  height: 28px;
   margin-top: 8px;
-  border: 1px solid var(--sheen);
-  background:
-    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px),
-    linear-gradient(0deg, var(--grid-line) 1px, transparent 1px);
-  background-size: 20px 16px;
-  opacity: 0.68;
+  border-bottom: 1px solid var(--hairline-strong);
+  opacity: 0.9;
 }
 
 .sparkline polyline {
@@ -524,8 +515,8 @@ button:focus-visible {
 .intel-list li,
 .document-row,
 .audio-row {
-  border: 1px solid var(--hairline-strong);
-  background: var(--shade-soft);
+  border: 0;
+  background: transparent;
 }
 
 .check-list li {
@@ -533,8 +524,8 @@ button:focus-visible {
   grid-template-columns: 18px 1fr;
   gap: 8px;
   align-items: center;
-  min-height: 34px;
-  padding: 7px 9px;
+  min-height: 30px;
+  padding: 5px 0;
   color: var(--text);
   font-size: 12px;
 }
@@ -578,8 +569,8 @@ button:focus-visible {
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 10px;
   align-items: center;
-  min-height: 32px;
-  padding: 7px 9px;
+  min-height: 28px;
+  padding: 5px 0;
   font-size: 12px;
 }
 
@@ -608,9 +599,7 @@ button:focus-visible {
   overflow: hidden;
   background:
     radial-gradient(circle at 50% 42%, var(--accent-soft), transparent 31%),
-    radial-gradient(circle at 50% 48%, var(--sheen-strong), transparent 12%),
-    linear-gradient(180deg, var(--shade-weak), var(--shade-deep)),
-    var(--panel);
+    radial-gradient(circle at 50% 48%, var(--sheen-strong), transparent 12%);
 }
 
 #core-stage::before,
@@ -762,29 +751,27 @@ button:focus-visible {
   left: max(18px, 18%);
   z-index: 4;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 16px;
-  align-items: center;
+  gap: 7px;
+  justify-items: center;
   min-height: 46px;
   padding: 9px 15px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--panel-radius);
-  background: var(--shade-strong);
-  backdrop-filter: blur(10px);
+  text-align: center;
 }
 
 .primary-directive span {
   color: var(--text-lo);
   font-size: 10px;
+  letter-spacing: 0.28em;
 }
 
 .primary-directive strong {
   min-width: 0;
   color: var(--text-hi);
-  font-size: 18px;
+  font-size: 26px;
   font-weight: 600;
+  letter-spacing: 0.14em;
   overflow-wrap: anywhere;
-  text-align: right;
+  text-shadow: 0 0 24px var(--accent-glow);
 }
 
 .term-dock {
@@ -942,12 +929,12 @@ button:focus-visible {
 .intent-button {
   min-height: var(--control-height);
   padding: 7px 9px;
+  border-color: transparent;
   border-radius: 4px;
   color: var(--text);
-  background:
-    linear-gradient(145deg, var(--sheen-soft), transparent),
-    var(--shade);
+  background: transparent;
   font-size: 11px;
+  letter-spacing: 0.08em;
   text-align: left;
 }
 
@@ -962,26 +949,26 @@ button:focus-visible {
 
 .waveform-placeholder {
   height: 38px;
-  margin-bottom: 11px;
-  border-top: 1px dashed var(--border-strong);
-  border-bottom: 1px dashed var(--hairline-strong);
+  margin-bottom: 8px;
   background:
-    linear-gradient(90deg, transparent 0 6%, var(--accent-line) 6% 7%, transparent 7% 14%, var(--accent-line) 14% 15%, transparent 15% 25%, var(--accent-line) 25% 26%, transparent 26% 100%);
-  opacity: 0.7;
+    repeating-linear-gradient(90deg, var(--accent-line) 0 9px, transparent 9px 16px)
+    50% 50% / 100% 1px no-repeat;
+  opacity: 0.75;
 }
 
 .audio-row {
   display: flex;
   justify-content: space-between;
   gap: 10px;
-  min-height: 30px;
-  padding: 7px 9px;
+  min-height: 26px;
+  padding: 5px 0;
   color: var(--text-lo);
   font-size: 10px;
+  letter-spacing: 0.08em;
 }
 
 .audio-row + .audio-row {
-  margin-top: 7px;
+  margin-top: 3px;
 }
 
 .audio-row span:last-child {
