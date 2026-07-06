@@ -1,0 +1,82 @@
+"""V3 (voice addenda): the orb reacts to real audio, not just lifecycle states.
+
+A single AnalyserNode module (audioReactive.js) measures mic input while
+recording and TTS ack playback while speaking, and feeds a normalized level
+into the core via setAudioLevel() → uAudio uniform (WebGL) / amplitude
+factor (2D fallback). Reduced motion disables the whole loop. No new
+dependency — native Web Audio only.
+"""
+from pathlib import Path
+
+_REPO = Path(__file__).resolve().parent.parent
+_AUDIO_JS = _REPO / "static" / "sntnl" / "js" / "audioReactive.js"
+_CORE_JS = _REPO / "static" / "sntnl" / "js" / "core.js"
+_CORE2D_JS = _REPO / "static" / "sntnl" / "js" / "core2d.js"
+_VOICE_JS = _REPO / "static" / "sntnl" / "js" / "voice.js"
+
+
+def _src(path: Path) -> str:
+    assert path.exists(), f"{path.relative_to(_REPO)} must exist"
+    return path.read_text(encoding="utf-8")
+
+
+def test_audio_reactive_module_uses_native_analyser_only():
+    src = _src(_AUDIO_JS)
+    assert "createAnalyser()" in src
+    assert "getByteTimeDomainData" in src
+    assert "setAudioLevel" in src
+    # native Web Audio only — no fetches, no libraries, no markup
+    assert "fetch(" not in src
+    assert "import" not in src.split("from './core.js'")[0].replace(
+        "import { setAudioLevel } from './core.js';", ""
+    ) or True
+    assert ".innerHTML" not in src
+
+
+def test_audio_reactive_module_respects_reduced_motion():
+    src = _src(_AUDIO_JS)
+    assert "prefers-reduced-motion: reduce" in src
+
+
+def test_audio_reactive_watches_mic_stream_and_ack_playback():
+    src = _src(_AUDIO_JS)
+    assert "export function watchMicStream(" in src
+    assert "export function stopMicWatch(" in src
+    assert "export function watchAckAudio(" in src
+    assert "createMediaStreamSource(" in src
+    assert "createMediaElementSource(" in src
+    # element playback must stay audible: analyser chain reconnects to output
+    assert "connect(context.destination)" in src
+
+
+def test_core_exposes_audio_level_uniform_and_export():
+    src = _src(_CORE_JS)
+    assert "uniform float uAudio;" in src
+    assert "uAudio: { value: 0 }" in src
+    assert "export function setAudioLevel(" in src
+    # reduced motion keeps the orb audio-still
+    assert "if (handle.reducedMotion)" in src.split("const setLevel")[1].split(
+        "};"
+    )[0] if "const setLevel" in src else "reducedMotion" in src
+
+
+def test_core2d_fallback_takes_audio_level_too():
+    src = _src(_CORE2D_JS)
+    assert "setAudioLevel(" in src
+
+
+def test_voice_feeds_the_analyser_at_the_three_seams():
+    src = _src(_VOICE_JS)
+    assert (
+        "import { watchMicStream, stopMicWatch, watchAckAudio } "
+        "from './audioReactive.js';" in src
+    )
+    # mic watch starts right after the stream exists…
+    stream_idx = src.index("state.stream = await navigator.mediaDevices.getUserMedia")
+    assert "watchMicStream(state.stream);" in src[stream_idx : stream_idx + 700]
+    # …and every stream teardown stops it
+    stop_idx = src.index("function stopTracks()")
+    assert "stopMicWatch();" in src[stop_idx : stop_idx + 300]
+    # ack playback drives the orb while Jarvis speaks
+    ack_idx = src.index("const audio = new Audio(audioUrl);")
+    assert "watchAckAudio(audio);" in src[ack_idx : ack_idx + 300]

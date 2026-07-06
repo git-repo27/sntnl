@@ -32,6 +32,7 @@ uniform float uState;
 uniform float uStateBlend;
 uniform float uPixelRatio;
 uniform float uPulse;
+uniform float uAudio;
 
 varying float vPulse;
 varying float vSeed;
@@ -71,7 +72,10 @@ void main() {
   float tighten = 1.0 - mix(0.0, 0.34, wListening) - mix(0.0, 0.20, wExecuting);
 
   vec3 dir = normalize(pos);
-  float radial = length(pos) * tighten * breathe * mix(1.0, listeningPulse, wListening);
+  // Live audio (mic while listening, TTS while speaking) breathes the shell
+  // outward per-particle so loud moments visibly swell the orb.
+  float audioSwell = 1.0 + uAudio * (0.10 + 0.05 * hash(aSeed * 3.1));
+  float radial = length(pos) * tighten * breathe * audioSwell * mix(1.0, listeningPulse, wListening);
   vec3 displaced = dir * radial;
 
   displaced += dir * turbulence;
@@ -88,7 +92,7 @@ void main() {
   float depth = clamp(-mv.z, 1.1, 10.0);
   float size = mix(1.8, 9.0, 1.0 / depth);
   float stateSize = mix(1.0, 1.45, wListening + wExecuting * 0.6);
-  gl_PointSize = clamp(size * uPixelRatio * stateSize * (1.0 + 0.3 * wThinking), 1.6, 12.0);
+  gl_PointSize = clamp(size * uPixelRatio * stateSize * (1.0 + 0.3 * wThinking) * (1.0 + 0.35 * uAudio), 1.6, 12.0);
 
   vSeed = aSeed;
   vPulse = convergence;
@@ -102,6 +106,7 @@ uniform vec3 uAccent;
 uniform float uState;
 uniform float uStateBlend;
 uniform float uPulse;
+uniform float uAudio;
 
 varying float vSeed;
 varying float vPulse;
@@ -122,7 +127,7 @@ void main() {
   float flicker = 0.85 + 0.15 * sin((vSeed * 37.0) + (dist * 26.0));
 
   float pulseGlow = (1.0 - uStateBlend) * 0.55 + vPulse * 1.5;
-  float bright = 0.35 + (0.6 * wThinking) + (1.3 * wExecuting) + pulseGlow;
+  float bright = 0.35 + (0.6 * wThinking) + (1.3 * wExecuting) + pulseGlow + (0.5 * uAudio);
   float breathe = 0.22 + 0.18 * wListening;
 
   vec3 color = mix(uAccent, vec3(1.0), 0.16 * wThinking + 0.2 * wExecuting + 0.08 * pulseGlow);
@@ -249,7 +254,8 @@ function createCoreMaterial(pixelRatio, accent) {
       uStateBlend: { value: 1 },
       uAccent: { value: new Vector3(...accent) },
       uPixelRatio: { value: pixelRatio },
-      uPulse: { value: 0 }
+      uPulse: { value: 0 },
+      uAudio: { value: 0 }
     },
     vertexShader: VERTEX_SHADER,
     fragmentShader: FRAGMENT_SHADER,
@@ -380,6 +386,22 @@ function createCore(canvas) {
     handle.pulseActive = true;
   };
 
+  let audioTarget = 0;
+
+  const setLevel = (level) => {
+    if (handle.disposed) {
+      return false;
+    }
+    if (handle.reducedMotion) {
+      // Stillness was requested: the orb must not move with sound.
+      audioTarget = 0;
+      material.uniforms.uAudio.value = 0;
+      return false;
+    }
+    audioTarget = clampTo01(Number(level) || 0);
+    return true;
+  };
+
   const pulse = () => {
     triggerPulse();
     renderIfStatic();
@@ -435,6 +457,11 @@ function createCore(canvas) {
     material.uniforms.uTime.value = time * 0.001;
     updateStateUniforms(time);
     updatePulse(time);
+
+    // Fast attack, slow release — speech feels immediate, silence eases off.
+    const current = material.uniforms.uAudio.value;
+    const rate = audioTarget > current ? 0.5 : 0.12;
+    material.uniforms.uAudio.value = current + (audioTarget - current) * rate;
 
     points.rotation.y = time * 0.00006 * (1.0 + (material.uniforms.uState.value / 2));
     points.rotation.x = Math.sin(time * 0.00003) * 0.2;
@@ -565,6 +592,7 @@ function createCore(canvas) {
     renderer,
     setCoreState: setState,
     pulse,
+    setAudioLevel: setLevel,
     setAccentFromCSS: setAccent,
     destroyCore: destroy,
     setReducedMotion,
@@ -581,6 +609,7 @@ function normalizeHandle(api) {
     mode: api.mode || 'webgl',
     setCoreState: api.setCoreState,
     pulse: api.pulse,
+    setAudioLevel: api.setAudioLevel,
     setAccentFromCSS: api.setAccentFromCSS,
     destroyCore: api.destroyCore
   };
@@ -620,6 +649,13 @@ export function pulse() {
     return false;
   }
   return activeHandle.pulse();
+}
+
+export function setAudioLevel(level) {
+  if (!activeHandle || typeof activeHandle.setAudioLevel !== 'function') {
+    return false;
+  }
+  return activeHandle.setAudioLevel(level);
 }
 
 export function setAccentFromCSS() {

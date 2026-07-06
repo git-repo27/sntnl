@@ -61,6 +61,8 @@ export function create2DCore(canvas) {
   let lastFrameAt = 0;
   let reducedMotion = false;
   let disposed = false;
+  let audioLevel = 0;
+  let audioShown = 0;
 
   const cloud = buildCloud(PARTICLES);
 
@@ -84,7 +86,10 @@ export function create2DCore(canvas) {
 
     const cx = width / 2;
     const cy = height / 2;
-    const base = Math.min(width, height) * 0.3 * params.radius;
+    // Amplitude-only audio reactivity in the software core: swell the cloud
+    // with live sound (fast attack, slow release), nothing per-particle.
+    audioShown += (audioLevel - audioShown) * (audioLevel > audioShown ? 0.5 : 0.12);
+    const base = Math.min(width, height) * 0.3 * params.radius * (1 + 0.12 * audioShown);
     const pulseAge = pulseStartedAt ? now - pulseStartedAt : Infinity;
     const pulsing = pulseAge < PULSE_MS;
 
@@ -203,6 +208,14 @@ export function create2DCore(canvas) {
       if (reducedMotion) {
         startOrRedraw();
       }
+      return true;
+    },
+    setAudioLevel(level) {
+      if (disposed || reducedMotion) {
+        audioLevel = 0;
+        return false;
+      }
+      audioLevel = Math.max(0, Math.min(1, Number(level) || 0));
       return true;
     },
     pulse() {

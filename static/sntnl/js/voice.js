@@ -6,6 +6,7 @@
 // the local server's local whisper; dictated notes persist only when requested.
 
 import { pulse, setCoreState } from './core.js';
+import { watchMicStream, stopMicWatch, watchAckAudio } from './audioReactive.js';
 import { executeVoiceCommand, matchVoiceCommand } from './voiceCommands.js';
 
 const STATS_URL = '/api/stt/stats';
@@ -117,6 +118,7 @@ async function speakAck(phrase) {
     const audioBlob = await response.blob();
     const audioUrl = URL.createObjectURL(audioBlob);
     const audio = new Audio(audioUrl);
+    watchAckAudio(audio);
     const revoke = () => URL.revokeObjectURL(audioUrl);
     audio.addEventListener('ended', revoke, { once: true });
     audio.addEventListener('error', revoke, { once: true });
@@ -371,6 +373,7 @@ function confirmMatched() {
 }
 
 function stopTracks() {
+  stopMicWatch();
   if (state.stream) {
     for (const track of state.stream.getTracks()) track.stop();
     state.stream = null;
@@ -409,6 +412,7 @@ async function startRecording() {
     stopTracks();
     return;
   }
+  watchMicStream(state.stream);
   state.chunks = [];
   state.recorder = new MediaRecorder(state.stream);
   state.recorder.addEventListener('dataavailable', (event) => {
