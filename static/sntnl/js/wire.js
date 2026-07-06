@@ -1,0 +1,532 @@
+import {
+  startState,
+  subscribe
+} from './state.js';
+
+import {
+  destroyCore,
+  initCore,
+  pulse,
+  setAccentFromCSS,
+  setCoreState
+} from './core.js';
+
+const DOT = '\u00b7';
+const MAX_AI_WIRE = 20;
+const MAX_READOUT = 50;
+const MAX_SPARK_POINTS = 36;
+const RUNNER_STALE_MS = 15000;
+const EXECUTING_MS = 760;
+
+const relativeFormatter = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+const timeFormatter = new Intl.DateTimeFormat(undefined, {
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit'
+});
+
+const refs = {
+  vitalSystem: document.getElementById('vital-system'),
+  vitalAgent: document.getElementById('vital-ai-window'),
+  vitalJobs: document.getElementById('vital-jobs'),
+  directivesList: document.getElementById('directives-list'),
+  documentsList: document.getElementById('documents-list'),
+  aiWireList: document.querySelector('#ai-wire .intel-list'),
+  deckStatus: document.getElementById('deck-status'),
+  termReadout: document.getElementById('term-readout'),
+  termDock: document.getElementById('term-dock'),
+  themeToggle: document.getElementById('theme-toggle'),
+  coreCanvas: document.getElementById('core-canvas'),
+  pills: {
+    core: document.getElementById('pill-core'),
+    link: document.getElementById('pill-link'),
+    runner: document.getElementById('pill-runner'),
+    alive: document.getElementById('pill-alive')
+  }
+};
+
+const state = {
+  snapshotSeen: false,
+  jobs: null,
+  agent: { active_sessions: [], statuses: {} },
+  previousJobs: new Map(),
+  previousAgentStatuses: new Map(),
+  seenAgentSessions: new Set(),
+  aiWire: [],
+  readout: [],
+  jobsSpark: [],
+  agentSpark: [],
+  lastHeartbeatAt: 0,
+  linkStatus: 'retry',
+  coreReady: false,
+  coreInitError: false,
+  coreTimer: 0,
+  tasks: [],
+  documents: []
+};
+
+function metric(card) {
+  if (!card) return {};
+  return {
+    value: card.querySelector('.metric-value'),
+    delta: card.querySelector('.metric-delta'),
+    sparkline: card.querySelector('.sparkline')
+  };
+}
+
+function setText(node, value) {
+  if (node) {
+    node.textContent = value;
+  }
+}
+
+function parseDate(value) {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return null;
+  }
+  return date;
+}
+
+function relativeTime(value) {
+  const date = parseDate(value);
+  if (!date) return 'pending';
+  const seconds = Math.round((date.getTime() - Date.now()) / 1000);
+  const abs = Math.abs(seconds);
+  if (abs < 60) return relativeFormatter.format(seconds, 'second');
+  const minutes = Math.round(seconds / 60);
+  if (Math.abs(minutes) < 60) return relativeFormatter.format(minutes, 'minute');
+  const hours = Math.round(minutes / 60);
+  if (Math.abs(hours) < 24) return relativeFormatter.format(hours, 'hour');
+  const days = Math.round(hours / 24);
+  return relativeFormatter.format(days, 'day');
+}
+
+function formatDuration(seconds) {
+  const total = Math.max(0, Number(seconds) || 0);
+  const days = Math.floor(total / 86400);
+  const hours = Math.floor((total % 86400) / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  if (days > 0) return `${days}D ${hours}H`;
+  if (hours > 0) return `${hours}H ${minutes}M`;
+  return `${minutes}M`;
+}
+
+function twoDigits(value) {
+  return String(Math.max(0, Number(value) || 0)).padStart(2, '0');
+}
+
+function terminalStatus(status) {
+  return ['done', 'failed', 'error', 'stopped', 'completed'].includes(String(status || '').toLowerCase());
+}
+
+function activeStatus(status) {
+  return String(status || '').toLowerCase() === 'running';
+}
+
+function setPill(name, label, className) {
+  const pill = refs.pills[name];
+  if (!pill) return;
+  pill.classList.remove('is-online', 'is-retry', 'is-down', 'is-stale');
+  pill.classList.add(className);
+  const led = pill.querySelector('[data-led]');
+  pill.textContent = '';
+  if (led) {
+    pill.appendChild(led);
+    pill.append(` ${label}`);
+  } else {
+    pill.textContent = label;
+  }
+}
+
+function renderSparkline(svg, values) {
+  if (!svg) return;
+  svg.replaceChildren();
+  if (!values.length) return;
+  const width = 120;
+  const height = 32;
+  const max = Math.max(1, ...values);
+  const min = Math.min(0, ...values);
+  const span = Math.max(1, max - min);
+  const points = values.map((value, index) => {
+    const x = values.length === 1 ? width : (index / (values.length - 1)) * width;
+    const y = height - (((value - min) / span) * (height - 4)) - 2;
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  });
+  const polyline = document.createElementNS(svg.namespaceURI, 'polyline');
+  polyline.setAttribute('points', points.join(' '));
+  svg.appendChild(polyline);
+}
+
+function appendSpark(buffer, value, svg) {
+  buffer.push(Math.max(0, Number(value) || 0));
+  while (buffer.length > MAX_SPARK_POINTS) {
+    buffer.shift();
+  }
+  renderSparkline(svg, buffer);
+}
+
+function renderSystem(uptimeS) {
+  const { value, delta } = metric(refs.vitalSystem);
+  setText(value, 'STBY');
+  if (Number.isFinite(Number(uptimeS))) {
+    setText(delta, `UP ${formatDuration(Number(uptimeS))}`);
+    setPill('alive', `ALIVE ${DOT} ONLINE`, 'is-online');
+  } else {
+    setText(delta, 'UPTIME --');
+    setPill('alive', `ALIVE ${DOT} BOOT`, 'is-stale');
+  }
+}
+
+function completedJobsFromRecent(jobs) {
+  const recent = Array.isArray(jobs?.recent) ? jobs.recent : [];
+  const cutoff = Date.now() - 86400000;
+  return recent.filter((job) => {
+    if (!terminalStatus(job.status)) return false;
+    const ended = parseDate(job.ended_at);
+    return ended && ended.getTime() >= cutoff;
+  }).length;
+}
+
+function jobLabel(job) {
+  const id = job.id ? String(job.id).slice(0, 8) : 'job';
+  const command = (job.command || '').trim();
+  if (command) {
+    return `JOB ${id} ${job.status || 'done'}: ${command.slice(0, 54)}`;
+  }
+  return `JOB ${id} ${job.status || 'done'}`;
+}
+
+function addAiWire(label, when) {
+  state.aiWire.unshift({
+    label,
+    when: when || new Date().toISOString()
+  });
+  state.aiWire = state.aiWire.slice(0, MAX_AI_WIRE);
+  renderAiWire();
+}
+
+function trackJobCompletions(jobs) {
+  const nextJobs = new Map();
+  for (const job of Array.isArray(jobs?.recent) ? jobs.recent : []) {
+    if (!job.id) continue;
+    const previous = state.previousJobs.get(job.id);
+    if (previous && !terminalStatus(previous.status) && terminalStatus(job.status)) {
+      addAiWire(jobLabel(job), job.ended_at);
+    }
+    nextJobs.set(job.id, job);
+  }
+  state.previousJobs = nextJobs;
+}
+
+function renderJobs(jobs, options = {}) {
+  state.jobs = jobs || { active: 0, queued: 0, recent: [] };
+  if (!options.initial) {
+    trackJobCompletions(state.jobs);
+  } else {
+    state.previousJobs = new Map(
+      (Array.isArray(state.jobs.recent) ? state.jobs.recent : [])
+        .filter((job) => job.id)
+        .map((job) => [job.id, job])
+    );
+  }
+
+  const { value, delta, sparkline } = metric(refs.vitalJobs);
+  const active = Number(state.jobs.active) || 0;
+  const queued = Number(state.jobs.queued) || 0;
+  const completed24h = Number.isFinite(Number(state.jobs.completed_24h))
+    ? Number(state.jobs.completed_24h)
+    : completedJobsFromRecent(state.jobs);
+
+  setText(value, twoDigits(completed24h));
+  setText(delta, `${active} ACTIVE ${DOT} ${queued} QUEUED`);
+  appendSpark(state.jobsSpark, active + queued, sparkline);
+  renderDeckStatus();
+}
+
+function renderAgentVital() {
+  const { value, delta, sparkline } = metric(refs.vitalAgent);
+  const active = Array.isArray(state.agent.active_sessions)
+    ? state.agent.active_sessions.length
+    : 0;
+  setText(value, `${active}/${state.seenAgentSessions.size}`);
+  setText(delta, `${active} ACTIVE ${DOT} SINCE LOAD`);
+  appendSpark(state.agentSpark, active, sparkline);
+}
+
+function agentLabel(sessionId, status) {
+  return `AGENT ${String(sessionId).slice(0, 8)} ${String(status || 'done').toUpperCase()}`;
+}
+
+function triggerCoreCompletion() {
+  window.clearTimeout(state.coreTimer);
+  pulse();
+  setCoreState('executing');
+  state.coreTimer = window.setTimeout(() => {
+    if (state.linkStatus !== 'online') {
+      setCoreState('idle');
+      return;
+    }
+    const active = Array.isArray(state.agent.active_sessions)
+      ? state.agent.active_sessions.length
+      : 0;
+    setCoreState(active > 0 ? 'thinking' : 'idle');
+  }, EXECUTING_MS);
+}
+
+function updateCoreForAgent(completed) {
+  if (state.linkStatus !== 'online') {
+    setCoreState('idle');
+    return;
+  }
+  const active = Array.isArray(state.agent.active_sessions)
+    ? state.agent.active_sessions.length
+    : 0;
+  if (completed) {
+    triggerCoreCompletion();
+    return;
+  }
+  setCoreState(active > 0 ? 'thinking' : 'idle');
+}
+
+function renderAgent(agent, options = {}) {
+  state.agent = agent || { active_sessions: [], statuses: {} };
+  const statuses = state.agent.statuses || {};
+  let completed = false;
+
+  for (const [sessionId, status] of Object.entries(statuses)) {
+    state.seenAgentSessions.add(sessionId);
+    const previous = state.previousAgentStatuses.get(sessionId);
+    if (!options.initial && previous && activeStatus(previous) && terminalStatus(status)) {
+      addAiWire(agentLabel(sessionId, status), new Date().toISOString());
+      completed = true;
+    }
+  }
+
+  state.previousAgentStatuses = new Map(Object.entries(statuses));
+  renderAgentVital();
+  renderDeckStatus();
+  updateCoreForAgent(completed);
+}
+
+function renderDeckStatus() {
+  const activeJobs = Number(state.jobs?.active) || 0;
+  const queued = Number(state.jobs?.queued) || 0;
+  const activeAgents = Array.isArray(state.agent?.active_sessions)
+    ? state.agent.active_sessions.length
+    : 0;
+  const activeTotal = activeJobs + activeAgents;
+  const mode = activeTotal > 0 ? 'ACTIVE' : 'IDLE';
+  setText(refs.deckStatus, `${mode} ${DOT} ${activeTotal} ACTIVE ${DOT} ${queued} QUEUED`);
+}
+
+function clearNode(node) {
+  if (node) {
+    node.replaceChildren();
+  }
+}
+
+function renderEmptyList(container, text, className = '') {
+  if (!container) return;
+  const item = document.createElement('li');
+  if (className) item.className = className;
+  item.textContent = text;
+  container.appendChild(item);
+}
+
+function renderTasks(tasks) {
+  clearNode(refs.directivesList);
+  const rows = Array.isArray(tasks) ? tasks : [];
+  if (!rows.length) {
+    renderEmptyList(refs.directivesList, 'No scheduled directives.');
+    return;
+  }
+  for (const task of rows) {
+    const item = document.createElement('li');
+    const mark = document.createElement('span');
+    mark.className = 'check-mark';
+    mark.setAttribute('aria-hidden', 'true');
+    const copy = document.createElement('span');
+    const title = document.createElement('strong');
+    title.textContent = task.name || 'Untitled Task';
+    const meta = document.createElement('small');
+    const status = String(task.status || 'unknown').toUpperCase();
+    meta.textContent = `${status} ${DOT} ${task.next_run ? relativeTime(task.next_run) : 'no run scheduled'}`;
+    copy.append(title, meta);
+    item.append(mark, copy);
+    refs.directivesList.appendChild(item);
+  }
+}
+
+function renderDocuments(documents) {
+  clearNode(refs.documentsList);
+  const rows = Array.isArray(documents) ? documents : [];
+  if (!rows.length) {
+    const row = document.createElement('div');
+    row.className = 'document-row';
+    const title = document.createElement('span');
+    title.textContent = 'No recent documents';
+    const time = document.createElement('time');
+    time.textContent = '--';
+    row.append(title, time);
+    refs.documentsList?.appendChild(row);
+    return;
+  }
+  for (const doc of rows) {
+    const row = document.createElement('div');
+    row.className = 'document-row';
+    const title = document.createElement('span');
+    title.textContent = doc.title || 'Untitled';
+    const time = document.createElement('time');
+    if (doc.updated) {
+      time.dateTime = doc.updated;
+    }
+    time.textContent = relativeTime(doc.updated);
+    row.append(title, time);
+    refs.documentsList?.appendChild(row);
+  }
+}
+
+function renderAiWire() {
+  clearNode(refs.aiWireList);
+  if (!state.aiWire.length) {
+    renderEmptyList(refs.aiWireList, 'No completions observed.');
+    return;
+  }
+  for (const entry of state.aiWire) {
+    const item = document.createElement('li');
+    const label = document.createElement('span');
+    label.textContent = entry.label;
+    const time = document.createElement('time');
+    time.dateTime = entry.when;
+    time.textContent = relativeTime(entry.when);
+    item.append(label, time);
+    refs.aiWireList?.appendChild(item);
+  }
+}
+
+function renderReadout() {
+  clearNode(refs.termReadout);
+  for (const entry of state.readout) {
+    const line = document.createElement('div');
+    line.className = 'term-readout-line';
+    const at = document.createElement('time');
+    at.dateTime = entry.receivedAt;
+    at.textContent = timeFormatter.format(parseDate(entry.receivedAt) || new Date());
+    const text = document.createElement('span');
+    text.textContent = `${entry.type} ${JSON.stringify(entry.data)}`;
+    line.append(at, text);
+    refs.termReadout?.appendChild(line);
+  }
+  if (refs.termDock?.classList.contains('is-open')) {
+    refs.termReadout?.scrollTo({ top: refs.termReadout.scrollHeight });
+  }
+}
+
+function addReadout(entry) {
+  state.readout.push(entry);
+  while (state.readout.length > MAX_READOUT) {
+    state.readout.shift();
+  }
+  renderReadout();
+}
+
+function updateRunnerPill() {
+  const fresh = state.lastHeartbeatAt > 0 && Date.now() - state.lastHeartbeatAt <= RUNNER_STALE_MS;
+  setPill('runner', `RUNNER ${DOT} ${fresh ? 'ALIVE' : 'STALE'}`, fresh ? 'is-online' : 'is-stale');
+}
+
+function updateLink(status) {
+  state.linkStatus = status;
+  const label = status === 'online' ? 'ONLINE' : status === 'down' ? 'DOWN' : 'RETRY';
+  const className = status === 'online' ? 'is-online' : status === 'down' ? 'is-down' : 'is-retry';
+  setPill('link', `LINK ${DOT} ${label}`, className);
+  if (status !== 'online') {
+    setCoreState('idle');
+  } else {
+    updateCoreForAgent(false);
+  }
+}
+
+function updateCorePill() {
+  if (state.coreInitError) {
+    setPill('core', `CORE ${DOT} DOWN`, 'is-down');
+    return;
+  }
+  const running = state.coreReady && !document.hidden;
+  setPill('core', `CORE ${DOT} ${running ? 'RUNNING' : 'PAUSED'}`, running ? 'is-online' : 'is-stale');
+}
+
+function applySnapshot(snapshot) {
+  const initial = !state.snapshotSeen;
+  state.snapshotSeen = true;
+  state.tasks = Array.isArray(snapshot?.tasks) ? snapshot.tasks : [];
+  state.documents = Array.isArray(snapshot?.documents) ? snapshot.documents : [];
+  renderSystem(snapshot?.uptime_s);
+  renderJobs(snapshot?.jobs, { initial });
+  renderAgent(snapshot?.agent, { initial });
+  renderTasks(state.tasks);
+  renderDocuments(state.documents);
+}
+
+function rerenderRelativeLists() {
+  renderTasks(state.tasks);
+  renderDocuments(state.documents);
+  renderAiWire();
+}
+
+function initCoreGlue() {
+  if (!refs.coreCanvas) {
+    state.coreInitError = true;
+    updateCorePill();
+    return;
+  }
+
+  try {
+    initCore(refs.coreCanvas);
+    state.coreReady = true;
+    window.sntnlCoreStatus = {
+      isRunning: () => state.coreReady && !document.hidden
+    };
+  } catch (error) {
+    state.coreInitError = true;
+    console.error('[sntnl] core init failed', error);
+  }
+
+  updateCorePill();
+  document.addEventListener('visibilitychange', updateCorePill);
+  refs.themeToggle?.addEventListener('click', () => {
+    window.requestAnimationFrame(() => setAccentFromCSS());
+  });
+  window.addEventListener('beforeunload', () => {
+    destroyCore();
+    state.coreReady = false;
+  });
+}
+
+subscribe('state', (snapshot) => {
+  applySnapshot(snapshot);
+});
+
+subscribe('heartbeat', (heartbeat) => {
+  state.lastHeartbeatAt = Date.now();
+  renderSystem(heartbeat.uptime_s);
+  updateRunnerPill();
+});
+
+subscribe('jobs', (jobs) => renderJobs(jobs, { initial: false }));
+subscribe('agent', (agent) => renderAgent(agent, { initial: false }));
+subscribe('connection', ({ status }) => updateLink(status));
+subscribe('sse', addReadout);
+subscribe('state-error', () => updateLink('down'));
+
+initCoreGlue();
+renderAiWire();
+renderSystem(null);
+updateRunnerPill();
+updateLink('retry');
+startState();
+
+window.setInterval(updateRunnerPill, 2000);
+window.setInterval(rerenderRelativeLists, 30000);

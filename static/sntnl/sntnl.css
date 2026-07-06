@@ -227,10 +227,36 @@ button:focus-visible {
   white-space: nowrap;
 }
 
-.subsystem-pill span {
+.subsystem-pill [data-led] {
   color: var(--good);
   font-size: 10px;
   animation: sntnl-soft-pulse 2.6s ease-in-out infinite;
+}
+
+.subsystem-pill.is-online {
+  border-color: rgba(121, 211, 138, 0.42);
+}
+
+.subsystem-pill.is-online [data-led] {
+  color: var(--good);
+}
+
+.subsystem-pill.is-retry,
+.subsystem-pill.is-stale {
+  border-color: rgba(232, 179, 74, 0.42);
+}
+
+.subsystem-pill.is-retry [data-led],
+.subsystem-pill.is-stale [data-led] {
+  color: var(--warn);
+}
+
+.subsystem-pill.is-down {
+  border-color: rgba(255, 109, 87, 0.48);
+}
+
+.subsystem-pill.is-down [data-led] {
+  color: var(--danger);
 }
 
 .hud-mini-button,
@@ -448,6 +474,15 @@ button:focus-visible {
   opacity: 0.68;
 }
 
+.sparkline polyline {
+  color: var(--accent);
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+}
+
 .check-list,
 .intel-list {
   display: grid;
@@ -474,6 +509,27 @@ button:focus-visible {
   padding: 7px 9px;
   color: var(--text);
   font-size: 12px;
+}
+
+.check-list li strong,
+.check-list li small {
+  display: block;
+  min-width: 0;
+}
+
+.check-list li strong {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 400;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.check-list li small {
+  margin-top: 2px;
+  color: var(--text-lo);
+  font-size: 10px;
 }
 
 .check-mark {
@@ -729,6 +785,7 @@ button:focus-visible {
   max-height: 0;
   min-height: 0;
   border-top: 1px solid transparent;
+  overflow: hidden;
   transition: max-height 180ms ease, min-height 180ms ease, border-color 180ms ease;
 }
 
@@ -736,6 +793,38 @@ button:focus-visible {
   max-height: 156px;
   min-height: 156px;
   border-top-color: var(--border);
+}
+
+.term-readout {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  height: 100%;
+  padding: 8px 10px;
+  color: var(--text-lo);
+  font-size: 10px;
+  line-height: 1.35;
+  overflow-y: auto;
+}
+
+.term-readout-line {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+}
+
+.term-readout-line time {
+  color: var(--accent);
+}
+
+.term-readout-line span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.term-xterm {
+  min-height: 100%;
 }
 
 .deck-grid {
@@ -799,6 +888,13 @@ button:focus-visible {
   padding: 8px 9px 8px 22px;
   color: var(--text);
   font-size: 12px;
+}
+
+.intel-list li time {
+  display: block;
+  margin-top: 3px;
+  color: var(--accent);
+  font-size: 10px;
 }
 
 .intel-list li::before {

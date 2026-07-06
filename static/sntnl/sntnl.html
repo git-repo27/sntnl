@@ -34,9 +34,10 @@
 
       <section class="hud-statusline" aria-label="Subsystem status">
         <div class="subsystem-pills">
-          <span class="subsystem-pill"><span aria-hidden="true">●</span> CORE · IDLE</span>
-          <span class="subsystem-pill"><span aria-hidden="true">●</span> LINK · ONLINE</span>
-          <span class="subsystem-pill"><span aria-hidden="true">●</span> RUNNER · ALIVE</span>
+          <span id="pill-core" class="subsystem-pill is-stale"><span data-led aria-hidden="true">●</span> CORE · INIT</span>
+          <span id="pill-link" class="subsystem-pill is-retry"><span data-led aria-hidden="true">●</span> LINK · RETRY</span>
+          <span id="pill-runner" class="subsystem-pill is-stale"><span data-led aria-hidden="true">●</span> RUNNER · STALE</span>
+          <span id="pill-alive" class="subsystem-pill is-stale"><span data-led aria-hidden="true">●</span> ALIVE · BOOT</span>
         </div>
         <button id="clear-all" class="hud-mini-button" type="button" hidden>CLEAR ALL</button>
       </section>
@@ -67,17 +68,17 @@
                 <span>SYSTEM</span>
                 <span class="standby-tag">STANDBY</span>
               </div>
-              <div class="metric-value">72%</div>
-              <div class="metric-delta">+04 LOAD WINDOW</div>
+              <div class="metric-value">STBY</div>
+              <div class="metric-delta">UPTIME --</div>
               <svg class="sparkline" viewBox="0 0 120 32" aria-hidden="true"></svg>
             </article>
 
             <article id="vital-ai-window" class="metric-card">
               <div class="metric-head">
-                <span>AI WINDOW</span>
+                <span>AGENT RUNS</span>
               </div>
-              <div class="metric-value">128K</div>
-              <div class="metric-delta">CTX READY</div>
+              <div class="metric-value">0/0</div>
+              <div class="metric-delta">SINCE LOAD</div>
               <svg class="sparkline" viewBox="0 0 120 32" aria-hidden="true"></svg>
             </article>
 
@@ -86,7 +87,7 @@
                 <span>MARKET</span>
                 <span class="standby-tag">STANDBY</span>
               </div>
-              <div class="metric-value">0.00</div>
+              <div class="metric-value">STBY</div>
               <div class="metric-delta">FEED PENDING</div>
               <svg class="sparkline" viewBox="0 0 120 32" aria-hidden="true"></svg>
             </article>
@@ -95,8 +96,8 @@
               <div class="metric-head">
                 <span>JOBS</span>
               </div>
-              <div class="metric-value">03</div>
-              <div class="metric-delta">QUEUE IDLE</div>
+              <div class="metric-value">00</div>
+              <div class="metric-delta">LOADING</div>
               <svg class="sparkline" viewBox="0 0 120 32" aria-hidden="true"></svg>
             </article>
           </div>
@@ -139,7 +140,10 @@
             <button id="term-dock-toggle" class="term-dock-toggle" type="button" aria-expanded="false" aria-controls="term-dock-panel">
               TRANSCRIPT <span aria-hidden="true">▸</span>
             </button>
-            <div id="term-dock-panel" class="term-dock-panel" role="region" aria-label="Terminal transcript"></div>
+            <div id="term-dock-panel" class="term-dock-panel" role="region" aria-label="Terminal transcript">
+              <div id="term-readout" class="term-readout" aria-live="polite"></div>
+              <div id="term-xterm" class="term-xterm" hidden></div>
+            </div>
           </div>
         </div>
       </section>
@@ -148,7 +152,7 @@
         <section class="hud-section command-section" aria-labelledby="command-deck-title">
           <header class="section-header command-header">
             <h2 id="command-deck-title">COMMAND DECK</h2>
-            <p id="deck-status">IDLE · 0/3 ACTIVE · 0 QUEUED</p>
+            <p id="deck-status">IDLE · 0 ACTIVE · 0 QUEUED</p>
           </header>
           <div id="deck-grid" class="deck-grid">
             <button class="intent-button" type="button" data-intent="am-report">&bull; AM REPORT</button>
@@ -197,5 +201,6 @@
   <script type="module" src="/static/sntnl/js/theme.js"></script>
   <script type="module" src="/static/sntnl/js/clock.js"></script>
   <script type="module" src="/static/sntnl/js/layout.js"></script>
+  <script type="module" src="/static/sntnl/js/wire.js"></script>
 </body>
 </html>
