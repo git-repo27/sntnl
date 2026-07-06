@@ -164,3 +164,30 @@ async def test_git_apply_rejects_pathspec_magic(git_root):
         await git_apply(git_root, "msg", [":(top)README.md"])
     with pytest.raises(WorkspaceError):
         await git_apply(git_root, "msg", ["--force"])
+
+
+@pytest.mark.asyncio
+async def test_git_apply_rejects_dot_and_glob(git_root):
+    # '.' resolves to the root; '*' / globs would expand across the tree.
+    write_file(git_root, "README.md", "# edited\n")
+    write_file(git_root, "extra.py", "y = 2\n")
+    for bad in (".", "*", "src/*", "READ??.md", "[a-z].py"):
+        with pytest.raises(WorkspaceError):
+            await git_apply(git_root, "msg", [bad])
+    # the real per-file path still works
+    result = await git_apply(git_root, "scoped", ["README.md"])
+    assert result["committed"] is True
+    # extra.py was NOT swept into the commit
+    assert "extra.py" in {f["path"] for f in (await git_changes(git_root))["files"]}
+
+
+@pytest.mark.asyncio
+async def test_git_revert_dot_rejected_and_untracked_gated(git_root):
+    write_file(git_root, "README.md", "# edited\n")
+    write_file(git_root, "unreviewed.txt", "keep me\n")
+    # '.' would checkout the whole tree — rejected, nothing reverted
+    assert await git_revert(git_root, ["."]) == {"reverted": []}
+    assert read_file(git_root, "README.md")["content"] == "# edited\n"
+    # an untracked file present in the change set can be reverted (deleted)
+    await git_revert(git_root, ["unreviewed.txt"])
+    assert not os.path.exists(os.path.join(git_root, "unreviewed.txt"))

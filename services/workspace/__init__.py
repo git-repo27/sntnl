@@ -133,10 +133,15 @@ def write_file(root_path: str, rel_path: str, content: str) -> Dict[str, Any]:
 
 
 async def _git(root_path: str, *args: str) -> tuple[int, str, str]:
+    # GIT_LITERAL_PATHSPECS=1: every path arg is taken verbatim — no glob or
+    # pathspec-magic expansion — so a filename can never widen the file set
+    # git acts on (defence-in-depth behind _safe_change_path).
+    env = {**os.environ, "GIT_LITERAL_PATHSPECS": "1"}
     proc = await asyncio.create_subprocess_exec(
         "git", "-C", root_path, "-c", "core.quotepath=false", *args,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
+        env=env,
     )
     try:
         out, err = await asyncio.wait_for(proc.communicate(), timeout=GIT_TIMEOUT_S)
@@ -151,22 +156,38 @@ async def is_git_root(root_path: str) -> bool:
     return code == 0 and out.strip() == "true"
 
 
+_GLOB_CHARS = set("*?[]")
+
+
 def _safe_change_path(root_path: str, rel: str) -> Optional[str]:
     """Vet a path before it reaches a git argv (belt + braces).
 
-    Besides filesystem confinement, reject strings git would treat as
-    pathspec magic (':(top)', ':/*', …) or options ('-…') — those pass
-    realpath containment as odd filenames but change git's file selection.
+    Besides filesystem confinement, reject anything that would make git act
+    on files beyond the single reviewed one:
+      - pathspec magic (':(top)', ':/*', …) or options ('-…');
+      - glob metacharacters ('*', '?', '[', ']') — these pass realpath
+        containment as literal names but git expands them across the tree;
+      - the workspace root itself ('.' / a path resolving to the root) —
+        'git add -- .' / 'checkout -- .' would stage/discard the WHOLE repo,
+        defeating the per-file review scope.
+    Callers also run git with GIT_LITERAL_PATHSPECS=1 as a second layer.
     """
     stripped = str(rel or "").strip()
     if not stripped or stripped.startswith((":", "-")):
         logger.warning("Rejecting unsafe git pathspec: %r", rel)
         return None
+    if any(ch in _GLOB_CHARS for ch in stripped):
+        logger.warning("Rejecting glob-shaped git path: %r", rel)
+        return None
     try:
-        return resolve_in_root(root_path, stripped)
+        resolved = resolve_in_root(root_path, stripped)
     except ValueError:
         logger.warning("Skipping git path outside root: %r", rel)
         return None
+    if os.path.realpath(resolved) == os.path.realpath(root_path):
+        logger.warning("Rejecting workspace-root git path: %r", rel)
+        return None
+    return resolved
 
 
 async def git_changes(root_path: str) -> Dict[str, Any]:
@@ -234,12 +255,18 @@ async def git_apply(root_path: str, message: str, paths: List[str]) -> Dict[str,
 async def git_revert(root_path: str, paths: List[str]) -> Dict[str, Any]:
     """Per-file restore of reviewed changes.
 
-    Tracked files: `git checkout HEAD -- <path>`. Untracked files reported by
-    the diff listing: unlink that exact file. Never `git clean` — the blast
-    radius stays scoped to the reviewed paths.
+    Tracked files: `git checkout HEAD -- <path>`. Untracked files: unlinked
+    only if git currently reports them as an untracked change — so a crafted
+    path list can't delete an untracked file the operator never reviewed.
+    Never `git clean` — the blast radius stays scoped to the reviewed paths.
     """
     if not paths:
         raise WorkspaceError("no paths to revert")
+    # The current untracked-change set, to gate deletions against.
+    changes = await git_changes(root_path)
+    untracked_now = {
+        f["path"] for f in changes.get("files", []) if f.get("status") == "untracked"
+    }
     reverted: List[str] = []
     for rel in paths:
         resolved = _safe_change_path(root_path, rel)
@@ -251,8 +278,7 @@ async def git_revert(root_path: str, paths: List[str]) -> Dict[str, Any]:
             if code != 0:
                 raise WorkspaceError(f"git checkout failed for {rel}: {err.strip()[:200]}")
             reverted.append(rel)
-        else:
-            if os.path.isfile(resolved):
-                os.unlink(resolved)
-                reverted.append(rel)
+        elif rel in untracked_now and os.path.isfile(resolved):
+            os.unlink(resolved)
+            reverted.append(rel)
     return {"reverted": reverted}
