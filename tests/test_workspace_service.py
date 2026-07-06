@@ -154,3 +154,13 @@ def test_list_roots_vets_entries(monkeypatch, root):
     assert set(roots) == {"good"}
     assert roots["good"]["label"] == "Repo"
     assert roots["good"]["path"] == os.path.realpath(root)
+
+
+@pytest.mark.asyncio
+async def test_git_apply_rejects_pathspec_magic(git_root):
+    with pytest.raises(WorkspaceError):
+        await git_apply(git_root, "msg", [":/*"])
+    with pytest.raises(WorkspaceError):
+        await git_apply(git_root, "msg", [":(top)README.md"])
+    with pytest.raises(WorkspaceError):
+        await git_apply(git_root, "msg", ["--force"])

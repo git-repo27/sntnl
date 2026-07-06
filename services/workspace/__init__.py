@@ -152,9 +152,18 @@ async def is_git_root(root_path: str) -> bool:
 
 
 def _safe_change_path(root_path: str, rel: str) -> Optional[str]:
-    """Vet a git-reported path before acting on it (belt + braces)."""
+    """Vet a path before it reaches a git argv (belt + braces).
+
+    Besides filesystem confinement, reject strings git would treat as
+    pathspec magic (':(top)', ':/*', …) or options ('-…') — those pass
+    realpath containment as odd filenames but change git's file selection.
+    """
+    stripped = str(rel or "").strip()
+    if not stripped or stripped.startswith((":", "-")):
+        logger.warning("Rejecting unsafe git pathspec: %r", rel)
+        return None
     try:
-        return resolve_in_root(root_path, rel)
+        return resolve_in_root(root_path, stripped)
     except ValueError:
         logger.warning("Skipping git path outside root: %r", rel)
         return None
