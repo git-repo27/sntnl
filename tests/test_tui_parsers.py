@@ -1,4 +1,11 @@
-from tui.parsers import parse_intents, parse_snapshot, parse_state, phase_badge
+from tui.parsers import (
+    parse_brain_results,
+    parse_intents,
+    parse_quotes,
+    parse_snapshot,
+    parse_state,
+    phase_badge,
+)
 
 
 def test_parse_snapshot_extracts_vitals_and_history():
@@ -72,3 +79,56 @@ def test_parse_intents_normalizes_phase_badges():
     assert rows[1].phase_badge == "[IDLE]"
     assert phase_badge("success") == "[DONE]"
     assert phase_badge("failed") == "[FAILED]"
+
+
+def test_parse_brain_results_keeps_rows_read_only_and_text_safe():
+    payload = {
+        "query": "ops",
+        "results": [
+            {
+                "kind": "note",
+                "id": "n1",
+                "title": "Ops note",
+                "snippet": "Runbook entry",
+                "link": "/notes",
+                "score": 0.91,
+            },
+            {"kind": "memory", "id": "m1", "title": "", "link": "/memory"},
+            "bad-row",
+        ],
+    }
+
+    rows = parse_brain_results(payload)
+
+    assert [row.kind_chip for row in rows] == ["[NOTE]", "[MEMORY]"]
+    assert rows[0].title == "Ops note"
+    assert rows[0].snippet == "Runbook entry"
+    assert rows[0].link == "/notes"
+    assert rows[1].title == "Untitled"
+    assert rows[1].snippet == ""
+
+
+def test_parse_quotes_extracts_latest_price_and_delta():
+    payload = {
+        "quotes": [
+            {
+                "symbol": "AAPL",
+                "latest": {"c": 210.25, "t": 1_756_000_000},
+                "prev_close": 200.0,
+                "delta_pct": 5.125,
+            },
+            {"symbol": "MSFT", "latest": None, "error": "provider down"},
+            "bad-row",
+        ]
+    }
+
+    quotes = parse_quotes(payload)
+
+    assert quotes[0].symbol == "AAPL"
+    assert quotes[0].latest_price == 210.25
+    assert quotes[0].prev_close == 200.0
+    assert quotes[0].delta_pct == 5.125
+    assert quotes[0].error == ""
+    assert quotes[1].symbol == "MSFT"
+    assert quotes[1].latest_price is None
+    assert quotes[1].error == "provider down"

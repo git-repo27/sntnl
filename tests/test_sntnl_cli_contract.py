@@ -40,8 +40,17 @@ def test_cli_detects_ssh_sessions_instead_of_opening_a_browser():
 
 def test_cli_covers_the_service_verbs():
     src = _src(_CLI)
-    for verb in ("open)", "start)", "stop)", "status)", "logs)", "url)", "tunnel)"):
+    for verb in ("open)", "start)", "stop)", "status)", "logs)", "url)", "tunnel)", "tui)"):
         assert verb in src
+
+
+def test_cli_tui_execs_repo_venv_with_dependency_hint():
+    src = _src(_CLI)
+    assert 'REPO="$HOME/ai-workspace/10-Projects/sntnl"' in src
+    assert 'exec "$REPO/.venv/bin/python" -m tui' in src
+    assert "requirements-optional.txt" in src
+    assert "pip install -r requirements-optional.txt" in src
+    assert "usage: sntnl [open|start|stop|status|logs|url|tunnel|tui]" in src
 
 
 def test_installer_places_cli_on_path():

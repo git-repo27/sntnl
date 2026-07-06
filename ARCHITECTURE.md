@@ -6,19 +6,19 @@ operating system for the operator's workspace. Written 2026-07-06 at
 
 ## What it is, in plain language
 
-A single local web app that acts as the operator's command center: a
-sci-fi HUD with a living orbital core, voice control, a searchable
-"second brain" over notes/documents/memories and the Obsidian vault, a
-code workspace that can host an AI editing agent, market dashboards with
-daily briefs, system monitoring, and a real terminal — all served from
-one machine, loopback-only, with zero idle network egress. Cloud AI is
-optional and off by default; every feature that can work without an LLM
-does.
+A single local app that acts as the operator's command center: a sci-fi
+HUD with a living orbital core, voice control, a searchable "second brain"
+over notes/documents/memories and the Obsidian vault, a code workspace
+that can host an AI editing agent, market dashboards with daily briefs,
+system monitoring, a real terminal, and an SSH-friendly terminal UI — all
+served from one machine, loopback-only, with zero idle network egress.
+Cloud AI is optional and off by default; every feature that can work
+without an LLM does.
 
 ## Big picture
 
 ```
- Browser (desktop app window / Firefox)
+ Browser (desktop app window / Firefox) or terminal TUI (`sntnl tui`)
    │  http://127.0.0.1:7000  (session auth; admin gates on anything shell-adjacent)
    ▼
  FastAPI app  (app.py · systemd user unit sntnl.service)
@@ -56,9 +56,10 @@ plus the two arc plans in `docs/superpowers/plans/` here.
 | 1 | Second brain | `services/brain/vault_index.py`, brain seams in `routes/sntnl_hud_routes.py`, `static/sntnl/js/brainSearch.js`, chroma + fastembed | v1 live |
 | 2 | IDE / replace Cursor | CODE panel `static/sntnl/js/code.js` + `services/workspace/`; agent = `src/agent_loop.py` via `/api/chat_stream` | built; waits on a plugged model |
 | 2b | Market daily briefs | `services/market/daily_brief.py` (+ providers, watchlist, terminal_chart) | live, deterministic (no LLM) |
-| 3 | Voice | `services/stt/stt_service.py`, `routes/stt_routes.py`, `static/sntnl/js/voice.js` + `voiceCommands.js` | live; real-mic pass pending |
+| 3 | Voice + local speech | `services/stt/stt_service.py`, `services/stt/vad.py`, `services/tts/tts_service.py`, `routes/stt_routes.py`, `routes/tts_routes.py`, `static/sntnl/js/voice.js` + `voiceCommands.js` | live: whisper STT, Silero VAD tap-to-talk, Kokoro TTS acks |
 | 4 | System/AI dashboard | `services/monitoring/`, `services/hwfit/`, vitals/deck HUD modules | shipped (sub-projects A+B) |
-| 5 | Orbital core UI | `static/sntnl/js/core.js` (WebGL) + `core2d.js` (fallback) + `sntnlCorner.js`; reacts to voice lifecycle | shipped; mockup-matching visual pass open |
+| 5 | Orbital core UI | `static/sntnl/js/core.js` (WebGL) + `core2d.js` (fallback) + `sntnlCorner.js` + `audioReactive.js`; reacts to voice lifecycle and audio level | shipped; mockup-matching visual pass open |
+| 6 | Terminal UI + operator CLI | `tui/` (Textual), `packaging/sntnl`, `packaging/sntnl.service` | shipped: browser open/start/stop/status/logs/url/tunnel plus `sntnl tui` |
 
 ## Surfaces
 
@@ -75,13 +76,21 @@ plus the two arc plans in `docs/superpowers/plans/` here.
   never `git clean`).
 - **Terminal dock** — xterm.js over an authed PTY WebSocket; SSH targets
   from `sntnl_ssh_targets` (argv-exec, regex-validated, admin-gated).
+- **Terminal UI** (`tui/`) — Textual client for SSH sessions: vitals,
+  S.N.T.N.L state/intents, read-only Second Brain search, market quotes,
+  in-memory quote mini-chart, and deterministic daily brief queueing via
+  scoped API token.
+- **Operator CLI** (`packaging/sntnl`) — installed as `~/.local/bin/sntnl`;
+  opens the HUD locally, starts/stops/statuses/logs the user service,
+  prints loopback URLs and SSH tunnel recipes, and launches `sntnl tui`.
 - **Classic** (`/classic`) — the inherited full chat UI (sessions,
   documents, email, calendar…); the HUD deep-links into it.
 
 ## Voice pipeline (no LLM required)
 
 ```
-hold SPACE → MediaRecorder → POST /api/stt/transcribe
+hold/tap SPACE → MediaRecorder + Silero VAD probe chunks
+  → POST /api/stt/transcribe
   → services/stt (faster-whisper, CPU int8; stt_model="small",
      cache-first load — local_files_only=True, one-time download fallback)
   → transcript → static/sntnl/js/voice.js routes it:
@@ -91,6 +100,8 @@ hold SPACE → MediaRecorder → POST /api/stt/transcribe
             terminal, focused mode, theme cyan/classic, market brief)
             → direct UI action, echo strip
        3. intent buttons (LLM synthesis — dormant until a model is plugged)
+  → optional short acknowledgement via /api/tts/synthesize
+     (local Kokoro GPU pipeline when available, Kokoro ONNX CPU fallback)
 ```
 
 Precedence dictation > commands > intents is pinned by contract tests.
@@ -98,12 +109,15 @@ Latency is instrumented server-side (ring of last 20 runs in
 `get_stats()`) and shown in the HUD ("HEARD · 1.4s"). Measured on this
 ThinkPad (warm CPU, 4s clip): base ≈ 5.7s, small ≈ 7.1s — small adopted
 for accuracy since commands use every-word matching. Audio is processed
-in memory and discarded; the model loads without network.
+in memory and discarded; the model loads without network. The orb also
+watches mic input and TTS playback through `audioReactive.js`, then feeds
+audio level into both WebGL and 2D core renderers; reduced-motion users
+get an audio-still orb.
 
 ## Second Brain pipeline (retrieval-only, local)
 
 ```
-GET /api/sntnl/brain/search?q=   (require_user, owner-scoped)
+GET /api/sntnl/brain/search?q=   (session user or sntnl:read token, owner-scoped)
   ├─ notes / memories / documents   SQL text match
   ├─ chat sessions                  name match → CHAT rows
   └─ vault                          chroma vector hits → VAULT rows
@@ -183,6 +197,7 @@ flow. Everything downstream of the model is verified live.
 ```bash
 systemctl --user {start,stop,restart,status} sntnl.service   # the app, :7000
 journalctl --user -u sntnl.service -e                        # logs
+sntnl {open,start,stop,status,logs,url,tunnel,tui}            # operator CLI
 podman ps -a                                                 # chromadb (up) · ollama (parked)
 cd 10-Projects/sntnl && .venv/bin/python -m pytest tests/ -q # the gate
 ```
@@ -196,9 +211,9 @@ live verification without touching real data.
 
 ## Known-open (2026-07-06)
 
-Operator: real-mic voice pass · plug a model for RUN AGENT + intent
-synthesis · set `sntnl_ssh_targets` · optional localhost cookie exception.
+Operator: plug a model for RUN AGENT + intent synthesis · set
+`sntnl_ssh_targets` · optional localhost cookie exception.
 Code: state-aware voice echo (P2) · vault-row deep links + `updated`
 timestamps (P2) · skills rows in brain search (needs a SkillsManager read
-seam). Future arcs: wake word/TTS, vault watcher, LLM synthesis over brain
-results, orbital-UI mockup pass, standalone TUI (F — deferred).
+seam). Future arcs: wake word, richer TTS controls, vault watcher, LLM
+synthesis over brain results, orbital-UI mockup pass.

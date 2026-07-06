@@ -8,6 +8,7 @@
 #   sntnl logs       follow service logs
 #   sntnl url        print the app URL
 #   sntnl tunnel     print the SSH port-forward recipe for remote use
+#   sntnl tui        open the terminal UI on this machine
 #
 # The app is loopback-only by design (auth on, 127.0.0.1 bind). Inside an
 # SSH session there is no display to open a browser on, so the default
@@ -17,6 +18,7 @@ set -u
 
 PORT="${SNTNL_PORT:-7000}"
 URL="http://127.0.0.1:${PORT}/"
+REPO="$HOME/ai-workspace/10-Projects/sntnl"
 
 start_service() {
   systemctl --user start sntnl.service 2>/dev/null
@@ -60,6 +62,23 @@ this machine. -N holds the tunnel with no shell; Ctrl-C closes it.)
 EOF
 }
 
+print_tui_hint() {
+  echo "sntnl: TUI unavailable; run: cd ${REPO} && pip install -r requirements-optional.txt" >&2
+}
+
+run_tui() {
+  cd "$REPO" 2>/dev/null || { echo "sntnl: repo not found at ${REPO}" >&2; exit 1; }
+  if [ ! -x "$REPO/.venv/bin/python" ]; then
+    print_tui_hint
+    exit 1
+  fi
+  if ! "$REPO/.venv/bin/python" -c "import textual, plotext" >/dev/null 2>&1; then
+    print_tui_hint
+    exit 1
+  fi
+  exec "$REPO/.venv/bin/python" -m tui
+}
+
 case "${1:-open}" in
   open)
     start_service
@@ -94,8 +113,11 @@ case "${1:-open}" in
   tunnel)
     print_tunnel
     ;;
+  tui)
+    run_tui
+    ;;
   *)
-    echo "usage: sntnl [open|start|stop|status|logs|url|tunnel]" >&2
+    echo "usage: sntnl [open|start|stop|status|logs|url|tunnel|tui]" >&2
     exit 2
     ;;
 esac

@@ -28,6 +28,41 @@ async def test_client_sends_bearer_token_and_uses_default_base_url(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_client_fetches_brain_search_quotes_and_queues_brief():
+    from tui.client import ConnectionStatus, SntnlClient
+
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, str(request.url)))
+        if request.url.path == "/api/sntnl/brain/search":
+            return httpx.Response(200, json={"query": request.url.params.get("q"), "results": []})
+        if request.url.path == "/api/market/quotes":
+            return httpx.Response(200, json={"quotes": [{"symbol": "AAPL"}]})
+        if request.url.path == "/api/sntnl/brief/run":
+            return httpx.Response(200, json={"status": "ok", "note_id": "note-1"})
+        return httpx.Response(404)
+
+    client = SntnlClient(base_url="http://unit.test", token="ody_secret", transport=httpx.MockTransport(handler))
+
+    brain = await client.search_brain("daily brief")
+    quotes = await client.get_market_quotes()
+    brief = await client.run_brief()
+
+    assert brain.status is ConnectionStatus.LIVE
+    assert brain.data == {"query": "daily brief", "results": []}
+    assert quotes.status is ConnectionStatus.LIVE
+    assert quotes.data == {"quotes": [{"symbol": "AAPL"}]}
+    assert brief.status is ConnectionStatus.LIVE
+    assert brief.data == {"status": "ok", "note_id": "note-1"}
+    assert seen == [
+        ("GET", "http://unit.test/api/sntnl/brain/search?q=daily+brief"),
+        ("GET", "http://unit.test/api/market/quotes"),
+        ("POST", "http://unit.test/api/sntnl/brief/run"),
+    ]
+
+
+@pytest.mark.asyncio
 async def test_client_maps_401_and_403_to_auth_needed():
     from tui.client import AUTH_GUIDANCE, ConnectionStatus, SntnlClient
 

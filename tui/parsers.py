@@ -37,6 +37,27 @@ class IntentRow:
     summary: str
 
 
+@dataclass(frozen=True)
+class BrainRow:
+    id: str
+    kind: str
+    kind_chip: str
+    title: str
+    snippet: str
+    link: str
+    score: float | None
+
+
+@dataclass(frozen=True)
+class QuoteRow:
+    symbol: str
+    latest_price: float | None
+    prev_close: float | None
+    delta_pct: float | None
+    timestamp: float | None
+    error: str
+
+
 def _as_float(value: Any) -> float | None:
     if value is None:
         return None
@@ -51,6 +72,13 @@ def _as_int(value: Any) -> int:
         return int(value)
     except (TypeError, ValueError):
         return 0
+
+
+def _as_text(value: Any, fallback: str = "") -> str:
+    if value is None:
+        return fallback
+    text = str(value).strip()
+    return text or fallback
 
 
 def _history_values(history: dict[str, Any], key: str) -> list[float]:
@@ -145,6 +173,54 @@ def parse_intents(payload: dict[str, Any] | None) -> list[IntentRow]:
                 phase_badge=phase_badge(phase),
                 task_id=str(intent.get("task_id") or ""),
                 summary=str(last_run.get("summary") or ""),
+            )
+        )
+    return rows
+
+
+def brain_kind_chip(kind: str | None) -> str:
+    normalized = _as_text(kind, "item").lower()
+    return f"[{normalized.upper()}]"
+
+
+def parse_brain_results(payload: dict[str, Any] | None) -> list[BrainRow]:
+    data = payload if isinstance(payload, dict) else {}
+    results = data.get("results") if isinstance(data.get("results"), list) else []
+    rows: list[BrainRow] = []
+    for result in results:
+        if not isinstance(result, dict):
+            continue
+        kind = _as_text(result.get("kind"), "item").lower()
+        rows.append(
+            BrainRow(
+                id=_as_text(result.get("id")),
+                kind=kind,
+                kind_chip=brain_kind_chip(kind),
+                title=_as_text(result.get("title"), "Untitled"),
+                snippet=_as_text(result.get("snippet")),
+                link=_as_text(result.get("link")),
+                score=_as_float(result.get("score")),
+            )
+        )
+    return rows
+
+
+def parse_quotes(payload: dict[str, Any] | None) -> list[QuoteRow]:
+    data = payload if isinstance(payload, dict) else {}
+    quotes = data.get("quotes") if isinstance(data.get("quotes"), list) else []
+    rows: list[QuoteRow] = []
+    for quote in quotes:
+        if not isinstance(quote, dict):
+            continue
+        latest = quote.get("latest") if isinstance(quote.get("latest"), dict) else {}
+        rows.append(
+            QuoteRow(
+                symbol=_as_text(quote.get("symbol"), "-").upper(),
+                latest_price=_as_float(latest.get("c")),
+                prev_close=_as_float(quote.get("prev_close")),
+                delta_pct=_as_float(quote.get("delta_pct")),
+                timestamp=_as_float(latest.get("t")),
+                error=_as_text(quote.get("error")),
             )
         )
     return rows

@@ -17,6 +17,7 @@ Auth is on by default; `/classic` is the full odysseus workspace,
 | **Command Deck** | Six one-tap intents run real agent tasks; results as floating cards | click a tile, or voice |
 | **Voice** | Push-to-talk → local whisper → intent match → confirm | hold SPACE, speak an intent name, Enter/click to run; ESC cancels |
 | **Terminal dock** | Real shell in the HUD (xterm over authed WebSocket); SSH targets | TRANSCRIPT → TERMINAL tab; target selector appears when configured |
+| **Terminal UI** | SSH-friendly Textual client for vitals, state, brain search, market quotes, briefs | `sntnl tui` |
 | **CODE workspace** | File tree + editor + agent-edit diff review (the Cursor flow) | CODE button top-right; ctrl+s saves |
 | **Second Brain** | Documents + notes + memories trail, deep-links to classic surfaces | left rail |
 | **UPLINKS** | OAuth sub-login status for cloud model providers (read-only) | right rail |
@@ -79,9 +80,39 @@ journalctl --user -u sntnl.service -e        # logs
 
 Install on a new machine: clone, `python -m venv .venv`,
 `pip install -r requirements.txt` (+ `faster-whisper` from
-requirements-optional for voice), then `bash packaging/install-desktop.sh`.
+requirements-optional for voice and the TUI), then `bash packaging/install-desktop.sh`.
 On the 4070 (where the models live), point the app at ollama/local
 endpoints in the classic settings UI and agent-edit runs come alive.
+
+## Terminal UI
+
+Run it on the S.N.T.N.L host:
+
+```bash
+sntnl tui
+# or, from the repo
+.venv/bin/python -m tui
+```
+
+Over SSH, log into the host first and run the same command there:
+
+```bash
+ssh thinkpad
+sntnl tui
+```
+
+The TUI talks to `http://127.0.0.1:7000` from the host. Create one API
+token in the classic settings UI with the `sntnl_tui` profile, then store
+it on the host:
+
+```bash
+mkdir -p ~/.config/sntnl
+printf '%s\n' 'ody_...' > ~/.config/sntnl/token
+chmod 600 ~/.config/sntnl/token
+```
+
+`SNTNL_TOKEN` overrides the token file and `SNTNL_URL` overrides the
+default local URL.
 
 ## Plugging in a model (2026-07-06 posture)
 
@@ -106,6 +137,6 @@ audio — pick for dictation) — switch via `stt_model` in settings.
 
 Fork pinned at `35f867c` (audited clean, 2026-07-05). Sub-projects:
 A HUD shell · B system monitoring · C market · D voice · E SSH ·
-G CODE workspace — all shipped 2026-07-06. F standalone TUI deferred.
+F standalone TUI · G CODE workspace — all shipped 2026-07-06.
 Plan + gate history: `docs/superpowers/plans/2026-07-05-sntnl-hud-shell.md`
 (ai-workspace).

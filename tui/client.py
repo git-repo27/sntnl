@@ -162,3 +162,12 @@ class SntnlClient:
 
     async def get_intents(self) -> FetchResult:
         return await self.request_json("GET", "/api/sntnl/intents")
+
+    async def search_brain(self, query: str) -> FetchResult:
+        return await self.request_json("GET", "/api/sntnl/brain/search", params={"q": query})
+
+    async def get_market_quotes(self) -> FetchResult:
+        return await self.request_json("GET", "/api/market/quotes")
+
+    async def run_brief(self) -> FetchResult:
+        return await self.request_json("POST", "/api/sntnl/brief/run")
