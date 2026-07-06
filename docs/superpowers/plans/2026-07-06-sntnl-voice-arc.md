@@ -51,10 +51,8 @@ voice (intent synthesis) stays dormant until a model is plugged in
 
 **Chunk 1 STATUS (2026-07-06): BUILT by Codex, verified, QA-swept, committed.**
 Gate: 4622 passed / 4 skipped / 0 failed (7 new contract tests). Sweep
-findings — P0: none | P1: none | P2: (1) "classic mode" is dead vocabulary:
-#mode-toggle navigates to /classic and voice modules don't load there, so the
-command can never act, yet the strip echoes it — remove from the table or
-wire voice on the focused page in a later chunk; (2) command echo renders
+findings — P0: none | P1: none | P2: (1) "classic mode" dead vocabulary —
+**FIXED 10a37a1** (entry + contract pin removed, gate 4652/4/0); (2) command echo renders
 even when the action no-ops (e.g. "open code" while open) — consider
 state-aware echo. Note: "theme classic" maps to the amber preset (the
 existing classic skin).
