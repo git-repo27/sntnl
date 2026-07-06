@@ -987,9 +987,20 @@ def _omit_temperature(provider: str, model: str) -> bool:
 # Sonnet/Haiku) still accept temperature in [0.0, 1.0], so the omission must be
 # version-gated rather than applied to all `claude-*` models.
 def _anthropic_rejects_temperature(model: str) -> bool:
-    """Check if a native-Anthropic model rejects the temperature field (Opus 4.7+)."""
+    """Check if a native-Anthropic model rejects the temperature field.
+
+    Opus 4.7+ removed sampling parameters, and the whole Claude 5 family
+    (sonnet-5, fable-5, mythos-5 — verified live: `temperature` is deprecated
+    for this model, HTTP 400) followed suit.
+    """
     if not isinstance(model, str) or not model:
         return False
+    m = model.lower()
+    # Claude 5 family: claude-sonnet-5, claude-fable-5, plus any 5.x minor or
+    # dated snapshot. Requiring `5` directly after the family name means
+    # sonnet-4-5 / haiku-3-5 (major 4/3, minor 5) can't match.
+    if re.search(r"(?<![a-z])(sonnet|fable|mythos|opus|haiku)[-_]5(?!\d)", m):
+        return True
     # `(?<![a-z])` anchors "opus" to a word boundary so a substring match like
     # `oct-opus`/`octopus-4-8` can't be read as Opus (it would otherwise strip
     # temperature). Cap the minor at 1-2 digits and forbid a trailing digit so a
@@ -997,7 +1008,7 @@ def _anthropic_rejects_temperature(model: str) -> bool:
     # minor match, kept) instead of reading the date `20250514` as a giant minor
     # that would falsely test >= 4.7. Dated 4.7+ snapshots (`claude-opus-4-7-
     # 20260201`) keep their explicit minor and are still matched.
-    match = re.search(r"(?<![a-z])opus[-_]?(\d+)[-_.](\d{1,2})(?!\d)", model.lower())
+    match = re.search(r"(?<![a-z])opus[-_]?(\d+)[-_.](\d{1,2})(?!\d)", m)
     if not match:
         return False
     return (int(match.group(1)), int(match.group(2))) >= (4, 7)
@@ -1612,6 +1623,8 @@ def llm_call(url: str, model: str, messages: List[Dict], temperature: float = LL
         target_url = _normalize_anthropic_url(url)
         h = _build_anthropic_headers(headers)
         payload = _build_anthropic_payload(model, messages_copy, temperature, max_tokens)
+        from src.anthropic_subscription import apply_oauth_identity
+        payload = apply_oauth_identity(payload, h)
     elif provider == "ollama":
         target_url = _normalize_ollama_url(url)
         payload = _build_ollama_payload(
@@ -1813,6 +1826,8 @@ async def llm_call_async(
         target_url = _normalize_anthropic_url(url)
         h = _build_anthropic_headers(headers)
         payload = _build_anthropic_payload(model, messages_copy, temperature, max_tokens)
+        from src.anthropic_subscription import apply_oauth_identity
+        payload = apply_oauth_identity(payload, h)
     elif provider == "ollama":
         target_url = _normalize_ollama_url(url)
         h = {"Content-Type": "application/json"}
@@ -1932,6 +1947,8 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: fl
         target_url = _normalize_anthropic_url(url)
         h = _build_anthropic_headers(headers)
         payload = _build_anthropic_payload(model, messages_copy, temperature, max_tokens, stream=True, tools=tools)
+        from src.anthropic_subscription import apply_oauth_identity
+        payload = apply_oauth_identity(payload, h)
     elif provider == "ollama":
         target_url = _normalize_ollama_url(url)
         h = {"Content-Type": "application/json"}

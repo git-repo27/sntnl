@@ -67,6 +67,50 @@ def test_endpoint_resolver_build_headers_anthropic_oauth():
     assert "x-api-key" not in bh
 
 
+# ── OAuth identity system block (the Claude-Code-shaped-request gate) ────────
+
+_OAUTH_H = {"Authorization": "Bearer sk-ant-oat01-T"}
+_KEY_H = {"x-api-key": "sk-ant-api03-K"}
+
+
+def test_oauth_identity_prepended_before_existing_system_blocks():
+    p = {"model": "claude-sonnet-5", "system": [{"type": "text", "text": "Be a pirate."}]}
+    out = a.apply_oauth_identity(p, _OAUTH_H)
+    assert out["system"][0] == {"type": "text", "text": a.ANTHROPIC_OAUTH_IDENTITY}
+    assert out["system"][1]["text"] == "Be a pirate."
+
+
+def test_oauth_identity_added_when_no_system():
+    out = a.apply_oauth_identity({"model": "claude-sonnet-5"}, _OAUTH_H)
+    assert out["system"] == [{"type": "text", "text": a.ANTHROPIC_OAUTH_IDENTITY}]
+
+
+def test_oauth_identity_converts_string_system_to_blocks():
+    out = a.apply_oauth_identity({"system": "Be a pirate."}, _OAUTH_H)
+    assert out["system"][0]["text"] == a.ANTHROPIC_OAUTH_IDENTITY
+    assert out["system"][1] == {"type": "text", "text": "Be a pirate."}
+
+
+def test_oauth_identity_is_idempotent():
+    p = {"system": [{"type": "text", "text": a.ANTHROPIC_OAUTH_IDENTITY}]}
+    out = a.apply_oauth_identity(a.apply_oauth_identity(p, _OAUTH_H), _OAUTH_H)
+    assert [b["text"] for b in out["system"]].count(a.ANTHROPIC_OAUTH_IDENTITY) == 1
+
+
+def test_oauth_identity_noop_for_api_keys():
+    p = {"system": [{"type": "text", "text": "Be a pirate."}]}
+    out = a.apply_oauth_identity(p, _KEY_H)
+    assert out["system"] == [{"type": "text", "text": "Be a pirate."}]
+    out2 = a.apply_oauth_identity({"model": "m"}, _KEY_H)
+    assert "system" not in out2
+
+
+def test_oauth_identity_preserves_cache_control_on_user_system_block():
+    blk = {"type": "text", "text": "big prefix", "cache_control": {"type": "ephemeral"}}
+    out = a.apply_oauth_identity({"system": [blk]}, _OAUTH_H)
+    assert out["system"][1] is blk
+
+
 # ── Local-login token resolution ─────────────────────────────────────────────
 
 def test_resolve_access_token_prefers_ant(monkeypatch):

@@ -29,6 +29,14 @@ from src.llm_core import _anthropic_rejects_temperature, _build_anthropic_payloa
         "anthropic/claude-opus-4-7",  # tolerate a provider-prefixed id
         "claude-opus-4-10",  # future minor still >= 4.7
         "claude-opus-5-0",  # future major
+        # Claude 5 family — verified live 2026-07-06: `temperature` is
+        # deprecated for this model (HTTP 400).
+        "claude-sonnet-5",
+        "claude-fable-5",
+        "claude-mythos-5",
+        "claude-sonnet-5-20260301",  # dated snapshot
+        "claude-sonnet-5-1",  # future 5.x minor
+        "anthropic/claude-fable-5",  # provider-prefixed
     ],
 )
 def test_opus_47_plus_rejects_temperature(model):
@@ -47,6 +55,8 @@ def test_opus_47_plus_rejects_temperature(model):
         "claude-opus-4-1-20250805",  # Opus 4.1 dated id — explicit minor before the date
         "claude-opus-4-6-20251201",  # dated 4.6 snapshot — older, still keeps temperature
         "claude-sonnet-4-6",
+        "claude-sonnet-4-5-20250929",  # minor 5 after major 4 — must NOT read as Claude 5
+        "claude-haiku-3-5-20241022",
         "claude-3-5-sonnet",
         "claude-3-opus-20240229",  # legacy Claude 3 Opus — no opus-N-M pattern, kept
         "claude-haiku-4-5",

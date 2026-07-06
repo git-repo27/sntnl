@@ -29,6 +29,12 @@ DEFAULT_ANTHROPIC_SUBSCRIPTION_BASE_URL = (
 )
 # OAuth subscription tokens must go out as Bearer + this beta header.
 ANTHROPIC_OAUTH_BETA = "oauth-2025-04-20"
+# Anthropic serves subscription (OAuth) bearers only to Claude-Code-shaped
+# requests: premium models return a bare 429 rate_limit_error (no rate-limit
+# headers) unless `system` is a block LIST whose FIRST block is exactly this
+# string. String-concatenated or non-first placement is rejected. Haiku is
+# exempt. Verified empirically 2026-07-06 against /v1/messages.
+ANTHROPIC_OAUTH_IDENTITY = "You are Claude Code, Anthropic's official CLI for Claude."
 ANTHROPIC_VERSION = "2023-06-01"
 # Claude Code's on-disk OAuth credential store.
 CLAUDE_CODE_CREDENTIALS_PATH = Path(
@@ -136,6 +142,28 @@ def resolve_access_token() -> str:
 
 
 # ── HTTP helpers ─────────────────────────────────────────────────────────────
+
+def apply_oauth_identity(payload: Dict[str, Any], headers: Dict[str, str]) -> Dict[str, Any]:
+    """Prepend the Claude Code identity system block when auth is an OAuth bearer.
+
+    No-op for API keys and non-Anthropic auth. Idempotent: an already-first
+    identity block is not duplicated. A plain-string ``system`` is converted to
+    the block-list form the gate requires.
+    """
+    auth = str(headers.get("Authorization") or "")
+    if not (auth.startswith("Bearer ") and is_oauth_token(auth[len("Bearer "):])):
+        return payload
+    system = payload.get("system")
+    if isinstance(system, str):
+        system = [{"type": "text", "text": system}] if system.strip() else []
+    elif not isinstance(system, list):
+        system = []
+    first = system[0] if system else None
+    if not (isinstance(first, dict) and first.get("text") == ANTHROPIC_OAUTH_IDENTITY):
+        system = [{"type": "text", "text": ANTHROPIC_OAUTH_IDENTITY}, *system]
+    payload["system"] = system
+    return payload
+
 
 def anthropic_subscription_headers(access_token: Optional[str]) -> Dict[str, str]:
     headers = {

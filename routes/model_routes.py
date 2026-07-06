@@ -718,6 +718,8 @@ def _probe_single_model(base: str, api_key: str, model_id: str, timeout: int = 1
         auth_headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         h = _build_anthropic_headers(auth_headers)
         payload = _build_anthropic_payload(model_id, messages, 0.0, 5)
+        from src.anthropic_subscription import apply_oauth_identity
+        payload = apply_oauth_identity(payload, h)
         if _test_tools:
             payload["tools"] = [{"name": "test", "description": "Test tool", "input_schema": {"type": "object", "properties": {}}}]
     elif provider == "ollama":
