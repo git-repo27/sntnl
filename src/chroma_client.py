@@ -56,7 +56,17 @@ def get_chroma_client():
             f"CHROMADB_PORT to point at a running instance."
         )
 
-    client = chromadb.HttpClient(host=host, port=port)
+    # Product telemetry stays off: chroma's client-side analytics default to
+    # enabled, and this workspace is strictly local-only.
+    try:
+        from chromadb.config import Settings as _ChromaSettings
+        client = chromadb.HttpClient(
+            host=host, port=port,
+            settings=_ChromaSettings(anonymized_telemetry=False),
+        )
+    except ImportError:
+        os.environ.setdefault("ANONYMIZED_TELEMETRY", "False")
+        client = chromadb.HttpClient(host=host, port=port)
 
     # Health check before caching — if the port is open but the service isn't
     # healthy yet (e.g. still starting), don't poison the singleton with a dead
