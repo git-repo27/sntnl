@@ -100,6 +100,13 @@ from fetch-side timing.
   synthetic dictation and the note appears via the notes API.
 - Gate: full pytest suite green.
 
+**Chunk 4 STATUS (2026-07-06): BUILT by Codex (run killed during its final
+gate — diff was complete; Claude ran the gate + sweep), committed.** Gate:
+4631 passed / 4 skipped / 0 failed (+4 tests). Sweep — P0/P1: none. Notes
+carry source="voice" (real NoteCreate field); dictation precedence
+dictation > commands > intents pinned by contract tests. Chunk 3 (whisper
+small bump) remains the only open voice chunk — operator download go.
+
 ## Decisions needed
 
 1. **Command vocabulary v1** — recommend the fixed table in chunk 1 (short,

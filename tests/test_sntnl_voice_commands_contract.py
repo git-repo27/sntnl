@@ -66,6 +66,53 @@ def test_voice_js_consults_command_matcher_before_intent_match():
     assert re.search(r"if \(voiceCommand\) \{[\s\S]+return;[\s\S]+\}", command_block)
 
 
+def test_voice_js_dictation_triggers_are_exact_and_require_remainder():
+    src = _src(_VOICE_JS)
+    assert "const DICTATION_TRIGGERS = ['note', 'capture', 'remember'];" in src
+    assert "const NOTE_TITLE_MAX_CHARS = 60;" in src
+    assert "function parseDictatedNote(transcript)" in src
+    assert "const raw = String(transcript || '').trim();" in src
+    assert "const [trigger, ...words] = spoken.split(' ');" in src
+    assert "if (!DICTATION_TRIGGERS.includes(trigger) || words.length === 0) return null;" in src
+    assert "return { content: remainder, title: titleFromDictation(remainder) };" in src
+
+
+def test_voice_js_checks_dictation_before_panel_commands_and_intents():
+    src = _src(_VOICE_JS)
+    dictation_idx = src.index("const dictatedNote = parseDictatedNote(transcript);")
+    command_idx = src.index("const voiceCommand = matchVoiceCommand(transcript);")
+    intent_idx = src.index("showResult(transcript, matchIntent(transcript));")
+    assert dictation_idx < command_idx < intent_idx
+    dictation_block = src[dictation_idx:command_idx]
+    assert "const captured = await captureDictatedNote(dictatedNote);" in dictation_block
+    assert "setVoiceStatusWithLatency('CAPTURED', performance.now() - transcribeStartedAt);" in dictation_block
+    assert "showDictationResult();" in dictation_block
+    assert "setVoiceStatus('CAPTURE FAILED');" in dictation_block
+    assert re.search(r"if \(dictatedNote\) \{[\s\S]+return;[\s\S]+\}", dictation_block)
+
+
+def test_voice_js_posts_dictated_notes_to_existing_notes_api_with_auth_cookie():
+    src = _src(_VOICE_JS)
+    assert "const NOTE_CAPTURE_URL = '/api/notes';" in src
+    assert "function captureDictatedNote(dictatedNote)" in src
+    assert "fetch(NOTE_CAPTURE_URL" in src
+    assert "method: 'POST'" in src
+    assert "credentials: 'same-origin'" in src
+    assert "'Content-Type': 'application/json'" in src
+    assert "title: dictatedNote.title" in src
+    assert "content: dictatedNote.content" in src
+    assert "source: 'voice'" in src
+    assert src.count("fetch(NOTE_CAPTURE_URL") == 1
+
+
+def test_voice_js_dictation_result_rendering_stays_text_content_only():
+    src = _src(_VOICE_JS)
+    assert "function showDictationResult()" in src
+    assert "refs.resultText.textContent = '✎ CAPTURED';" in src
+    assert "refs.resultAction.textContent = '';" in src
+    assert ".innerHTML" not in src
+
+
 def test_voice_js_renders_transcription_latency_from_client_fetch_timing():
     src = _src(_VOICE_JS)
     assert "function setVoiceStatusWithLatency(status, latencyMs)" in src

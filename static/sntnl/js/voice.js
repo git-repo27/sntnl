@@ -3,13 +3,16 @@
 // the Audio I/O panel → fuzzy-match a Command Deck intent → confirm chip
 // clicks the deck button (deck.js owns the run lifecycle). ESC cancels.
 // Privacy: mic tracks are stopped after every capture; audio goes only to
-// the local server's local whisper; nothing persists client-side.
+// the local server's local whisper; dictated notes persist only when requested.
 
 import { setCoreState } from './core.js';
 import { executeVoiceCommand, matchVoiceCommand } from './voiceCommands.js';
 
 const STATS_URL = '/api/stt/stats';
 const TRANSCRIBE_URL = '/api/stt/transcribe';
+const NOTE_CAPTURE_URL = '/api/notes';
+const DICTATION_TRIGGERS = ['note', 'capture', 'remember'];
+const NOTE_TITLE_MAX_CHARS = 60;
 const MIN_CAPTURE_MS = 300;
 const RESULT_RESET_MS = 2600;
 
@@ -107,12 +110,63 @@ function showCommandResult(command) {
   resetSoon();
 }
 
+function showDictationResult() {
+  if (!refs.result || !refs.resultText || !refs.resultAction) return;
+  clearResetTimer();
+  refs.resultText.textContent = '✎ CAPTURED';
+  state.matchedButton = null;
+  refs.resultAction.textContent = '';
+  refs.resultAction.hidden = true;
+  refs.resultAction.disabled = true;
+  refs.result.hidden = false;
+  resetSoon();
+}
+
 function normalize(text) {
   return String(text || '')
     .toLowerCase()
     .replace(/[^a-z0-9 ]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function titleFromDictation(content) {
+  const clean = String(content || '').trim();
+  if (clean.length <= NOTE_TITLE_MAX_CHARS) return clean;
+  const head = clean.slice(0, NOTE_TITLE_MAX_CHARS).trimEnd();
+  const boundary = head.lastIndexOf(' ');
+  return (boundary > 0 ? head.slice(0, boundary) : head).trim();
+}
+
+function parseDictatedNote(transcript) {
+  const raw = String(transcript || '').trim();
+  const spoken = normalize(raw);
+  if (!spoken) return null;
+  const [trigger, ...words] = spoken.split(' ');
+  if (!DICTATION_TRIGGERS.includes(trigger) || words.length === 0) return null;
+  const rawTrigger = raw.match(/^[^a-z0-9]*([a-z0-9]+)([\s\S]*)$/i);
+  if (!rawTrigger || normalize(rawTrigger[1]) !== trigger) return null;
+  const remainder = rawTrigger[2].replace(/^[^a-z0-9]+/i, '').trim();
+  if (!remainder) return null;
+  return { content: remainder, title: titleFromDictation(remainder) };
+}
+
+async function captureDictatedNote(dictatedNote) {
+  try {
+    const response = await fetch(NOTE_CAPTURE_URL, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: dictatedNote.title,
+        content: dictatedNote.content,
+        source: 'voice'
+      })
+    });
+    return response.ok;
+  } catch (_) {
+    return false;
+  }
 }
 
 function matchIntent(transcript) {
@@ -231,6 +285,18 @@ async function onRecorderStop() {
     if (!transcript) {
       setVoiceStatus('NOTHING HEARD');
       resetSoon();
+      return;
+    }
+    const dictatedNote = parseDictatedNote(transcript);
+    if (dictatedNote) {
+      const captured = await captureDictatedNote(dictatedNote);
+      if (captured) {
+        setVoiceStatusWithLatency('CAPTURED', performance.now() - transcribeStartedAt);
+        showDictationResult();
+      } else {
+        setVoiceStatus('CAPTURE FAILED');
+        resetSoon();
+      }
       return;
     }
     const voiceCommand = matchVoiceCommand(transcript);
