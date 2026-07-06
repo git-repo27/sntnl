@@ -1,4 +1,9 @@
-"""Market services."""
+"""Market services: public OHLC providers, watchlist, and terminal chart renderer.
+
+The public-market API entry points live in :mod:`services.market.providers`,
+persisted settings in :mod:`services.market.watchlist`, and the Unicode terminal
+chart renderer in :mod:`services.market.terminal_chart`.
+"""
 
 from .terminal_chart import (
     demo_rows,
@@ -9,6 +14,8 @@ from .terminal_chart import (
 )
 
 __all__ = [
+    "providers",
+    "watchlist",
     "render_chart",
     "demo_rows",
     "glyph_for_vol",
