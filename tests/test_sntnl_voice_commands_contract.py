@@ -18,7 +18,16 @@ _VOCABULARY_V1 = [
     ("classic mode", "CLASSIC MODE", "classicMode"),
     ("theme cyan", "THEME CYAN", "themeCyan"),
     ("theme classic", "THEME CLASSIC", "themeClassic"),
+    ("market brief", "MARKET BRIEF", "runMarketBrief"),
 ]
+
+
+def test_market_brief_command_posts_to_brief_route_only():
+    src = _src(_VOICE_COMMANDS_JS)
+    assert "const BRIEF_URL = '/api/sntnl/brief/run';" in src
+    assert "fetch(BRIEF_URL" in src
+    assert "credentials: 'same-origin'" in src
+    assert "/api/chat" not in src
 
 
 def _src(path: Path) -> str:
@@ -148,8 +157,12 @@ def test_voice_js_renders_transcription_latency_from_client_fetch_timing():
 
 
 def test_voice_command_module_does_not_call_chat_or_llm_paths():
+    # Amended with the "market brief" command (feature 2): commands stay off
+    # every chat/LLM path, but exactly one deterministic loopback POST — the
+    # brief route — is sanctioned. Any second fetch target must fail here.
     src = _src(_VOICE_COMMANDS_JS)
-    assert "fetch(" not in src
+    assert src.count("fetch(") == 1
+    assert src.count("fetch(BRIEF_URL") == 1
     assert "/api/chat" not in src
     assert "/api/chat_stream" not in src
     assert "llm" not in src.lower()

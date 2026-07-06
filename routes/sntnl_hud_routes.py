@@ -611,6 +611,15 @@ def setup_sntnl_hud_routes(task_scheduler=None) -> APIRouter:
         user = require_user(request)
         return {"query": q, "results": _brain_search(user, q)}
 
+    @router.post("/api/sntnl/brief/run")
+    async def sntnl_market_brief(request: Request):
+        """Deterministic daily market brief → note (Second Brain trail)."""
+        user = require_user(request)
+        from services.market.daily_brief import build_daily_brief, publish_brief
+        content = await build_daily_brief()
+        note_id = publish_brief(user, content)
+        return {"status": "ok", "note_id": note_id, "title": content.splitlines()[0]}
+
     @router.post("/api/sntnl/brain/reindex")
     async def sntnl_brain_reindex(request: Request):
         """Admin: incremental vault reindex over sntnl_brain_vault_roots."""

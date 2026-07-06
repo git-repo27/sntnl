@@ -64,6 +64,14 @@ function themeClassic() {
   }
 }
 
+const BRIEF_URL = '/api/sntnl/brief/run';
+
+function runMarketBrief() {
+  // Deterministic server-side brief → note in the Second Brain trail.
+  // Fire-and-forget: the trail refresh shows the result on its next poll.
+  fetch(BRIEF_URL, { method: 'POST', credentials: 'same-origin' }).catch(() => {});
+}
+
 export const COMMANDS = [
   { phrase: 'open code', label: 'OPEN CODE', run: openCode },
   { phrase: 'close code', label: 'CLOSE CODE', run: closeCode },
@@ -72,7 +80,8 @@ export const COMMANDS = [
   { phrase: 'focused mode', label: 'FOCUSED MODE', run: focusedMode },
   { phrase: 'classic mode', label: 'CLASSIC MODE', run: classicMode },
   { phrase: 'theme cyan', label: 'THEME CYAN', run: themeCyan },
-  { phrase: 'theme classic', label: 'THEME CLASSIC', run: themeClassic }
+  { phrase: 'theme classic', label: 'THEME CLASSIC', run: themeClassic },
+  { phrase: 'market brief', label: 'MARKET BRIEF', run: runMarketBrief }
 ];
 
 export function matchVoiceCommand(transcript) {
