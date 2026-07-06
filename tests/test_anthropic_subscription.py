@@ -174,3 +174,54 @@ def test_provision_raises_reauth_when_no_login(monkeypatch):
     monkeypatch.setattr(asr.anthropic_subscription, "resolve_access_token", _boom)
     with pytest.raises(a.AnthropicSubscriptionReauthRequired):
         asr._provision_endpoint("alice")
+
+
+# ── Model discovery (model_routes probe path) ────────────────────────────────
+
+def _capture_probe(monkeypatch):
+    import types
+    import routes.model_routes as mr
+
+    captured = {}
+
+    def _fake_get(url, headers=None, **kw):
+        captured["url"] = url
+        captured["headers"] = dict(headers or {})
+        return types.SimpleNamespace(
+            raise_for_status=lambda: None,
+            json=lambda: {"data": [{"id": "claude-fable-5"}]},
+        )
+
+    monkeypatch.setattr(mr.httpx, "get", _fake_get)
+    return mr, captured
+
+
+def test_probe_endpoint_oauth_token_sends_bearer_and_beta(monkeypatch):
+    mr, captured = _capture_probe(monkeypatch)
+    models = mr._probe_endpoint("https://api.anthropic.com", "sk-ant-oat01-T")
+    assert models == ["claude-fable-5"]
+    h = captured["headers"]
+    assert h.get("Authorization") == "Bearer sk-ant-oat01-T"
+    assert a.ANTHROPIC_OAUTH_BETA in h.get("anthropic-beta", "")
+    assert "x-api-key" not in h
+
+
+def test_probe_endpoint_api_key_sends_x_api_key(monkeypatch):
+    mr, captured = _capture_probe(monkeypatch)
+    models = mr._probe_endpoint("https://api.anthropic.com", "sk-ant-api03-K")
+    assert models == ["claude-fable-5"]
+    h = captured["headers"]
+    assert h.get("x-api-key") == "sk-ant-api03-K"
+    assert "Authorization" not in h
+
+
+def test_row_probe_key_resolves_provider_auth_rows(monkeypatch):
+    import types
+    import routes.model_routes as mr
+
+    monkeypatch.setattr(mr, "_resolve_probe_key", lambda ep: "sk-ant-oat01-MINTED")
+    sub_row = types.SimpleNamespace(provider_auth_id="auth1", api_key=None)
+    assert mr._row_probe_key(sub_row) == "sk-ant-oat01-MINTED"
+
+    plain_row = types.SimpleNamespace(provider_auth_id=None, api_key="sk-plain")
+    assert mr._row_probe_key(plain_row) == "sk-plain"

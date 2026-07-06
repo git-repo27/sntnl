@@ -677,6 +677,18 @@ def _is_discovery_only_provider(provider: str) -> bool:
     return provider == "chatgpt-subscription"
 
 
+def _row_probe_key(ep) -> Optional[str]:
+    """Probe key for a stored endpoint row.
+
+    Provider-auth-backed rows (subscription endpoints) keep api_key=None and
+    mint a live bearer at request time — resolve it; plain rows use their
+    api_key column as-is.
+    """
+    if getattr(ep, "provider_auth_id", None):
+        return _resolve_probe_key(ep)
+    return getattr(ep, "api_key", None)
+
+
 def _resolve_probe_key(ep) -> Optional[str]:
     """API key/bearer to probe an endpoint with."""
     try:
@@ -864,11 +876,11 @@ def _probe_endpoint(base_url: str, api_key: str = None, timeout: int = 5) -> Lis
             return fetch_available_models(api_key, timeout=timeout)
         return []
     if provider == "anthropic":
-        # Try Anthropic's /v1/models endpoint first
+        # Try Anthropic's /v1/models endpoint first. build_headers routes the
+        # key by shape: x-api-key for API keys, Bearer + oauth beta for
+        # subscription tokens (sending those as x-api-key 401s).
         url = _safe_build_models_url(base)
-        headers = {"anthropic-version": "2023-06-01"}
-        if api_key:
-            headers["x-api-key"] = api_key
+        headers = _safe_build_headers(api_key, base)
         try:
             r = httpx.get(url, headers=headers, timeout=timeout, verify=llm_verify())
             r.raise_for_status()
@@ -1291,7 +1303,7 @@ def setup_model_routes(model_discovery):
                             continue
                         groups.setdefault(info["key"], {
                             "base": info["base"],
-                            "api_key": info["api_key"],
+                            "api_key": _row_probe_key(ep),
                             "timeout": info["timeout"],
                             "endpoint_ids": [],
                         })["endpoint_ids"].append(info["id"])
@@ -1626,7 +1638,7 @@ def setup_model_routes(model_discovery):
                 if ep_id and ep_id not in endpoints_cache:
                     ep = db.query(ModelEndpoint).filter(ModelEndpoint.id == ep_id).first()
                     if ep:
-                        endpoints_cache[ep_id] = {"base_url": ep.base_url, "api_key": ep.api_key}
+                        endpoints_cache[ep_id] = {"base_url": ep.base_url, "api_key": _row_probe_key(ep)}
                 ep_data = endpoints_cache.get(ep_id)
                 if not ep_data:
                     # Try to find by base_url from the model's endpoint field
@@ -1665,7 +1677,7 @@ def setup_model_routes(model_discovery):
                     "id": ep.id,
                     "name": ep.name,
                     "base_url": ep.base_url,
-                    "api_key": ep.api_key,
+                    "api_key": _row_probe_key(ep),
                 })
         finally:
             db.close()
@@ -2051,7 +2063,7 @@ def setup_model_routes(model_discovery):
             ep = db.query(ModelEndpoint).filter(ModelEndpoint.id == ep_id).first()
             if not ep:
                 raise HTTPException(404, "Endpoint not found")
-            ep_data = {"id": ep.id, "name": ep.name, "base_url": ep.base_url, "api_key": ep.api_key}
+            ep_data = {"id": ep.id, "name": ep.name, "base_url": ep.base_url, "api_key": _row_probe_key(ep)}
         finally:
             db.close()
 
@@ -2115,7 +2127,7 @@ def setup_model_routes(model_discovery):
                 category = _classify_endpoint(base, kind)
                 timeout = _manual_refresh_timeout(ep, category, refresh_timeout)
                 try:
-                    probed = _probe_endpoint(base, ep.api_key, timeout=timeout)
+                    probed = _probe_endpoint(base, _row_probe_key(ep), timeout=timeout)
                 except Exception as exc:
                     logger.warning("Manual model refresh failed for endpoint %s at %s: %s", ep_id, base, exc)
                     probed = []
