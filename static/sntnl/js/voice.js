@@ -6,6 +6,7 @@
 // the local server's local whisper; nothing persists client-side.
 
 import { setCoreState } from './core.js';
+import { executeVoiceCommand, matchVoiceCommand } from './voiceCommands.js';
 
 const STATS_URL = '/api/stt/stats';
 const TRANSCRIBE_URL = '/api/stt/transcribe';
@@ -88,6 +89,18 @@ function showResult(transcript, matchedButton) {
   refs.resultAction.disabled = !matchedButton;
   refs.result.hidden = false;
   if (!matchedButton) resetSoon();
+}
+
+function showCommandResult(command) {
+  if (!refs.result || !refs.resultText || !refs.resultAction) return;
+  clearResetTimer();
+  refs.resultText.textContent = `⌁ ${command.label}`;
+  state.matchedButton = null;
+  refs.resultAction.textContent = '';
+  refs.resultAction.hidden = true;
+  refs.resultAction.disabled = true;
+  refs.result.hidden = false;
+  resetSoon();
 }
 
 function normalize(text) {
@@ -212,6 +225,13 @@ async function onRecorderStop() {
     if (!transcript) {
       setVoiceStatus('NOTHING HEARD');
       resetSoon();
+      return;
+    }
+    const voiceCommand = matchVoiceCommand(transcript);
+    if (voiceCommand) {
+      executeVoiceCommand(voiceCommand);
+      setVoiceStatus('COMMAND');
+      showCommandResult(voiceCommand);
       return;
     }
     setVoiceStatus('HEARD');

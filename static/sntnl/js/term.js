@@ -317,6 +317,18 @@ function closeSocket() {
   }
 }
 
+function setDockOpen(open) {
+  if (!refs.toggle) return;
+  if (isDockOpen() === Boolean(open)) return;
+  refs.toggle.click();
+}
+
+window.sntnlTerminalDock = {
+  open: () => setDockOpen(true),
+  close: () => setDockOpen(false),
+  isOpen: () => isDockOpen()
+};
+
 function initTerminalDock() {
   if (!refs.dock || !refs.toggle || !refs.mount || !refs.readout) return;
 

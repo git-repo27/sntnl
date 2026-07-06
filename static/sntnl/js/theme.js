@@ -44,6 +44,15 @@ function applyTheme(theme) {
   label.textContent = isCyan ? 'CYAN' : 'AMBER';
 }
 
+window.sntnlTheme = {
+  apply: (theme) => {
+    const nextTheme = normalizeTheme(theme);
+    persistTheme(nextTheme);
+    applyTheme(nextTheme);
+  },
+  current: () => normalizeTheme(document.documentElement.dataset.sntnlTheme)
+};
+
 function initThemeToggle() {
   const toggle = document.getElementById('theme-toggle');
   if (!toggle) return;
