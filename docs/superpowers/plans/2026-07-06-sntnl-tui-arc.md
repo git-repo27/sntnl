@@ -12,10 +12,17 @@ tunnel — the TUI talks to 127.0.0.1:7000 from the app's own machine.
 
 ## Grounded facts (verified 2026-07-06, hud-shell @ a380357)
 
-- Auth: Bearer `ody_…` API tokens authenticate any route with a real
-  owner stamped (src/auth_helpers.py:16-40); tokens are created in the
-  classic UI (routes/api_token_routes.py: POST /api/tokens, admin).
-  Cookie login also possible but tokens are the right TUI fit.
+- Auth (CORRECTED after Codex F1 run 1 caught a contradiction — good
+  stop): `require_user` routes deliberately REJECT API tokens with 403
+  "must use a scope-aware API route" (src/auth_helpers.py:82, pinned by
+  tests/test_api_token_user_route_gate.py). The intended pattern is
+  explicit scope checks per route via `request.state.api_token_scopes`
+  (see routes/codex_routes.py:88 for the house pattern); scopes are
+  colon-namespaced with profiles in routes/api_token_routes.py
+  TOKEN_PROFILES. F1 therefore includes a small server-side task: new
+  scopes `sntnl:read` + `sntnl:brief`, profile `sntnl_tui`, and
+  token-permitting the TUI's read routes + brief/run following the
+  existing pattern (browser-session behavior unchanged).
 - Read endpoints the TUI consumes (all require_user, JSON):
   GET /api/monitoring/snapshot · GET /api/sntnl/state ·
   GET /api/sntnl/intents · GET /api/sntnl/brain/search?q= ·
@@ -58,6 +65,21 @@ tunnel — the TUI talks to 127.0.0.1:7000 from the app's own machine.
   NO_COLOR.
 - Docs: SNTNL.md TUI section + ARCHITECTURE.md refresh (voice/CLI/TUI).
 - Gate: full pytest suite green.
+
+## Status — ARC COMPLETE 2026-07-06 (sub-project F shipped; A-G all done)
+
+- **F1 DONE (16f590b, Codex run 2):** run 1 correctly STOPPED on the
+  require_user/token contradiction; run 2 shipped require_user_or_scope
+  (default-deny, owner required), sntnl:read on exactly 7 read routes +
+  sntnl:brief on brief/run, sntnl_tui profile, tui/ core (VITALS/STATE,
+  client, MockTransport tests). Gate 4699/4/0 independent.
+- **F2 DONE (221e257, Codex):** BRAIN + MARKET screens, `sntnl tui` CLI
+  verb, SNTNL.md + ARCHITECTURE.md refreshed. Gate 4703/4/0 independent.
+- **Taste-pass smoke (Claude):** pty run without token — alive, no
+  traceback, AUTH NEEDED + sntnl_tui guidance rendered. Full visual pass
+  pending operator's first real session with a token.
+- Operator remaining: create token (classic UI → API tokens →
+  sntnl_tui profile) → ~/.config/sntnl/token (0600) → `sntnl tui`.
 
 ## Decisions needed
 
