@@ -1185,14 +1185,45 @@ def _build_anthropic_payload(model, messages, temperature, max_tokens, stream=Fa
     return payload
 
 def _build_anthropic_headers(headers):
-    """Convert Bearer auth to x-api-key for Anthropic."""
+    """Build Anthropic auth headers.
+
+    API keys go out as ``x-api-key``. OAuth *subscription* tokens
+    (``sk-ant-oat…`` / JWT — see ``anthropic_subscription.is_oauth_token``) must
+    stay ``Authorization: Bearer`` and carry ``anthropic-beta: oauth-2025-04-20``
+    instead; sending an OAuth token as ``x-api-key`` fails. Any incoming
+    ``anthropic-beta`` values are preserved and de-duplicated.
+    """
+    from src.anthropic_subscription import is_oauth_token, ANTHROPIC_OAUTH_BETA
     h = {"Content-Type": "application/json", "anthropic-version": "2023-06-01"}
+    betas: list[str] = []
+    oauth = False
     if headers:
         for k, v in headers.items():
-            if k.lower() == "authorization" and isinstance(v, str) and v.startswith("Bearer "):
-                h["x-api-key"] = v[7:]
+            kl = k.lower()
+            if kl == "authorization" and isinstance(v, str) and v.startswith("Bearer "):
+                tok = v[7:]
+                if is_oauth_token(tok):
+                    h["Authorization"] = v
+                    oauth = True
+                else:
+                    h["x-api-key"] = tok
+            elif kl == "x-api-key" and isinstance(v, str) and is_oauth_token(v):
+                h["Authorization"] = f"Bearer {v}"
+                oauth = True
+            elif kl == "anthropic-beta" and isinstance(v, str):
+                betas.extend(part.strip() for part in v.split(",") if part.strip())
             else:
                 h[k] = v
+    if oauth and ANTHROPIC_OAUTH_BETA not in betas:
+        betas.append(ANTHROPIC_OAUTH_BETA)
+    if betas:
+        seen: set[str] = set()
+        ordered: list[str] = []
+        for b in betas:
+            if b not in seen:
+                seen.add(b)
+                ordered.append(b)
+        h["anthropic-beta"] = ", ".join(ordered)
     return h
 
 def _parse_anthropic_response(data: dict) -> str:

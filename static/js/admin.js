@@ -812,9 +812,14 @@ function initEndpointForm() {
     const msg = _endpointMsg('api');
     if (deviceAuthConfig) {
       urlInput.value = '';
-      urlInput.placeholder = deviceAuthProvider === 'copilot'
-        ? 'GitHub Copilot uses GitHub account sign-in'
-        : 'ChatGPT Subscription uses OpenAI account sign-in';
+      // Account-login providers need no URL/key entry — the field is readonly and
+      // points at the Connect button, so users don't try to type a credential.
+      const _signinPlaceholders = {
+        'copilot': 'Click Connect to sign in with your GitHub account',
+        'chatgpt-subscription': 'Click Connect to sign in with your ChatGPT account',
+        'anthropic-subscription': 'Click Connect to sign in with your Claude account on this machine',
+      };
+      urlInput.placeholder = _signinPlaceholders[deviceAuthProvider] || 'Click Connect to sign in';
       urlInput.readOnly = true;
       if (apiKey) {
         apiKey.value = '';
@@ -828,8 +833,8 @@ function initEndpointForm() {
       }
       if (addBtn) {
         addBtn.disabled = false;
-        addBtn.textContent = 'Add';
-        addBtn.style.width = '55px';
+        addBtn.textContent = 'Connect';
+        addBtn.style.width = 'auto';
         addBtn.style.display = '';
       }
       if (kindSel) kindSel.value = 'api';
@@ -862,14 +867,24 @@ function initEndpointForm() {
       if (!deviceAuthPolling && status) status.textContent = '';
     }
   }
+  // Method icons distinguish a provider's two paths when grouped (e.g. the two
+  // "Anthropic" / "OpenAI" rows): key = API key, account = account sign-in.
+  const _METHOD_ICONS = {
+    key: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/><path d="M15.5 7.5l3 3"/></svg>',
+    login: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>',
+  };
   function _renderPickerMenu() {
     if (!pickerMenu) return;
     pickerMenu.innerHTML = Array.from(provider.options).map(o => {
       const logo = o.dataset.logo ? (providerLogo(o.dataset.logo) || '') : '';
       const active = o.value === provider.value ? ' active' : '';
+      const method = o.dataset.method
+        ? `<span class="adm-provider-method" title="${o.dataset.method === 'login' ? 'Account sign-in' : 'API key'}" style="margin-left:auto;display:inline-flex;opacity:0.5;">${_METHOD_ICONS[o.dataset.method] || ''}</span>`
+        : '';
       return `<div class="adm-provider-item${active}" role="option" data-value="${o.value.replace(/"/g, '&quot;')}">
         <span class="adm-provider-logo">${logo}</span>
         <span>${o.textContent}</span>
+        ${method}
       </div>`;
     }).join('');
   }
@@ -1159,9 +1174,18 @@ function initEndpointForm() {
     try {
       const result = await runProviderDeviceFlow(providerKey, {
         openWindow: () => {},
-        onStart: ({ start, authUrl }) => {
+        onStart: ({ config, start, authUrl }) => {
           if (triggerEl) triggerEl.textContent = 'Waiting...';
           status.className = '';
+          if ((config && config.browserless) || (!authUrl && !(start && start.user_code))) {
+            // Browserless local-login flow (Anthropic reuses the machine's Claude login).
+            status.innerHTML =
+              '<div class="adm-copilot-panel"><div class="adm-copilot-wait">' +
+                '<span class="admin-spinner"></span><span>' +
+                esc('Connecting ' + ((config && config.label) || 'account') + '…') +
+              '</span></div></div>';
+            return;
+          }
           const authLabel = providerKey === 'copilot' ? 'Authorize on GitHub' : 'Authorize with OpenAI';
           const waitLabel = providerKey === 'copilot' ? 'Waiting for GitHub authorization...' : 'Waiting for ChatGPT authorization...';
           status.innerHTML =

@@ -6,6 +6,7 @@ from pathlib import Path
 _REPO = Path(__file__).resolve().parent.parent
 _INDEX = (_REPO / "static" / "index.html").read_text(encoding="utf-8")
 _ADMIN = (_REPO / "static" / "js" / "admin.js").read_text(encoding="utf-8")
+_FLOW = (_REPO / "static" / "js" / "providerDeviceFlow.js").read_text(encoding="utf-8")
 
 
 def _between(src: str, start: str, end: str) -> str:
@@ -14,10 +15,40 @@ def _between(src: str, start: str, end: str) -> str:
     return src[start_idx:end_idx]
 
 
-def test_copilot_and_chatgpt_subscription_are_dropdown_device_auth_options():
+def test_provider_login_options_are_grouped_device_auth_options():
     assert 'value="copilot" data-logo="github" data-auth-flow="copilot">GitHub Copilot' in _INDEX
-    assert 'value="chatgpt-subscription" data-logo="openai" data-auth-flow="chatgpt-subscription">ChatGPT Subscription' in _INDEX
+    # OpenAI and Anthropic each expose an account-login twin next to their API-key
+    # entry, labelled just by provider (method shown by icon via data-method).
+    assert 'value="https://api.anthropic.com" data-logo="anthropic" data-method="key">Anthropic' in _INDEX
+    assert 'value="anthropic-subscription" data-logo="anthropic" data-auth-flow="anthropic-subscription" data-method="login">Anthropic' in _INDEX
+    assert 'value="https://api.openai.com/v1" data-logo="openai" data-method="key">OpenAI' in _INDEX
+    assert 'value="chatgpt-subscription" data-logo="openai" data-auth-flow="chatgpt-subscription" data-method="login">OpenAI' in _INDEX
     assert 'id="adm-deviceAuthStatus"' in _INDEX
+
+
+def test_anthropic_subscription_is_a_browserless_device_flow():
+    assert "'anthropic-subscription':" in _FLOW
+    assert "/api/anthropic-subscription/device/start" in _FLOW
+    assert "/api/anthropic-subscription/device/poll" in _FLOW
+    assert "browserless: true" in _FLOW
+    # admin.js shows a connecting spinner (no user-code panel) for browserless flows.
+    auth_block = _between(_ADMIN, "async function _startProviderDeviceAuth", "// Local \"Add\" button")
+    assert "config.browserless" in auth_block
+    assert "Connecting " in auth_block
+
+
+def test_account_login_form_has_connect_call_to_action():
+    # An account-login provider must present an explicit "Connect" action, not a
+    # generic "Add" behind two readonly/disabled textboxes (which read as broken).
+    form_block = _between(_ADMIN, "function _setApiFormForProvider()", "// Method icons")
+    assert "addBtn.textContent = 'Connect'" in form_block
+    assert "Click Connect" in form_block
+
+
+def test_grouped_providers_render_method_icons():
+    menu_block = _between(_ADMIN, "function _renderPickerMenu()", "function _syncPickerCurrent()")
+    assert "o.dataset.method" in menu_block
+    assert "adm-provider-method" in menu_block
 
 
 def test_provider_selection_is_inert_and_add_button_starts_device_flow():

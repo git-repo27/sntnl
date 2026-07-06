@@ -302,7 +302,11 @@ def try_fallback_endpoint(sess, session_id: str) -> dict | None:
             new_model = models[0]
             chat_url = build_chat_url(base)
             new_headers = build_headers(api_key, base)
-            persisted_headers = {} if is_chatgpt_subscription_base(base) else new_headers
+            persisted_headers = (
+                {}
+                if is_chatgpt_subscription_base(base) or _has_anthropic_oauth_bearer(new_headers, base)
+                else new_headers
+            )
 
             sess.model = new_model
             sess.endpoint_url = chat_url
@@ -467,6 +471,29 @@ def _has_auth_keys(headers) -> bool:
     )
 
 
+def _has_anthropic_oauth_bearer(headers, url: str) -> bool:
+    """True if headers carry an Anthropic OAuth subscription bearer.
+
+    Anthropic subscription endpoints share api.anthropic.com with API-key
+    endpoints, so the ephemeral bearer is recognized by token shape. Like the
+    ChatGPT Subscription bearer it is re-minted per request and must never be
+    written to the plaintext sessions.headers column.
+    """
+    if not isinstance(headers, dict):
+        return False
+    auth = next((v for k, v in headers.items() if k.lower() == "authorization"), "")
+    if not (isinstance(auth, str) and auth.startswith("Bearer ")):
+        return False
+    try:
+        from src.endpoint_resolver import _detect_provider
+        if _detect_provider(url or "") != "anthropic":
+            return False
+        from src.anthropic_subscription import is_oauth_token
+        return is_oauth_token(auth[len("Bearer "):])
+    except Exception:
+        return False
+
+
 def resolve_session_auth(sess, session_id: str, owner: Optional[str] = None):
     """Ensure session has auth headers — resolve from endpoint DB if missing."""
     try:
@@ -475,7 +502,10 @@ def resolve_session_auth(sess, session_id: str, owner: Optional[str] = None):
     except Exception:
         is_chatgpt_subscription = False
     has_auth = _has_auth_keys(sess.headers)
-    if has_auth and not is_chatgpt_subscription:
+    request_local = is_chatgpt_subscription or _has_anthropic_oauth_bearer(
+        sess.headers, getattr(sess, "endpoint_url", "") or ""
+    )
+    if has_auth and not request_local:
         return
 
     try:
@@ -504,7 +534,7 @@ def resolve_session_auth(sess, session_id: str, owner: Optional[str] = None):
                     # No usable key (e.g. ChatGPT Subscription needs re-auth).
                     return
                 sess.headers = build_headers(api_key, base)
-                if is_chatgpt_subscription:
+                if is_chatgpt_subscription or _has_anthropic_oauth_bearer(sess.headers, base):
                     # The bearer is short-lived and re-resolved per request, so it
                     # stays request-local and is never written to the plaintext
                     # sessions.headers column. Proactively strip any bearer an
@@ -516,8 +546,8 @@ def resolve_session_auth(sess, session_id: str, owner: Optional[str] = None):
                     if stored is not None and _has_auth_keys(stored.headers):
                         stale_q.update({"headers": {}})
                         db.commit()
-                        logger.info(f"Cleared persisted ChatGPT Subscription bearer from session {session_id}")
-                    logger.debug(f"Resolved request-local ChatGPT Subscription auth for session {session_id}")
+                        logger.info(f"Cleared persisted subscription bearer from session {session_id}")
+                    logger.debug(f"Resolved request-local subscription auth for session {session_id}")
                     return
                 update_q = db.query(DBSession).filter(DBSession.id == session_id)
                 if owner:

@@ -683,6 +683,8 @@ app.include_router(setup_copilot_routes())
 # ChatGPT Subscription device-flow login
 from routes.chatgpt_subscription_routes import setup_chatgpt_subscription_routes
 app.include_router(setup_chatgpt_subscription_routes())
+from routes.anthropic_subscription_routes import setup_anthropic_subscription_routes
+app.include_router(setup_anthropic_subscription_routes())
 
 # TTS
 from routes.tts_routes import setup_tts_routes

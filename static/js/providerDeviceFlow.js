@@ -17,6 +17,16 @@ export const PROVIDER_DEVICE_FLOWS = {
       return start?.verification_uri || '';
     },
   },
+  'anthropic-subscription': {
+    label: 'Anthropic',
+    // Reuses the Claude login already on the host — no browser step.
+    browserless: true,
+    startUrl: '/api/anthropic-subscription/device/start',
+    pollUrl: '/api/anthropic-subscription/device/poll',
+    authUrl() {
+      return '';
+    },
+  },
 };
 
 function _formData() {

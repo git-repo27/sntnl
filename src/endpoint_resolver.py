@@ -81,12 +81,30 @@ def resolve_endpoint_runtime(ep, owner: Optional[str] = None) -> Tuple[str, Opti
     api_key = getattr(ep, "api_key", None)
     auth_id = getattr(ep, "provider_auth_id", None)
     if auth_id:
-        from src.chatgpt_subscription import resolve_runtime_credentials
-
-        creds = resolve_runtime_credentials(auth_id, owner=owner)
+        creds = _resolve_provider_auth_credentials(auth_id, owner=owner)
         base = normalize_base(creds.get("base_url") or base)
         api_key = creds.get("api_key")
     return base, api_key
+
+
+def _resolve_provider_auth_credentials(auth_id: str, owner: Optional[str] = None) -> dict:
+    """Dispatch a ProviderAuthSession to its provider-specific resolver."""
+    from core.database import ProviderAuthSession, SessionLocal
+
+    db = SessionLocal()
+    try:
+        row = db.query(ProviderAuthSession).filter(ProviderAuthSession.id == auth_id).first()
+        provider = getattr(row, "provider", None) if row else None
+    finally:
+        db.close()
+
+    from src.anthropic_subscription import ANTHROPIC_SUBSCRIPTION_PROVIDER
+    if provider == ANTHROPIC_SUBSCRIPTION_PROVIDER:
+        from src.anthropic_subscription import resolve_runtime_credentials
+        return resolve_runtime_credentials(auth_id, owner=owner)
+
+    from src.chatgpt_subscription import resolve_runtime_credentials
+    return resolve_runtime_credentials(auth_id, owner=owner)
 
 
 # Cache for Tailscale hostname → IP resolution
@@ -247,7 +265,12 @@ def build_headers(api_key: Optional[str], base: str) -> Dict[str, str]:
     provider = _detect_provider(base)
     headers: Dict[str, str] = {}
     if provider == "anthropic":
-        if api_key:
+        from src.anthropic_subscription import is_oauth_token, ANTHROPIC_OAUTH_BETA
+        if api_key and is_oauth_token(api_key):
+            # OAuth subscription token — Bearer + oauth beta, never x-api-key.
+            headers["Authorization"] = f"Bearer {api_key}"
+            headers["anthropic-beta"] = ANTHROPIC_OAUTH_BETA
+        elif api_key:
             headers["x-api-key"] = api_key
         headers["anthropic-version"] = "2023-06-01"
         return headers
