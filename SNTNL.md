@@ -83,6 +83,25 @@ requirements-optional for voice), then `bash packaging/install-desktop.sh`.
 On the 4070 (where the models live), point the app at ollama/local
 endpoints in the classic settings UI and agent-edit runs come alive.
 
+## Plugging in a model (2026-07-06 posture)
+
+No local LLM runs on the ThinkPad — models ≤4B that fit its 14GB cannot
+drive the agent protocol reliably, and 7B-class OOMs (verified live).
+RUN AGENT and the LLM-synthesis voice intents light up when a model is
+plugged in; everything else works without one.
+
+- Sandboxed local option: `podman start ollama` (digest-pinned 0.31.1,
+  cap-drop ALL, loopback-only, models in ~/.ollama) — meant for the 4070;
+  add `http://127.0.0.1:11434/v1` as a model endpoint in settings.
+- Any OpenAI-compatible endpoint via settings → model endpoints, or a
+  cloud provider via the UPLINKS device flow.
+
+## Voice models (both cached, no network on load)
+
+faster-whisper `base` (default — 3.7x realtime on ThinkPad CPU, right for
+push-to-talk commands) and `small` (1.3x realtime, better on noisy/hard
+audio — pick for dictation) — switch via `stt_model` in settings.
+
 ## Lineage
 
 Fork pinned at `35f867c` (audited clean, 2026-07-05). Sub-projects:
