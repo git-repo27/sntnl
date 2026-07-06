@@ -2,20 +2,31 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, Optional
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, WebSocket
 from fastapi.responses import StreamingResponse
+from starlette.websockets import WebSocketDisconnect
 from sqlalchemy import or_
 
 from core.constants import BASE_DIR
 from core.database import Document, ScheduledTask, SessionLocal
 from routes.document_helpers import _owner_session_filter
+from routes.auth_routes import SESSION_COOKIE
+from routes.shell_routes import _reject_cross_site, _require_admin
 from src.app_helpers import abs_join, serve_html_with_nonce
 from src.auth_helpers import require_user
 from src import agent_runs, bg_jobs
+from services.terminal import (
+    TerminalCapacityError,
+    TerminalError,
+    TerminalSession,
+    TerminalSessionManager,
+    TerminalUnsupportedError,
+)
 from services.sntnl_intents import (
     INTENTS,
     ensure_intent_task,
@@ -34,6 +45,10 @@ _STATE_JOB_LIMIT = 12
 _HEARTBEAT_S = 5.0
 _FAST_POLL_S = 2.0
 _SLOW_HINT_S = 60.0
+_TERM_UNAUTHORIZED_CLOSE = 4401
+_TERM_MANAGER = TerminalSessionManager()
+
+logger = logging.getLogger(__name__)
 
 
 def _uptime_s() -> int:
@@ -260,6 +275,32 @@ async def _event_stream(request: Request, user: str) -> Iterable[str]:
         await asyncio.sleep(0.5)
 
 
+def _authenticate_term_websocket(websocket: WebSocket) -> None:
+    auth_manager = getattr(websocket.app.state, "auth_manager", None)
+    if auth_manager:
+        token = websocket.cookies.get(SESSION_COOKIE)
+        if auth_manager.validate_token(token):
+            websocket.state.current_user = auth_manager.get_username_for_token(token)
+            websocket.state.api_token = False
+
+    _reject_cross_site(websocket)
+    _require_admin(websocket)
+
+
+async def _handle_terminal_frame(session: TerminalSession, frame: Dict[str, Any]) -> None:
+    frame_type = frame.get("type")
+    if frame_type == "input":
+        data = frame.get("data")
+        if isinstance(data, str):
+            await session.write(data)
+        return
+    if frame_type == "resize":
+        rows = frame.get("rows")
+        cols = frame.get("cols")
+        if isinstance(rows, int) and isinstance(cols, int):
+            await session.resize(rows, cols)
+
+
 def setup_sntnl_hud_routes(task_scheduler=None) -> APIRouter:
     router = APIRouter(tags=["sntnl"])
 
@@ -303,5 +344,55 @@ def setup_sntnl_hud_routes(task_scheduler=None) -> APIRouter:
     async def sntnl_events(request: Request):
         user = require_user(request)
         return StreamingResponse(_event_stream(request, user), media_type="text/event-stream")
+
+    @router.websocket("/api/sntnl/term")
+    async def sntnl_term(websocket: WebSocket):
+        try:
+            _authenticate_term_websocket(websocket)
+        except HTTPException:
+            await websocket.close(code=_TERM_UNAUTHORIZED_CLOSE)
+            return
+
+        await websocket.accept()
+        session: TerminalSession | None = None
+        send_lock = asyncio.Lock()
+
+        async def send_output(data: str) -> None:
+            async with send_lock:
+                await websocket.send_json({"type": "output", "data": data})
+
+        try:
+            try:
+                session = await _TERM_MANAGER.create_session(send_output)
+            except TerminalCapacityError as exc:
+                await websocket.send_json({"type": "output", "data": f"\r\n{exc}\r\n"})
+                await websocket.close(code=1013)
+                return
+            except TerminalUnsupportedError as exc:
+                await websocket.send_json({"type": "output", "data": f"\r\n{exc}\r\n"})
+                await websocket.close(code=1011)
+                return
+            except TerminalError:
+                logger.warning("Failed to start SNTNL terminal session", exc_info=True)
+                await websocket.send_json({"type": "output", "data": "\r\nFailed to start terminal session.\r\n"})
+                await websocket.close(code=1011)
+                return
+            except Exception:
+                logger.warning("Unexpected SNTNL terminal startup failure", exc_info=True)
+                await websocket.send_json({"type": "output", "data": "\r\nFailed to start terminal session.\r\n"})
+                await websocket.close(code=1011)
+                return
+
+            while True:
+                try:
+                    frame = await websocket.receive_json()
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(frame, dict):
+                    await _handle_terminal_frame(session, frame)
+        except WebSocketDisconnect:
+            pass
+        finally:
+            await _TERM_MANAGER.close_session(session)
 
     return router

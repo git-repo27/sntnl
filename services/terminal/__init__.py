@@ -1,0 +1,348 @@
+"""Interactive local PTY sessions for the S.N.T.N.L HUD terminal."""
+
+from __future__ import annotations
+
+import asyncio
+import inspect
+import logging
+import os
+import select
+import signal
+import struct
+from collections.abc import Awaitable, Callable, Sequence
+from pathlib import Path
+from typing import Any
+
+try:
+    import fcntl
+    import pty
+    import termios
+except ImportError as exc:
+    fcntl = None
+    pty = None
+    termios = None
+    _PTY_IMPORT_ERROR = exc
+else:
+    _PTY_IMPORT_ERROR = None
+
+
+logger = logging.getLogger(__name__)
+
+PTY_SUPPORTED = pty is not None and fcntl is not None and termios is not None and hasattr(os, "setsid")
+PTY_UNSUPPORTED_ERROR = "pty_unsupported"
+
+DEFAULT_MAX_SESSIONS = 4
+DEFAULT_IDLE_TIMEOUT_S = 600.0
+DEFAULT_ROWS = 24
+DEFAULT_COLS = 80
+MAX_ROWS = 200
+MAX_COLS = 500
+
+OutputCallback = Callable[[str], Awaitable[None] | None]
+
+
+class TerminalError(RuntimeError):
+    """Base error for terminal session failures."""
+
+
+class TerminalUnsupportedError(TerminalError):
+    """Raised when the platform cannot provide a POSIX PTY."""
+
+
+class TerminalCapacityError(TerminalError):
+    """Raised when the terminal manager is at its concurrent-session cap."""
+
+
+def unsupported_message() -> str:
+    msg = "PTY terminal is not supported on this platform"
+    if _PTY_IMPORT_ERROR:
+        msg += f": {_PTY_IMPORT_ERROR}"
+    return msg
+
+
+def _default_shell_argv(shell: str | None = None) -> list[str]:
+    selected = (shell or os.environ.get("SHELL") or "/bin/bash").strip() or "/bin/bash"
+    return [selected, "-l"]
+
+
+def _read_ready(fd: int) -> bytes | None:
+    try:
+        ready, _, _ = select.select([fd], [], [], 0.2)
+    except (OSError, ValueError):
+        return b""
+    if not ready:
+        return None
+    try:
+        return os.read(fd, 4096)
+    except BlockingIOError:
+        return None
+    except OSError:
+        return b""
+
+
+class TerminalSession:
+    """One interactive PTY-backed child process."""
+
+    def __init__(
+        self,
+        output: OutputCallback,
+        *,
+        argv: Sequence[str] | None = None,
+        shell: str | None = None,
+        cwd: Path | str | None = None,
+        idle_timeout_s: float = DEFAULT_IDLE_TIMEOUT_S,
+        rows: int = DEFAULT_ROWS,
+        cols: int = DEFAULT_COLS,
+    ) -> None:
+        self._output = output
+        self.argv = list(argv) if argv is not None else _default_shell_argv(shell)
+        self.cwd = Path(cwd) if cwd is not None else Path.home()
+        self.idle_timeout_s = float(idle_timeout_s)
+        self.rows = rows
+        self.cols = cols
+        self.master_fd: int | None = None
+        self.process: asyncio.subprocess.Process | None = None
+        self._tasks: set[asyncio.Task[Any]] = set()
+        self._last_activity = 0.0
+        self._closing = False
+        self._closed = False
+        self._close_lock = asyncio.Lock()
+
+    @property
+    def pid(self) -> int | None:
+        return self.process.pid if self.process else None
+
+    @property
+    def is_running(self) -> bool:
+        return bool(self.process and self.process.returncode is None and not self._closed)
+
+    @property
+    def closed(self) -> bool:
+        return self._closed
+
+    async def start(self) -> None:
+        if self.process is not None:
+            return
+        if not PTY_SUPPORTED:
+            msg = unsupported_message()
+            self._closed = True
+            raise TerminalUnsupportedError(msg)
+        if not self.argv:
+            raise TerminalError("No terminal command configured")
+
+        loop = asyncio.get_running_loop()
+        self._last_activity = loop.time()
+        master_fd, slave_fd = pty.openpty()
+        self.master_fd = master_fd
+        try:
+            flags = fcntl.fcntl(master_fd, fcntl.F_GETFL)
+            fcntl.fcntl(master_fd, fcntl.F_SETFL, flags | os.O_NONBLOCK)
+            await self.resize(self.rows, self.cols)
+            self.process = await asyncio.create_subprocess_exec(
+                *self.argv,
+                stdin=slave_fd,
+                stdout=slave_fd,
+                stderr=slave_fd,
+                cwd=str(self.cwd),
+                preexec_fn=os.setsid,
+            )
+        except Exception:
+            self._close_fd()
+            raise
+        finally:
+            try:
+                os.close(slave_fd)
+            except OSError:
+                pass
+
+        self._tasks = {
+            asyncio.create_task(self._read_loop(), name="terminal-pty-read"),
+            asyncio.create_task(self._wait_process(), name="terminal-process-wait"),
+            asyncio.create_task(self._idle_watchdog(), name="terminal-idle-watchdog"),
+        }
+
+    async def write(self, data: str | bytes) -> None:
+        if self._closed or self.master_fd is None:
+            return
+        payload = data if isinstance(data, bytes) else str(data).encode()
+        if not payload:
+            return
+        self._touch()
+        try:
+            await asyncio.to_thread(os.write, self.master_fd, payload)
+        except OSError:
+            await self.close()
+
+    async def resize(self, rows: int, cols: int) -> None:
+        rows = max(1, min(MAX_ROWS, int(rows)))
+        cols = max(1, min(MAX_COLS, int(cols)))
+        self.rows = rows
+        self.cols = cols
+        if self.master_fd is None or not PTY_SUPPORTED:
+            return
+        self._touch()
+        size = struct.pack("HHHH", rows, cols, 0, 0)
+        await asyncio.to_thread(fcntl.ioctl, self.master_fd, termios.TIOCSWINSZ, size)
+
+    async def close(self) -> None:
+        async with self._close_lock:
+            if self._closed:
+                return
+            self._closing = True
+            proc = self.process
+            if proc and proc.returncode is None:
+                await self._terminate_process(proc)
+
+            current = asyncio.current_task()
+            pending = [task for task in self._tasks if task is not current and not task.done()]
+            for task in pending:
+                task.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
+            self._tasks.clear()
+            self._close_fd()
+            self._closed = True
+
+    async def _terminate_process(self, proc: asyncio.subprocess.Process) -> None:
+        try:
+            if hasattr(os, "killpg") and proc.pid:
+                os.killpg(proc.pid, signal.SIGHUP)
+            else:
+                proc.terminate()
+        except ProcessLookupError:
+            return
+        except Exception:
+            logger.debug("Failed to send terminal SIGHUP", exc_info=True)
+
+        try:
+            await asyncio.wait_for(proc.wait(), timeout=1.0)
+            return
+        except asyncio.TimeoutError:
+            pass
+
+        try:
+            if hasattr(os, "killpg") and proc.pid:
+                os.killpg(proc.pid, signal.SIGKILL)
+            else:
+                proc.kill()
+        except ProcessLookupError:
+            return
+        except Exception:
+            logger.debug("Failed to kill terminal process", exc_info=True)
+
+        try:
+            await asyncio.wait_for(proc.wait(), timeout=1.0)
+        except asyncio.TimeoutError:
+            logger.warning("Timed out waiting for terminal process to exit")
+
+    async def _read_loop(self) -> None:
+        try:
+            while not self._closed:
+                fd = self.master_fd
+                if fd is None:
+                    return
+                chunk = await asyncio.to_thread(_read_ready, fd)
+                if chunk is None:
+                    continue
+                if chunk == b"":
+                    return
+                self._touch()
+                await self._emit(chunk.decode(errors="replace"))
+        finally:
+            if not self._closing:
+                await self.close()
+
+    async def _wait_process(self) -> None:
+        proc = self.process
+        if not proc:
+            return
+        try:
+            await proc.wait()
+        finally:
+            if not self._closing:
+                await self.close()
+
+    async def _idle_watchdog(self) -> None:
+        if self.idle_timeout_s <= 0:
+            return
+        loop = asyncio.get_running_loop()
+        try:
+            while not self._closed:
+                remaining = self.idle_timeout_s - (loop.time() - self._last_activity)
+                if remaining <= 0:
+                    await self._emit("\r\n[terminal idle timeout]\r\n")
+                    await self.close()
+                    return
+                await asyncio.sleep(min(remaining, 1.0))
+        except asyncio.CancelledError:
+            raise
+
+    async def _emit(self, data: str) -> None:
+        try:
+            result = self._output(data)
+            if inspect.isawaitable(result):
+                await result
+        except Exception:
+            logger.debug("Terminal output callback failed", exc_info=True)
+
+    def _touch(self) -> None:
+        try:
+            self._last_activity = asyncio.get_running_loop().time()
+        except RuntimeError:
+            pass
+
+    def _close_fd(self) -> None:
+        fd = self.master_fd
+        self.master_fd = None
+        if fd is None:
+            return
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
+class TerminalSessionManager:
+    """Capacity guard and lifecycle wrapper for terminal sessions."""
+
+    def __init__(
+        self,
+        *,
+        max_sessions: int = DEFAULT_MAX_SESSIONS,
+        idle_timeout_s: float = DEFAULT_IDLE_TIMEOUT_S,
+    ) -> None:
+        self.max_sessions = max(1, int(max_sessions))
+        self.idle_timeout_s = float(idle_timeout_s)
+        self._sessions: set[TerminalSession] = set()
+        self._lock = asyncio.Lock()
+
+    @property
+    def active_count(self) -> int:
+        return sum(1 for session in self._sessions if not session.closed)
+
+    async def create_session(self, output: OutputCallback, **kwargs: Any) -> TerminalSession:
+        async with self._lock:
+            self._reap_closed()
+            if len(self._sessions) >= self.max_sessions:
+                raise TerminalCapacityError("Terminal session limit reached")
+            kwargs.setdefault("idle_timeout_s", self.idle_timeout_s)
+            session = TerminalSession(output, **kwargs)
+            await session.start()
+            self._sessions.add(session)
+            return session
+
+    async def close_session(self, session: TerminalSession | None) -> None:
+        if session is None:
+            return
+        async with self._lock:
+            self._sessions.discard(session)
+        await session.close()
+
+    async def close_all(self) -> None:
+        async with self._lock:
+            sessions = list(self._sessions)
+            self._sessions.clear()
+        await asyncio.gather(*(session.close() for session in sessions), return_exceptions=True)
+
+    def _reap_closed(self) -> None:
+        self._sessions = {session for session in self._sessions if not session.closed}
