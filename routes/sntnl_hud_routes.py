@@ -13,7 +13,7 @@ from starlette.websockets import WebSocketDisconnect
 from sqlalchemy import or_
 
 from core.constants import BASE_DIR
-from core.database import Document, ScheduledTask, SessionLocal
+from core.database import Document, ProviderAuthSession, ScheduledTask, SessionLocal
 from routes.document_helpers import _owner_session_filter
 from routes.auth_routes import SESSION_COOKIE
 from routes.shell_routes import _reject_cross_site, _require_admin
@@ -192,6 +192,31 @@ def _documents_snapshot(user: str) -> list[Dict[str, Any]]:
         db.close()
 
 
+def _providers_snapshot(user: str) -> list[Dict[str, Any]]:
+    """Read-only OAuth sub-login link status (goal #6 surface).
+
+    Names and freshness only — never tokens. Sessions with no owner are
+    machine-wide (device-flow links made before per-user ownership).
+    """
+    db = SessionLocal()
+    try:
+        rows = (
+            db.query(ProviderAuthSession)
+            .filter(or_(ProviderAuthSession.owner == user, ProviderAuthSession.owner.is_(None)))
+            .all()
+        )
+        return [
+            {
+                "provider": getattr(row, "provider", "") or "unknown",
+                "label": getattr(row, "label", None) or getattr(row, "provider", "") or "unknown",
+                "last_refresh": _to_iso(getattr(row, "last_refresh", None)),
+            }
+            for row in rows
+        ]
+    finally:
+        db.close()
+
+
 def _clock_snapshot() -> Dict[str, Any]:
     # Machine-local wall clock for the HUD. Browsers with
     # privacy.resistFingerprinting spoof Date() to UTC; the HUD clock renders
@@ -213,6 +238,7 @@ def _state_snapshot(user: str) -> Dict[str, Any]:
         "uptime_s": _uptime_s(),
         "server_time": _utc_now(),
         "clock": _clock_snapshot(),
+        "providers": _providers_snapshot(user),
     }
 
 

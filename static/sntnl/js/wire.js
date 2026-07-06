@@ -31,6 +31,7 @@ const refs = {
   vitalJobs: document.getElementById('vital-jobs'),
   directivesList: document.getElementById('directives-list'),
   documentsList: document.getElementById('documents-list'),
+  uplinksList: document.getElementById('uplinks-list'),
   aiWireList: document.querySelector('#ai-wire .intel-list'),
   deckStatus: document.getElementById('deck-status'),
   termReadout: document.getElementById('term-readout'),
@@ -468,6 +469,31 @@ function updateCorePill() {
   setPill('core', `CORE ${DOT} ${running ? runningLabel : 'PAUSED'}`, running ? 'is-online' : 'is-stale');
 }
 
+function renderProviders(providers) {
+  if (!refs.uplinksList) return;
+  clearNode(refs.uplinksList);
+  const rows = Array.isArray(providers) ? providers : [];
+  if (!rows.length) {
+    const row = document.createElement('div');
+    row.className = 'audio-row list-empty';
+    row.textContent = 'NO LINKED PROVIDERS';
+    refs.uplinksList.appendChild(row);
+    return;
+  }
+  for (const provider of rows) {
+    const row = document.createElement('div');
+    row.className = 'audio-row';
+    const name = document.createElement('span');
+    name.textContent = String(provider.label || provider.provider || 'UNKNOWN').toUpperCase();
+    const status = document.createElement('span');
+    status.textContent = provider.last_refresh
+      ? `LINKED · ${relativeTime(provider.last_refresh)}`
+      : 'LINKED';
+    row.append(name, status);
+    refs.uplinksList.appendChild(row);
+  }
+}
+
 function applySnapshot(snapshot) {
   const initial = !state.snapshotSeen;
   state.snapshotSeen = true;
@@ -478,6 +504,7 @@ function applySnapshot(snapshot) {
   renderAgent(snapshot?.agent, { initial });
   renderTasks(state.tasks);
   renderDocuments(state.documents);
+  renderProviders(snapshot?.providers);
 }
 
 function rerenderRelativeLists() {

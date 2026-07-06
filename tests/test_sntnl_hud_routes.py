@@ -134,9 +134,10 @@ class _FakeQuery:
 
 
 class _FakeDb:
-    def __init__(self, tasks, documents):
+    def __init__(self, tasks, documents, providers=None):
         self._tasks = tasks
         self._documents = documents
+        self._providers = providers or []
         self.closed = False
 
     def query(self, model):
@@ -145,6 +146,8 @@ class _FakeDb:
             return _FakeQuery(self._tasks)
         if table == "documents":
             return _FakeQuery(self._documents)
+        if table == "provider_auth_sessions":
+            return _FakeQuery(self._providers)
         raise AssertionError(f"unexpected model queried: {model!r}")
 
     def close(self):
@@ -220,7 +223,15 @@ def _install_sntnl_state_fakes(monkeypatch):
             owner="alice",
         )
     ]
-    fake_db = _FakeDb(tasks, documents)
+    providers = [
+        SimpleNamespace(
+            provider="copilot",
+            label="GitHub Copilot",
+            last_refresh=now,
+            owner="alice",
+        )
+    ]
+    fake_db = _FakeDb(tasks, documents, providers)
     monkeypatch.setattr(hud_routes, "SessionLocal", lambda: fake_db, raising=False)
     return fake_db
 
@@ -249,6 +260,7 @@ def test_sntnl_state_returns_live_snapshot_shape(monkeypatch, authenticated_clie
         "uptime_s",
         "server_time",
         "clock",
+        "providers",
     }
     assert payload["jobs"]["active"] == 1
     assert payload["jobs"]["queued"] == 1
@@ -278,6 +290,13 @@ def test_sntnl_state_returns_live_snapshot_shape(monkeypatch, authenticated_clie
     ]
     assert isinstance(payload["uptime_s"], (int, float))
     assert payload["server_time"].endswith("Z")
+    assert payload["providers"] == [
+        {
+            "provider": "copilot",
+            "label": "GitHub Copilot",
+            "last_refresh": "2026-07-06T12:00:00Z",
+        }
+    ]
     assert isinstance(payload["clock"]["epoch_ms"], int)
     assert isinstance(payload["clock"]["tz_offset_min"], int)
     # epoch must be current wall time, not a stale constant
