@@ -71,6 +71,12 @@ existing classic skin).
   route test; JS contract test for the latency render.
 - Gate: full pytest suite green.
 
+**Chunk 2 STATUS (2026-07-06): BUILT by Codex, verified, QA-swept, committed.**
+Gate: 4627 passed / 4 skipped / 0 failed (+5 tests). Sweep — P0/P1: none;
+P2: none new (error paths show no timing — by design). Server ring
+(deque 20) + model_load_ms in get_stats; client shows 'HEARD · 1.4s'
+from fetch-side timing.
+
 ### Chunk 3: Whisper base→small bump, measured
 - Flip `stt_model` default guidance to "small" (settings value, not code
   default — code default stays "base" for fresh installs) after a

@@ -5,6 +5,8 @@ import io
 import logging
 import httpx
 import tempfile
+import time
+from collections import deque
 from pathlib import Path
 from typing import Optional, Dict, Any
 
@@ -24,6 +26,9 @@ class STTService:
 
     def __init__(self):
         self._whisper_model = None  # lazy-init
+        self._model_load_ms = None
+        self._latency_runs = deque(maxlen=20)
+        self._last_audio_s = None
 
     # ── Settings ──
 
@@ -57,6 +62,7 @@ class STTService:
 
     def _get_whisper(self):
         if self._whisper_model is None:
+            load_started = time.monotonic()
             try:
                 from faster_whisper import WhisperModel
             except ImportError:
@@ -92,6 +98,7 @@ class STTService:
                 except Exception:
                     logger.info(f"Whisper model '{model_size}' not cached; downloading once")
                     self._whisper_model = WhisperModel(model_size, device=device, compute_type=compute_type)
+                self._model_load_ms = round((time.monotonic() - load_started) * 1000, 1)
                 logger.info(f"faster-whisper model '{model_size}' loaded on {device}")
             except Exception as e:
                 logger.error(f"Failed to load whisper model: {e}")
@@ -99,6 +106,7 @@ class STTService:
         return self._whisper_model
 
     def _transcribe_local(self, audio_bytes: bytes, language: str = "") -> Optional[str]:
+        self._last_audio_s = None
         model = self._get_whisper()
         if not model:
             return None
@@ -114,6 +122,12 @@ class STTService:
                 kwargs["language"] = language
 
             segments, info = model.transcribe(tmp_path, **kwargs)
+            duration = getattr(info, "duration", None)
+            if duration is not None:
+                try:
+                    self._last_audio_s = float(duration)
+                except (TypeError, ValueError):
+                    self._last_audio_s = None
             text = " ".join(seg.text.strip() for seg in segments)
 
             logger.info(f"Local STT: {len(text)} chars, lang={info.language}, prob={info.language_probability:.2f}")
@@ -164,6 +178,15 @@ class STTService:
 
     # ── Public interface ──
 
+    def _record_latency(self, ms: float, audio_s: Optional[float], provider: str, model: str):
+        self._latency_runs.append({
+            "ms": round(ms, 1),
+            "audio_s": audio_s,
+            "provider": provider,
+            "model": model,
+            "ts": time.monotonic(),
+        })
+
     def transcribe(self, audio_bytes: bytes) -> Optional[str]:
         settings = self._load_settings()
         if settings.get("stt_enabled") is False:
@@ -175,14 +198,19 @@ class STTService:
         if provider in ("disabled", "browser"):
             return None
 
+        started = time.monotonic()
+        audio_s = None
         if provider == "local":
-            return self._transcribe_local(audio_bytes, language)
+            text = self._transcribe_local(audio_bytes, language)
+            audio_s = self._last_audio_s
         elif provider.startswith("endpoint:"):
             endpoint_id = provider.split(":", 1)[1]
-            return self._transcribe_api(audio_bytes, endpoint_id, model, language)
+            text = self._transcribe_api(audio_bytes, endpoint_id, model, language)
         else:
             logger.error(f"Unknown STT provider: {provider}")
             return None
+        self._record_latency((time.monotonic() - started) * 1000, audio_s, provider, model)
+        return text
 
     def get_stats(self) -> Dict[str, Any]:
         settings = self._load_settings()
@@ -190,12 +218,19 @@ class STTService:
         stt_enabled = settings.get("stt_enabled", False)
         # If toggle is off, report as disabled
         effective_provider = provider if stt_enabled else "disabled"
+        runs = len(self._latency_runs)
+        last_latency_ms = self._latency_runs[-1]["ms"] if runs else None
+        avg_latency_ms = round(sum(run["ms"] for run in self._latency_runs) / runs, 1) if runs else None
 
         stats = {
             "available": self.available and stt_enabled,
             "provider": effective_provider,
             "model": settings["stt_model"],
             "language": settings.get("stt_language", ""),
+            "last_latency_ms": last_latency_ms,
+            "avg_latency_ms": avg_latency_ms,
+            "runs": runs,
+            "model_load_ms": self._model_load_ms,
         }
 
         if provider == "local":

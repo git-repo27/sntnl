@@ -66,6 +66,20 @@ def test_voice_js_consults_command_matcher_before_intent_match():
     assert re.search(r"if \(voiceCommand\) \{[\s\S]+return;[\s\S]+\}", command_block)
 
 
+def test_voice_js_renders_transcription_latency_from_client_fetch_timing():
+    src = _src(_VOICE_JS)
+    assert "function setVoiceStatusWithLatency(status, latencyMs)" in src
+    assert "`${status} · ${(latencyMs / 1000).toFixed(1)}s`" in src
+    assert "const transcribeStartedAt = performance.now();" in src
+    assert re.search(
+        r"const response = await fetch\(TRANSCRIBE_URL,[\s\S]+?const latencyMs = performance\.now\(\) - transcribeStartedAt;",
+        src,
+    )
+    assert "setVoiceStatusWithLatency('COMMAND', latencyMs);" in src
+    assert "setVoiceStatusWithLatency('HEARD', latencyMs);" in src
+    assert src.count("fetch(STATS_URL") == 1
+
+
 def test_voice_command_module_does_not_call_chat_or_llm_paths():
     src = _src(_VOICE_COMMANDS_JS)
     assert "fetch(" not in src

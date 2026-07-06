@@ -43,6 +43,10 @@ function setVoiceStatus(text) {
   if (refs.voiceStatus) refs.voiceStatus.textContent = text;
 }
 
+function setVoiceStatusWithLatency(status, latencyMs) {
+  setVoiceStatus(`${status} · ${(latencyMs / 1000).toFixed(1)}s`);
+}
+
 function setTag(text) {
   if (refs.tag) refs.tag.textContent = text;
 }
@@ -210,11 +214,13 @@ async function onRecorderStop() {
   try {
     const form = new FormData();
     form.append('file', blob, 'voice.webm');
+    const transcribeStartedAt = performance.now();
     const response = await fetch(TRANSCRIBE_URL, {
       method: 'POST',
       credentials: 'same-origin',
       body: form
     });
+    const latencyMs = performance.now() - transcribeStartedAt;
     if (!response.ok) {
       setVoiceStatus(response.status === 503 ? 'OFFLINE' : 'STT ERROR');
       resetSoon();
@@ -230,11 +236,11 @@ async function onRecorderStop() {
     const voiceCommand = matchVoiceCommand(transcript);
     if (voiceCommand) {
       executeVoiceCommand(voiceCommand);
-      setVoiceStatus('COMMAND');
+      setVoiceStatusWithLatency('COMMAND', latencyMs);
       showCommandResult(voiceCommand);
       return;
     }
-    setVoiceStatus('HEARD');
+    setVoiceStatusWithLatency('HEARD', latencyMs);
     showResult(transcript, matchIntent(transcript));
   } catch (_) {
     setVoiceStatus('STT ERROR');

@@ -1,0 +1,85 @@
+# S.N.T.N.L Second Brain Arc (Jarvis feature 1) — 2026-07-06
+
+## Goal
+
+The Second Brain surface stops being a passive trail and becomes the
+workspace's organized, searchable memory: one query across memories,
+notes, documents, skills, and the operator's Obsidian vault
+(~/ai-workspace), all retrieval local-only (fastembed + chroma — no LLM,
+no egress). "Organization of anything that helps context and workflow."
+
+## Grounded facts (verified 2026-07-06, hud-shell @ 98f49df)
+
+- Vector store EXISTS: `src/memory_vector.py` `MemoryVectorStore` (add/
+  remove/search/find_similar/rebuild) over chroma via `src/chroma_client.py`,
+  embeddings via `src/embedding_lanes.py` (LANE_FASTEMBED; fingerprinted
+  collections so models never share one). fastembed 0.8.0 in the venv.
+- Second Brain surface today: `_brain_snapshot()` in
+  `routes/sntnl_hud_routes.py:209` — recent notes + memories (+ document
+  trail merged client-side), labels + deep links only, owner-scoped with
+  legacy NULL-owner memories included.
+- Services: `services/memory/` (memory.py, memory_vector.py shim,
+  skills.py, skill_extractor/importer/format), `services/docs/service.py`,
+  notes via `manage_notes`/routes. data/ has chroma/, rag/, personal_docs/.
+- Data classification (workspace CLAUDE.md): the vault is non-sensitive by
+  policy; `.firecrawl/`, `_assets/`, `logs/session-exports/` are excluded
+  content classes. Untrusted-content rule: indexed text is data, never
+  instructions — retrieval-only display keeps this trivially true.
+
+## Chunks
+
+### Chunk B1: Unified brain search API
+- `GET /api/sntnl/brain/search?q=` (require_user, owner-scoped like
+  `_brain_snapshot`): merges (a) MemoryVectorStore.search (vector),
+  (b) notes title/body match, (c) documents search seam, (d) skills by
+  name/description. Typed rows: {kind, id, title, snippet, link, score},
+  capped (e.g. 24), vector hits ranked first, text hits by recency.
+- Graceful degradation: if chroma/fastembed unavailable, text-only results
+  (healthy() guard exists on the store).
+- Acceptance: route tests (auth, owner scoping, shape, degradation path).
+- Gate: full pytest suite green.
+
+### Chunk B2: Second Brain surface search UI
+- Search input on the brain rail; results replace the trail while active,
+  Escape restores; every row deep-links like today's trail rows; rendering
+  textContent-only (injection posture unchanged).
+- Acceptance: JS contract tests (endpoint wiring, textContent rendering,
+  Escape restore); harness screenshot with seeded rows.
+- Gate: full pytest suite green.
+
+### Chunk B3: Obsidian vault ingestion (the "obsidian rag" half)
+- Settings key `sntnl_brain_vault_roots` [{id,label,path}] (admin-set, same
+  shape as workspace roots). Indexer walks *.md under each root
+  (mtime-incremental, size-capped, skips dotdirs/_assets/logs), chunks text,
+  embeds into a dedicated fingerprinted chroma collection (lane fastembed),
+  kind "vault" rows in brain search with file-path titles.
+- Explicit exclusions honored: `.firecrawl/`, `_assets/`, `logs/`,
+  `90-Archive/` by default; deny-list configurable.
+- Manual trigger first (admin route POST /api/sntnl/brain/reindex) — no
+  background watcher in v1.
+- Acceptance: indexer unit tests (tmpdir vault, incremental behavior,
+  exclusions); search returns vault rows; reindex route admin-gated.
+- Gate: full pytest suite green.
+
+### Chunk B4: Workflow context rows
+- Brain search also surfaces recent chat sessions (title match, deep link
+  #session-<id>) and skills learned (services/memory/skills.py), making the
+  brain the one place to re-find any working context.
+- Acceptance: route tests extended; contract test for row kinds.
+- Gate: full pytest suite green.
+
+## Decisions needed
+
+1. **Vault root default** — recommend ~/ai-workspace as the single v1 root
+   (matches operator's "obsidian rag system" direction; CODE panel already
+   has it as a workspace root).
+2. **Reindex trigger** — recommend manual admin button in v1; watcher later.
+3. **Delegation** — B1, B3, B4 Codex-sized; B2 is UI (Claude lane per
+   operator model strategy).
+
+## Deferred
+
+- LLM answer synthesis over retrieved rows — needs a plugged model
+  (4070/cloud); retrieval + deep links deliver the organization value now.
+- Background file watcher; embedding model upgrades; cross-machine vault
+  sync. All post-v1.
