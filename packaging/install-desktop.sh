@@ -14,6 +14,9 @@ install -Dm644 "$PKG_DIR/sntnl-icon.png" "$HOME/.local/share/icons/hicolor/512x5
 install -Dm644 "$PKG_DIR/sntnl-icon-256.png" "$HOME/.local/share/icons/hicolor/256x256/apps/sntnl.png"
 chmod +x "$PKG_DIR/sntnl-launch.sh"
 
+# Terminal command: `sntnl` (open/start/stop/status/logs/url/tunnel).
+install -Dm755 "$PKG_DIR/sntnl" "$HOME/.local/bin/sntnl"
+
 command -v update-desktop-database >/dev/null && update-desktop-database "$HOME/.local/share/applications" || true
 command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q "$HOME/.local/share/icons/hicolor" || true
 

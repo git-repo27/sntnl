@@ -1,0 +1,97 @@
+#!/bin/bash
+# S.N.T.N.L terminal command.
+#
+#   sntnl            open the HUD (starts the service if needed)
+#   sntnl start      start the service without opening a browser
+#   sntnl stop       stop the service
+#   sntnl status     service + health summary
+#   sntnl logs       follow service logs
+#   sntnl url        print the app URL
+#   sntnl tunnel     print the SSH port-forward recipe for remote use
+#
+# The app is loopback-only by design (auth on, 127.0.0.1 bind). Inside an
+# SSH session there is no display to open a browser on, so the default
+# action prints the tunnel recipe instead — run the forward from your
+# local machine and browse http://localhost:7000 there.
+set -u
+
+PORT="${SNTNL_PORT:-7000}"
+URL="http://127.0.0.1:${PORT}/"
+
+start_service() {
+  systemctl --user start sntnl.service 2>/dev/null
+}
+
+wait_healthy() {
+  for _ in $(seq 1 40); do
+    code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 2 "$URL" 2>/dev/null)
+    if [ "$code" != "000" ] && [ -n "$code" ]; then
+      return 0
+    fi
+    sleep 0.5
+  done
+  return 1
+}
+
+in_ssh_session() {
+  [ -n "${SSH_CONNECTION:-}" ] || [ -n "${SSH_TTY:-}" ]
+}
+
+print_tunnel() {
+  host="$(hostname)"
+  cat <<EOF
+S.N.T.N.L is loopback-only (by design — auth on, no exposed ports).
+To use it from another machine, forward the port over SSH.
+
+On your LOCAL machine, run:
+
+    ssh -N -L ${PORT}:127.0.0.1:${PORT} ${USER}@${host}
+
+then open:
+
+    http://localhost:${PORT}
+
+(Use your Tailscale name/address for ${host} if that is how you reach
+this machine. Ctrl-C the ssh command to close the tunnel.)
+EOF
+}
+
+case "${1:-open}" in
+  open)
+    start_service
+    wait_healthy || { echo "sntnl: app did not answer on ${URL}" >&2; exit 1; }
+    if in_ssh_session; then
+      echo "sntnl: SSH session detected — no browser here. Remote recipe:"
+      echo
+      print_tunnel
+      exit 0
+    fi
+    exec xdg-open "$URL"
+    ;;
+  start)
+    start_service
+    wait_healthy && echo "sntnl: up at ${URL}" || { echo "sntnl: service started but not answering yet" >&2; exit 1; }
+    ;;
+  stop)
+    systemctl --user stop sntnl.service
+    echo "sntnl: stopped"
+    ;;
+  status)
+    systemctl --user --no-pager status sntnl.service | head -5
+    code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 2 "$URL" 2>/dev/null)
+    echo "health: HTTP ${code:-000} at ${URL}"
+    ;;
+  logs)
+    exec journalctl --user -u sntnl.service -f
+    ;;
+  url)
+    echo "$URL"
+    ;;
+  tunnel)
+    print_tunnel
+    ;;
+  *)
+    echo "usage: sntnl [open|start|stop|status|logs|url|tunnel]" >&2
+    exit 2
+    ;;
+esac
