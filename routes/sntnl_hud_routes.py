@@ -191,6 +191,18 @@ def _documents_snapshot(user: str) -> list[Dict[str, Any]]:
         db.close()
 
 
+def _clock_snapshot() -> Dict[str, Any]:
+    # Machine-local wall clock for the HUD. Browsers with
+    # privacy.resistFingerprinting spoof Date() to UTC; the HUD clock renders
+    # from this instead so it always shows the host's local time.
+    local = datetime.now().astimezone()
+    offset = local.utcoffset()
+    return {
+        "epoch_ms": int(time.time() * 1000),
+        "tz_offset_min": int(offset.total_seconds() // 60) if offset else 0,
+    }
+
+
 def _state_snapshot(user: str) -> Dict[str, Any]:
     return {
         "jobs": _jobs_snapshot(),
@@ -199,6 +211,7 @@ def _state_snapshot(user: str) -> Dict[str, Any]:
         "documents": _documents_snapshot(user),
         "uptime_s": _uptime_s(),
         "server_time": _utc_now(),
+        "clock": _clock_snapshot(),
     }
 
 

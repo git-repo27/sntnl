@@ -248,6 +248,7 @@ def test_sntnl_state_returns_live_snapshot_shape(monkeypatch, authenticated_clie
         "documents",
         "uptime_s",
         "server_time",
+        "clock",
     }
     assert payload["jobs"]["active"] == 1
     assert payload["jobs"]["queued"] == 1
@@ -277,6 +278,10 @@ def test_sntnl_state_returns_live_snapshot_shape(monkeypatch, authenticated_clie
     ]
     assert isinstance(payload["uptime_s"], (int, float))
     assert payload["server_time"].endswith("Z")
+    assert isinstance(payload["clock"]["epoch_ms"], int)
+    assert isinstance(payload["clock"]["tz_offset_min"], int)
+    # epoch must be current wall time, not a stale constant
+    assert abs(payload["clock"]["epoch_ms"] / 1000 - time.time()) < 60
     assert fake_db.closed is True
 
 
