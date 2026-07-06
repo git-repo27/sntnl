@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en" data-sntnl-theme="amber">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>S.N.T.N.L</title>
+  <link rel="manifest" href="/static/manifest.json">
+  <meta name="theme-color" content="#080704">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="format-detection" content="telephone=no, date=no, address=no, email=no">
+  <link rel="apple-touch-icon" href="/static/icons/icon-192.png">
+  <script nonce="{{CSP_NONCE}}">
+  (function(){
+    try {
+      var stored = localStorage.getItem('sntnl-theme');
+      var theme = stored === 'cyan' ? 'cyan' : 'amber';
+      document.documentElement.dataset.sntnlTheme = theme;
+      document.documentElement.style.colorScheme = 'dark';
+      var meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) meta.setAttribute('content', theme === 'cyan' ? '#041012' : '#080704');
+    } catch (_) {}
+  })();
+  </script>
+  <link rel="stylesheet" href="/static/sntnl/sntnl.css">
+</head>
+<body>
+  <div id="sntnl-shell" class="hud-shell">
+    <header class="hud-topbar" aria-label="SNTNL status header">
+      <section class="hud-brand" aria-labelledby="sntnl-title">
+        <h1 id="sntnl-title">S . N . T . N . L</h1>
+        <p>SENTINEL NEURAL TERMINAL</p>
+      </section>
+
+      <section class="hud-statusline" aria-label="Subsystem status">
+        <div class="subsystem-pills">
+          <span class="subsystem-pill"><span aria-hidden="true">●</span> CORE · IDLE</span>
+          <span class="subsystem-pill"><span aria-hidden="true">●</span> LINK · ONLINE</span>
+          <span class="subsystem-pill"><span aria-hidden="true">●</span> RUNNER · ALIVE</span>
+        </div>
+        <button id="clear-all" class="hud-mini-button" type="button" hidden>CLEAR ALL</button>
+      </section>
+
+      <section class="hud-clock" aria-label="Current time">
+        <div class="clock-face">
+          <time id="clock-hours" datetime="">00:00</time><span id="clock-seconds">:00</span>
+        </div>
+        <div class="clock-meta">
+          <time id="clock-date" datetime="">MON · JUL 6</time>
+          <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Switch to cyan theme" aria-pressed="false">
+            <span class="theme-swatch" aria-hidden="true"></span>
+            <span id="theme-toggle-label">AMBER</span>
+          </button>
+        </div>
+      </section>
+    </header>
+
+    <main class="hud-main" aria-label="SNTNL operator shell">
+      <aside class="hud-rail hud-rail-left" aria-label="System context">
+        <section class="hud-section" aria-labelledby="system-vitals-title">
+          <header class="section-header">
+            <h2 id="system-vitals-title">SYSTEM VITALS</h2>
+          </header>
+          <div class="vitals-grid">
+            <article id="vital-system" class="metric-card is-standby">
+              <div class="metric-head">
+                <span>SYSTEM</span>
+                <span class="standby-tag">STANDBY</span>
+              </div>
+              <div class="metric-value">72%</div>
+              <div class="metric-delta">+04 LOAD WINDOW</div>
+              <svg class="sparkline" viewBox="0 0 120 32" aria-hidden="true"></svg>
+            </article>
+
+            <article id="vital-ai-window" class="metric-card">
+              <div class="metric-head">
+                <span>AI WINDOW</span>
+              </div>
+              <div class="metric-value">128K</div>
+              <div class="metric-delta">CTX READY</div>
+              <svg class="sparkline" viewBox="0 0 120 32" aria-hidden="true"></svg>
+            </article>
+
+            <article id="vital-market" class="metric-card is-standby">
+              <div class="metric-head">
+                <span>MARKET</span>
+                <span class="standby-tag">STANDBY</span>
+              </div>
+              <div class="metric-value">0.00</div>
+              <div class="metric-delta">FEED PENDING</div>
+              <svg class="sparkline" viewBox="0 0 120 32" aria-hidden="true"></svg>
+            </article>
+
+            <article id="vital-jobs" class="metric-card">
+              <div class="metric-head">
+                <span>JOBS</span>
+              </div>
+              <div class="metric-value">03</div>
+              <div class="metric-delta">QUEUE IDLE</div>
+              <svg class="sparkline" viewBox="0 0 120 32" aria-hidden="true"></svg>
+            </article>
+          </div>
+        </section>
+
+        <section class="hud-section" aria-labelledby="directives-title">
+          <header class="section-header">
+            <h2 id="directives-title">DIRECTIVES</h2>
+          </header>
+          <ul id="directives-list" class="check-list">
+            <li><span class="check-mark" aria-hidden="true"></span><span>Review overnight anomalies</span></li>
+            <li><span class="check-mark" aria-hidden="true"></span><span>Stage morning command deck</span></li>
+            <li><span class="check-mark" aria-hidden="true"></span><span>Hold terminal transcript closed</span></li>
+          </ul>
+        </section>
+
+        <section class="hud-section" aria-labelledby="documents-title">
+          <header class="section-header">
+            <h2 id="documents-title">DOCUMENTS</h2>
+          </header>
+          <div id="documents-list" class="document-list">
+            <div class="document-row"><span>mission-log.md</span><time datetime="">4m</time></div>
+            <div class="document-row"><span>ops-snapshot.json</span><time datetime="">18m</time></div>
+            <div class="document-row"><span>vault-index.txt</span><time datetime="">1h</time></div>
+          </div>
+        </section>
+      </aside>
+
+      <section class="hud-core" aria-label="Core visualization">
+        <div id="core-stage">
+          <canvas id="core-canvas" aria-label="SNTNL core visualization placeholder"></canvas>
+          <div id="result-cards" aria-live="polite"></div>
+          <div class="core-reticle" aria-hidden="true"></div>
+          <div class="grid-floor" aria-hidden="true"></div>
+          <div id="primary-directive" class="primary-directive">
+            <span>PRIMARY DIRECTIVE</span>
+            <strong>ALIGN · OBSERVE · EXECUTE</strong>
+          </div>
+          <div id="term-dock" class="term-dock">
+            <button id="term-dock-toggle" class="term-dock-toggle" type="button" aria-expanded="false" aria-controls="term-dock-panel">
+              TRANSCRIPT <span aria-hidden="true">▸</span>
+            </button>
+            <div id="term-dock-panel" class="term-dock-panel" role="region" aria-label="Terminal transcript"></div>
+          </div>
+        </div>
+      </section>
+
+      <aside class="hud-rail hud-rail-right" aria-label="Command deck">
+        <section class="hud-section command-section" aria-labelledby="command-deck-title">
+          <header class="section-header command-header">
+            <h2 id="command-deck-title">COMMAND DECK</h2>
+            <p id="deck-status">IDLE · 0/3 ACTIVE · 0 QUEUED</p>
+          </header>
+          <div id="deck-grid" class="deck-grid">
+            <button class="intent-button" type="button" data-intent="am-report">&bull; AM REPORT</button>
+            <button class="intent-button" type="button" data-intent="plan-today">&bull; PLAN TODAY</button>
+            <button class="intent-button" type="button" data-intent="inbox-brief">&bull; INBOX BRIEF</button>
+            <button class="intent-button" type="button" data-intent="wk-review">&bull; WK REVIEW</button>
+            <button class="intent-button" type="button" data-intent="metrics-pull">&bull; METRICS PULL</button>
+            <button class="intent-button" type="button" data-intent="vault-clean">&bull; VAULT CLEAN</button>
+          </div>
+          <p class="panel-footnote">INTENTS WRITE TO QUEUE — RUNNER EXECUTES</p>
+        </section>
+
+        <section id="audio-panel" class="hud-section audio-panel" aria-labelledby="audio-title">
+          <header class="section-header">
+            <h2 id="audio-title">AUDIO I/O</h2>
+          </header>
+          <div class="waveform-placeholder" aria-hidden="true"></div>
+          <div class="audio-row"><span>VOICE LINK</span><span>STANDBY</span></div>
+          <div class="audio-row"><span>HOLD SPACE TO TALK</span><span>ESC TO STOP</span></div>
+        </section>
+
+        <section id="ai-wire" class="hud-section ai-wire" aria-labelledby="ai-wire-title">
+          <header class="section-header">
+            <h2 id="ai-wire-title">AI WIRE</h2>
+          </header>
+          <ul class="intel-list">
+            <li>Runner heartbeat steady; no active command payload.</li>
+            <li>Workspace scan idle; vault deltas staged for later feed.</li>
+          </ul>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <template id="result-card-template">
+    <article class="result-card">
+      <span class="result-card-glyph" aria-hidden="true">&#9670;</span>
+      <div class="result-card-copy">
+        <h3>RESULT TITLE</h3>
+        <p>Result subtitle lands here.</p>
+      </div>
+      <button class="result-card-close" type="button" aria-label="Close result card">&times;</button>
+    </article>
+  </template>
+
+  <script type="module" src="/static/sntnl/js/theme.js"></script>
+  <script type="module" src="/static/sntnl/js/clock.js"></script>
+  <script type="module" src="/static/sntnl/js/layout.js"></script>
+</body>
+</html>

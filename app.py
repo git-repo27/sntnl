@@ -819,10 +819,16 @@ app.include_router(setup_contacts_routes())
 from companion import setup_companion_routes
 app.include_router(setup_companion_routes())
 
+from routes.sntnl_hud_routes import setup_sntnl_hud_routes
+app.include_router(setup_sntnl_hud_routes())
+
 # ========= ROUTES (kept in app.py) =========
 
 @app.get("/")
 async def serve_index(request: Request):
+    hud_path = abs_join(BASE_DIR, "static/sntnl/sntnl.html")
+    if os.path.exists(hud_path):
+        return serve_html_with_nonce(request, hud_path)
     static_path = abs_join(BASE_DIR, "static/index.html")
     if os.path.exists(static_path):
         return serve_html_with_nonce(request, static_path)
@@ -831,6 +837,13 @@ async def serve_index(request: Request):
     # a missing index.html is a broken deployment (server fault), not a client
     # "not found". This keeps the app-shell route consistent with the other
     # bundled-template routes instead of mislabelling the fault as a 404.
+    return serve_html_with_nonce(request, abs_join(BASE_DIR, "index.html"))
+
+@app.get("/classic")
+async def serve_classic(request: Request):
+    static_path = abs_join(BASE_DIR, "static/index.html")
+    if os.path.exists(static_path):
+        return serve_html_with_nonce(request, static_path)
     return serve_html_with_nonce(request, abs_join(BASE_DIR, "index.html"))
 
 @app.get("/notes")
