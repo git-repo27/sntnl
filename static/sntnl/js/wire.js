@@ -64,6 +64,7 @@ const state = {
   coreTimer: 0,
   tasks: [],
   documents: [],
+  brain: [],
   intentRuns: { active: 0, queued: 0 }
 };
 
@@ -371,29 +372,50 @@ function renderTasks(tasks) {
   }
 }
 
-function renderDocuments(documents) {
+const VAULT_TRAIL_MAX = 8;
+
+// Second-brain trail (goal #5): documents + notes + memories merged by
+// recency; each row deep-links into its classic surface.
+function renderVaultTrail() {
   clearNode(refs.documentsList);
-  const rows = Array.isArray(documents) ? documents : [];
+  const trail = [];
+  for (const doc of Array.isArray(state.documents) ? state.documents : []) {
+    trail.push({ kind: 'DOC', title: doc.title || 'Untitled', updated: doc.updated, link: '/library' });
+  }
+  for (const item of Array.isArray(state.brain) ? state.brain : []) {
+    trail.push({
+      kind: item.kind === 'memory' ? 'MEM' : 'NOTE',
+      title: item.title || 'Untitled',
+      updated: item.updated,
+      link: item.link || (item.kind === 'memory' ? '/memory' : '/notes')
+    });
+  }
+  trail.sort((a, b) => (parseDate(b.updated)?.getTime() || 0) - (parseDate(a.updated)?.getTime() || 0));
+  const rows = trail.slice(0, VAULT_TRAIL_MAX);
   if (!rows.length) {
     const row = document.createElement('div');
     row.className = 'document-row list-empty';
     const title = document.createElement('span');
-    title.textContent = 'NO RECENT DOCUMENTS';
+    title.textContent = 'VAULT EMPTY';
     row.append(title);
     refs.documentsList?.appendChild(row);
     return;
   }
-  for (const doc of rows) {
-    const row = document.createElement('div');
-    row.className = 'document-row';
+  for (const item of rows) {
+    const row = document.createElement('a');
+    row.className = 'document-row trail-row';
+    row.href = item.link;
+    const kind = document.createElement('span');
+    kind.className = 'trail-kind';
+    kind.textContent = item.kind;
     const title = document.createElement('span');
-    title.textContent = doc.title || 'Untitled';
+    title.textContent = item.title;
     const time = document.createElement('time');
-    if (doc.updated) {
-      time.dateTime = doc.updated;
+    if (item.updated) {
+      time.dateTime = item.updated;
     }
-    time.textContent = relativeTime(doc.updated);
-    row.append(title, time);
+    time.textContent = relativeTime(item.updated);
+    row.append(kind, title, time);
     refs.documentsList?.appendChild(row);
   }
 }
@@ -499,17 +521,18 @@ function applySnapshot(snapshot) {
   state.snapshotSeen = true;
   state.tasks = Array.isArray(snapshot?.tasks) ? snapshot.tasks : [];
   state.documents = Array.isArray(snapshot?.documents) ? snapshot.documents : [];
+  state.brain = Array.isArray(snapshot?.brain) ? snapshot.brain : [];
   renderSystem(snapshot?.uptime_s);
   renderJobs(snapshot?.jobs, { initial });
   renderAgent(snapshot?.agent, { initial });
   renderTasks(state.tasks);
-  renderDocuments(state.documents);
+  renderVaultTrail();
   renderProviders(snapshot?.providers);
 }
 
 function rerenderRelativeLists() {
   renderTasks(state.tasks);
-  renderDocuments(state.documents);
+  renderVaultTrail();
   renderAiWire();
 }
 

@@ -148,6 +148,8 @@ class _FakeDb:
             return _FakeQuery(self._documents)
         if table == "provider_auth_sessions":
             return _FakeQuery(self._providers)
+        if table in ("notes", "memories"):
+            return _FakeQuery([])
         raise AssertionError(f"unexpected model queried: {model!r}")
 
     def close(self):
@@ -261,6 +263,7 @@ def test_sntnl_state_returns_live_snapshot_shape(monkeypatch, authenticated_clie
         "server_time",
         "clock",
         "providers",
+        "brain",
     }
     assert payload["jobs"]["active"] == 1
     assert payload["jobs"]["queued"] == 1
@@ -290,6 +293,7 @@ def test_sntnl_state_returns_live_snapshot_shape(monkeypatch, authenticated_clie
     ]
     assert isinstance(payload["uptime_s"], (int, float))
     assert payload["server_time"].endswith("Z")
+    assert payload["brain"] == []
     assert payload["providers"] == [
         {
             "provider": "copilot",
@@ -573,3 +577,58 @@ def test_ssh_targets_skips_malformed_settings_entries(monkeypatch):
     assert set(targets) == {"good"}
     assert targets["good"]["label"] == "Lab"
     assert targets["good"]["argv"][0] == "ssh"
+
+
+def test_brain_snapshot_merges_notes_and_memories(monkeypatch):
+    """Second-brain trail: notes + memories, short labels only, deep-links."""
+    now = datetime(2026, 7, 6, 12, 0, tzinfo=timezone.utc)
+
+    class _BrainDb:
+        def query(self, model):
+            table = getattr(model, "__tablename__", "")
+            if table == "notes":
+                return _FakeQuery(
+                    [
+                        SimpleNamespace(
+                            id="note-1",
+                            title="  Groceries  ",
+                            archived=False,
+                            owner="alice",
+                            updated_at=now,
+                        )
+                    ]
+                )
+            if table == "memories":
+                return _FakeQuery(
+                    [
+                        SimpleNamespace(
+                            id="mem-1",
+                            text="Operator prefers amber theme " + "x" * 80,
+                            owner="alice",
+                            timestamp=int(now.timestamp()),
+                        )
+                    ]
+                )
+            raise AssertionError(f"unexpected model queried: {model!r}")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(hud_routes, "SessionLocal", lambda: _BrainDb(), raising=False)
+
+    items = hud_routes._brain_snapshot("alice")
+
+    assert {item["kind"] for item in items} == {"note", "memory"}
+    note = next(item for item in items if item["kind"] == "note")
+    assert note == {
+        "id": "note-1",
+        "kind": "note",
+        "title": "Groceries",
+        "updated": "2026-07-06T12:00:00Z",
+        "link": "/notes",
+    }
+    memory = next(item for item in items if item["kind"] == "memory")
+    assert memory["id"] == "mem-1"
+    assert memory["link"] == "/memory"
+    assert len(memory["title"]) <= 57  # content truncated, never full text
+    assert memory["updated"] == "2026-07-06T12:00:00Z"

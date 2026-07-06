@@ -13,7 +13,7 @@ from starlette.websockets import WebSocketDisconnect
 from sqlalchemy import or_
 
 from core.constants import BASE_DIR
-from core.database import Document, ProviderAuthSession, ScheduledTask, SessionLocal
+from core.database import Document, Memory, Note, ProviderAuthSession, ScheduledTask, SessionLocal
 from routes.document_helpers import _owner_session_filter
 from routes.auth_routes import SESSION_COOKIE
 from routes.shell_routes import _reject_cross_site, _require_admin
@@ -192,6 +192,74 @@ def _documents_snapshot(user: str) -> list[Dict[str, Any]]:
         db.close()
 
 
+_BRAIN_ITEM_LIMIT = 6
+_BRAIN_LABEL_CHARS = 57
+
+
+def _brain_snapshot(user: str) -> list[Dict[str, Any]]:
+    """Second-brain trail (goal #5): recent notes + memory entries.
+
+    Short labels + timestamps only; the client merges these with the
+    document trail and deep-links each row into its classic surface
+    (/notes, /memory). Notes are strictly owner-scoped like documents;
+    memories include legacy NULL-owner rows (machine-wide facts).
+    """
+    db = SessionLocal()
+    try:
+        items: list[Dict[str, Any]] = []
+
+        notes = (
+            db.query(Note)
+            .filter(Note.owner == user)
+            .filter(or_(Note.archived == False, Note.archived.is_(None)))  # noqa: E712
+            .order_by(Note.updated_at.desc())
+            .limit(_BRAIN_ITEM_LIMIT)
+            .all()
+        )
+        for note in notes:
+            title = (getattr(note, "title", "") or "").strip() or "Untitled note"
+            items.append(
+                {
+                    "id": note.id,
+                    "kind": "note",
+                    "title": title[:_BRAIN_LABEL_CHARS],
+                    "updated": _to_iso(getattr(note, "updated_at", None)),
+                    "link": "/notes",
+                }
+            )
+
+        memories = (
+            db.query(Memory)
+            .filter(or_(Memory.owner == user, Memory.owner.is_(None)))
+            .order_by(Memory.timestamp.desc())
+            .limit(_BRAIN_ITEM_LIMIT)
+            .all()
+        )
+        for memory in memories:
+            text = " ".join((getattr(memory, "text", "") or "").split())
+            label = text[:_BRAIN_LABEL_CHARS] or "Empty memory"
+            ts = getattr(memory, "timestamp", None)
+            updated = None
+            if ts:
+                updated = (
+                    datetime.fromtimestamp(int(ts), tz=timezone.utc)
+                    .isoformat()
+                    .replace("+00:00", "Z")
+                )
+            items.append(
+                {
+                    "id": memory.id,
+                    "kind": "memory",
+                    "title": label,
+                    "updated": updated,
+                    "link": "/memory",
+                }
+            )
+        return items
+    finally:
+        db.close()
+
+
 def _providers_snapshot(user: str) -> list[Dict[str, Any]]:
     """Read-only OAuth sub-login link status (goal #6 surface).
 
@@ -239,6 +307,7 @@ def _state_snapshot(user: str) -> Dict[str, Any]:
         "server_time": _utc_now(),
         "clock": _clock_snapshot(),
         "providers": _providers_snapshot(user),
+        "brain": _brain_snapshot(user),
     }
 
 
