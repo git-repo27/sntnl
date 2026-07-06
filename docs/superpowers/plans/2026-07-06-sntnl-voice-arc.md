@@ -100,6 +100,13 @@ from fetch-side timing.
   synthetic dictation and the note appears via the notes API.
 - Gate: full pytest suite green.
 
+**Chunk 3 STATUS (2026-07-06): DONE — measured, small ADOPTED.** whisper-small
+was already in the HF cache (no new egress; verified loading with
+HF_HUB_OFFLINE=1). Rig numbers, 4s audio, warm CPU: base avg 5704ms /
+small avg 7063ms (cold load 696ms vs 1570ms). Both miss the ~4s
+aspiration; delta is ~1.4s and the every-word command matcher is
+accuracy-bound, so small wins. Real app flipped to stt_model=small.
+
 **Chunk 4 STATUS (2026-07-06): BUILT by Codex (run killed during its final
 gate — diff was complete; Claude ran the gate + sweep), committed.** Gate:
 4631 passed / 4 skipped / 0 failed (+4 tests). Sweep — P0/P1: none. Notes
