@@ -39,20 +39,24 @@ in_ssh_session() {
 
 print_tunnel() {
   host="$(hostname)"
+  # sshd here may listen on a nonstandard port — detect it so the printed
+  # command works verbatim (22 is only a fallback guess).
+  ssh_port="$(ss -tln 2>/dev/null | awk '{print $4}' | grep -oE ':[0-9]+$' | tr -d ':' | grep -E '^(22|2222|22022)$' | head -1)"
+  ssh_port="${ssh_port:-22}"
   cat <<EOF
 S.N.T.N.L is loopback-only (by design — auth on, no exposed ports).
 To use it from another machine, forward the port over SSH.
 
 On your LOCAL machine, run:
 
-    ssh -N -L ${PORT}:127.0.0.1:${PORT} ${USER}@${host}
+    ssh -N -L ${PORT}:127.0.0.1:${PORT} -p ${ssh_port} ${USER}@${host}
 
 then open:
 
     http://localhost:${PORT}
 
 (Use your Tailscale name/address for ${host} if that is how you reach
-this machine. Ctrl-C the ssh command to close the tunnel.)
+this machine. -N holds the tunnel with no shell; Ctrl-C closes it.)
 EOF
 }
 
