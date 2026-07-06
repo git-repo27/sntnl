@@ -1021,6 +1021,21 @@ def _classify_agent_request(messages: List[Dict], last_user: str) -> Dict[str, o
             or has(r"\b(kill|stop|cancel|terminate|check|tail|show|list)\b.{0,16}\bjobs?\b")
             or has(r"\bjobs?\b.{0,16}\b(output|status|done|finished|running)\b")):
         domains.add("files")
+    # CODE-panel-style edit instructions ("Add a function farewell(name) to
+    # src/app.py") name a concrete path or a code construct without using any
+    # of the file verbs above. Without these two rules such requests classify
+    # low-signal, the workspace branch offers read-only tools only, and the
+    # agent cannot write — it falls back to the python REPL and hallucinates
+    # a successful edit (first live agent run, 2026-07-06).
+    if has(r"\b[\w-]+(?:/[\w.-]+)*\.(?:py|pyw|js|mjs|cjs|ts|tsx|jsx|json|md|rst|"
+           r"txt|html|css|scss|yml|yaml|toml|ini|cfg|sh|bash|zsh|rs|go|java|kt|"
+           r"c|h|cc|hh|cpp|hpp|cs|rb|php|swift|sql|proto|vue|svelte)\b"):
+        domains.add("files")
+    if _code_write_intent and has(
+        r"\b(add|create|write|implement|build|refactor|rename|remove|delete|"
+        r"modify|change|update|fix|insert|append|extend)\b"
+    ):
+        domains.add("files")
     if has(r"\b(endpoint|api token|mcp|webhook|preference|configure|config|setting)\b"):
         domains.add("settings")
     if has(r"\b(contact|contacts|phone|phone number|address book|vcard)\b"):

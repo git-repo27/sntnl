@@ -1,10 +1,11 @@
 // CODE workspace (sub-project G): file tree + CodeMirror editor + agent-edit
-// diff review. The agent runs through the app's own /api/chat seam with
+// diff review. The agent runs through the app's own /api/chat_stream seam with
 // mode=agent and workspace=<root path>; edits land in the working tree and
 // are reviewed here as git diff cards with per-file APPLY / REJECT.
 
 const ROOTS_URL = '/api/sntnl/workspace/roots';
-const CHAT_URL = '/api/chat';
+const CHAT_URL = '/api/chat_stream';
+const SESSION_URL = '/api/session';
 const MAX_LOG_LINES = 80;
 
 const refs = {
@@ -264,15 +265,31 @@ async function runAgent() {
   setStatus('AGENT RUNNING');
   logLine(`▸ ${instruction}`, 'is-instruction');
 
-  const form = new FormData();
-  form.append('message', instruction);
-  form.append('session', `sntnl-code-${Date.now()}`);
-  form.append('mode', 'agent');
-  form.append('workspace', root.path);
-  form.append('allow_bash', 'true');
-  form.append('no_memory', 'true');
-
   try {
+    // chat_stream rejects unknown session ids, so create a bare session per
+    // run (same skip_validation fallback the main chat compose uses); the
+    // server resolves the default endpoint/model at chat time.
+    const sessionForm = new FormData();
+    sessionForm.append('name', `SNTNL CODE ${new Date().toISOString().slice(0, 16)}`);
+    sessionForm.append('skip_validation', 'true');
+    const sessionRes = await fetch(SESSION_URL, {
+      method: 'POST',
+      credentials: 'same-origin',
+      body: sessionForm
+    });
+    const sessionId = sessionRes.ok ? (((await sessionRes.json()) || {}).id || '') : '';
+    if (!sessionId) {
+      throw new Error(`session create failed (${sessionRes.status})`);
+    }
+
+    const form = new FormData();
+    form.append('message', instruction);
+    form.append('session', sessionId);
+    form.append('mode', 'agent');
+    form.append('workspace', root.path);
+    form.append('allow_bash', 'true');
+    form.append('no_memory', 'true');
+
     const response = await fetch(CHAT_URL, {
       method: 'POST',
       credentials: 'same-origin',

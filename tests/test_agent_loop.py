@@ -74,6 +74,44 @@ def test_polish_internet_search_request_classifies_as_web():
     assert "web" in intent["domains"]
 
 
+def test_path_token_instruction_classifies_as_files():
+    # First live CODE-panel agent run (2026-07-06): this exact phrasing matched
+    # no domain regex ("add" is not a file verb, "src/app.py" is not the word
+    # "file"), classified low-signal, and the agent was offered read-only tools
+    # only — it then hallucinated a successful edit via the python REPL tool.
+    intent = _classify_agent_request(
+        [],
+        'Add a function farewell(name) to src/app.py that returns f"farewell, '
+        '{name}!" — keep the existing greet function unchanged.',
+    )
+
+    assert intent["low_signal"] is False
+    assert "files" in intent["domains"]
+
+
+def test_bare_filename_instruction_classifies_as_files():
+    intent = _classify_agent_request([], "Add an install section to README.md")
+
+    assert intent["low_signal"] is False
+    assert "files" in intent["domains"]
+
+
+def test_write_verb_with_code_noun_classifies_as_files():
+    intent = _classify_agent_request(
+        [], "Implement a helper class for retry backoff"
+    )
+
+    assert intent["low_signal"] is False
+    assert "files" in intent["domains"]
+
+
+def test_casual_greeting_stays_low_signal():
+    intent = _classify_agent_request([], "hey there")
+
+    assert intent["low_signal"] is True
+    assert intent["domains"] == set()
+
+
 def test_insert_before_latest_user_places_context_before_last_user_turn():
     messages = [
         {"role": "user", "content": "first"},
