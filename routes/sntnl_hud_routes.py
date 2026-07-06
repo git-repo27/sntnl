@@ -6,7 +6,7 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, Optional
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy import or_
 
@@ -16,6 +16,15 @@ from routes.document_helpers import _owner_session_filter
 from src.app_helpers import abs_join, serve_html_with_nonce
 from src.auth_helpers import require_user
 from src import agent_runs, bg_jobs
+from services.sntnl_intents import (
+    INTENTS,
+    ensure_intent_task,
+    intent_event_snapshot,
+    is_inflight_status,
+    latest_run,
+    run_payload,
+    serialize_intents,
+)
 
 
 _STARTED_AT_MONOTONIC = time.monotonic()
@@ -194,7 +203,15 @@ async def _is_disconnected(request: Request) -> bool:
     return bool(disconnected)
 
 
-async def _event_stream(request: Request) -> Iterable[str]:
+def _latest_task_run_payload(task_id: str) -> Dict[str, Any] | None:
+    db = SessionLocal()
+    try:
+        return run_payload(latest_run(db, task_id))
+    finally:
+        db.close()
+
+
+async def _event_stream(request: Request, user: str) -> Iterable[str]:
     yield _sse("heartbeat", {"t": _utc_now(), "uptime_s": _uptime_s()})
 
     last_heartbeat = time.monotonic()
@@ -202,6 +219,7 @@ async def _event_stream(request: Request) -> Iterable[str]:
     last_slow_hint = time.monotonic()
     last_jobs_sig = _signature(_jobs_snapshot())
     last_agent_sig = _signature(_agent_snapshot())
+    last_intents = intent_event_snapshot(SessionLocal, user)
 
     while True:
         if await _is_disconnected(request):
@@ -225,6 +243,12 @@ async def _event_stream(request: Request) -> Iterable[str]:
                 yield _sse("agent", agent_payload)
                 last_agent_sig = agent_sig
 
+            intent_payload = intent_event_snapshot(SessionLocal, user)
+            for intent_id, event in intent_payload.items():
+                if event != last_intents.get(intent_id):
+                    yield _sse("intent", event)
+            last_intents = intent_payload
+
             last_fast_poll = now
 
         if now - last_slow_hint >= _SLOW_HINT_S:
@@ -236,7 +260,7 @@ async def _event_stream(request: Request) -> Iterable[str]:
         await asyncio.sleep(0.5)
 
 
-def setup_sntnl_hud_routes() -> APIRouter:
+def setup_sntnl_hud_routes(task_scheduler=None) -> APIRouter:
     router = APIRouter(tags=["sntnl"])
 
     @router.get("/sntnl")
@@ -248,9 +272,36 @@ def setup_sntnl_hud_routes() -> APIRouter:
         user = require_user(request)
         return _state_snapshot(user)
 
+    @router.get("/api/sntnl/intents")
+    async def sntnl_intents(request: Request):
+        user = require_user(request)
+        return {"intents": serialize_intents(SessionLocal, user)}
+
+    @router.post("/api/sntnl/intents/{intent_id}/run")
+    async def run_sntnl_intent(request: Request, intent_id: str):
+        user = require_user(request)
+        if intent_id not in INTENTS:
+            raise HTTPException(404, "Intent not found")
+
+        task = ensure_intent_task(SessionLocal, intent_id, user)
+        current = _latest_task_run_payload(task.id)
+        if current and is_inflight_status(current.get("status")):
+            return {"task_id": task.id, "status": current["phase"]}
+
+        if task_scheduler is None or not hasattr(task_scheduler, "run_task_now"):
+            raise HTTPException(503, "Task scheduler unavailable")
+
+        started = await task_scheduler.run_task_now(task.id)
+        if not started:
+            current = _latest_task_run_payload(task.id)
+            status = current["phase"] if current and is_inflight_status(current.get("status")) else "running"
+            return {"task_id": task.id, "status": status}
+
+        return {"task_id": task.id, "status": "queued"}
+
     @router.get("/api/sntnl/events")
     async def sntnl_events(request: Request):
-        require_user(request)
-        return StreamingResponse(_event_stream(request), media_type="text/event-stream")
+        user = require_user(request)
+        return StreamingResponse(_event_stream(request, user), media_type="text/event-stream")
 
     return router

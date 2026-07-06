@@ -62,7 +62,8 @@ const state = {
   coreInitError: false,
   coreTimer: 0,
   tasks: [],
-  documents: []
+  documents: [],
+  intentRuns: { active: 0, queued: 0 }
 };
 
 function metric(card) {
@@ -198,7 +199,7 @@ function jobLabel(job) {
   return `JOB ${id} ${job.status || 'done'}`;
 }
 
-function addAiWire(label, when) {
+export function addAiWire(label, when) {
   state.aiWire.unshift({
     label,
     when: when || new Date().toISOString()
@@ -259,7 +260,7 @@ function agentLabel(sessionId, status) {
   return `AGENT ${String(sessionId).slice(0, 8)} ${String(status || 'done').toUpperCase()}`;
 }
 
-function triggerCoreCompletion() {
+export function triggerCoreCompletion() {
   window.clearTimeout(state.coreTimer);
   pulse();
   setCoreState('executing');
@@ -313,12 +314,23 @@ function renderAgent(agent, options = {}) {
 function renderDeckStatus() {
   const activeJobs = Number(state.jobs?.active) || 0;
   const queued = Number(state.jobs?.queued) || 0;
+  const activeIntents = Number(state.intentRuns.active) || 0;
+  const queuedIntents = Number(state.intentRuns.queued) || 0;
   const activeAgents = Array.isArray(state.agent?.active_sessions)
     ? state.agent.active_sessions.length
     : 0;
-  const activeTotal = activeJobs + activeAgents;
+  const activeTotal = activeJobs + activeAgents + activeIntents;
+  const queuedTotal = queued + queuedIntents;
   const mode = activeTotal > 0 ? 'ACTIVE' : 'IDLE';
-  setText(refs.deckStatus, `${mode} ${DOT} ${activeTotal} ACTIVE ${DOT} ${queued} QUEUED`);
+  setText(refs.deckStatus, `${mode} ${DOT} ${activeTotal} ACTIVE ${DOT} ${queuedTotal} QUEUED`);
+}
+
+export function setIntentRunCounts(counts = {}) {
+  state.intentRuns = {
+    active: Math.max(0, Number(counts.active) || 0),
+    queued: Math.max(0, Number(counts.queued) || 0)
+  };
+  renderDeckStatus();
 }
 
 function clearNode(node) {

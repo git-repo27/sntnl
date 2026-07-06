@@ -5,9 +5,13 @@ import sys
 import time
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from fastapi import HTTPException
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import NullPool
 
 pytest.importorskip("fastapi")
 pytest.importorskip("starlette.testclient")
@@ -22,6 +26,8 @@ if "src.database" in sys.modules and not hasattr(sys.modules["src.database"], "W
 import app as app_module
 from routes import sntnl_hud_routes as hud_routes
 from routes.auth_routes import SESSION_COOKIE
+import core.database as cdb
+from core.database import ScheduledTask, TaskRun
 
 
 _TOKEN = "sntnl-test-session"
@@ -273,7 +279,7 @@ def test_sntnl_state_returns_live_snapshot_shape(monkeypatch, authenticated_clie
     assert fake_db.closed is True
 
 
-@pytest.mark.parametrize("path", ["/api/sntnl/state", "/api/sntnl/events"])
+@pytest.mark.parametrize("path", ["/api/sntnl/state", "/api/sntnl/events", "/api/sntnl/intents"])
 def test_sntnl_api_routes_inherit_auth_rejection(monkeypatch, path):
     if not app_module.AUTH_ENABLED:
         pytest.skip("auth middleware was disabled when app.py was imported")
@@ -287,6 +293,24 @@ def test_sntnl_api_routes_inherit_auth_rejection(monkeypatch, path):
 
     client = TestClient(app_module.app, follow_redirects=False)
     response = client.get(path)
+
+    assert response.status_code == 401
+    assert response.json()["error"] == "Not authenticated"
+
+
+def test_sntnl_intent_run_inherits_auth_rejection(monkeypatch):
+    if not app_module.AUTH_ENABLED:
+        pytest.skip("auth middleware was disabled when app.py was imported")
+
+    monkeypatch.setattr(
+        app_module.auth_manager,
+        "_config",
+        {"users": {"alice": {"password_hash": "hash", "is_admin": True}}},
+    )
+    monkeypatch.setattr(app_module.auth_manager, "_sessions", {})
+
+    client = TestClient(app_module.app, follow_redirects=False)
+    response = client.post("/api/sntnl/intents/am-report/run")
 
     assert response.status_code == 401
     assert response.json()["error"] == "Not authenticated"
@@ -318,3 +342,124 @@ async def test_sntnl_events_yields_heartbeat(monkeypatch):
 
     assert first_event.startswith("event: heartbeat\n")
     assert '"uptime_s"' in first_event
+
+
+@pytest.fixture()
+def sntnl_intent_db(monkeypatch, tmp_path):
+    engine = create_engine(
+        f"sqlite:///{tmp_path / 'sntnl-route-intents.db'}",
+        connect_args={"check_same_thread": False},
+        poolclass=NullPool,
+    )
+    cdb.Base.metadata.create_all(engine)
+    testing_session = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    monkeypatch.setattr(hud_routes, "SessionLocal", testing_session)
+    return testing_session
+
+
+def _hud_endpoint(scheduler, method, path):
+    router = hud_routes.setup_sntnl_hud_routes(scheduler)
+    for route in router.routes:
+        if getattr(route, "path", None) == path and method in getattr(route, "methods", set()):
+            return route.endpoint
+    raise RuntimeError(f"{method} {path} not found")
+
+
+def _hud_req(user="alice"):
+    return SimpleNamespace(
+        app=app_module.app,
+        state=SimpleNamespace(current_user=user, api_token=False),
+        client=SimpleNamespace(host="testclient"),
+    )
+
+
+@pytest.mark.asyncio
+async def test_sntnl_intents_returns_registry_with_task_and_last_run(sntnl_intent_db):
+    from services.sntnl_intents import ensure_intent_task
+
+    task = ensure_intent_task(sntnl_intent_db, "am-report", owner="alice")
+    now = datetime(2026, 7, 6, 13, 0, tzinfo=timezone.utc).replace(tzinfo=None)
+    db = sntnl_intent_db()
+    try:
+        db.add(
+            TaskRun(
+                id="run-am-report",
+                task_id=task.id,
+                started_at=now,
+                finished_at=now,
+                status="success",
+                result="Morning report: systems nominal. Priorities are clear.",
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+
+    list_intents = _hud_endpoint(SimpleNamespace(run_task_now=AsyncMock()), "GET", "/api/sntnl/intents")
+
+    out = await list_intents(_hud_req("alice"))
+
+    assert set(out) == {"intents"}
+    assert len(out["intents"]) == 6
+    rows = {row["id"]: row for row in out["intents"]}
+    assert rows["am-report"]["label"] == "AM REPORT"
+    assert rows["am-report"]["task_id"] == task.id
+    assert rows["am-report"]["last_run"] == {
+        "status": "success",
+        "phase": "done",
+        "started_at": "2026-07-06T13:00:00Z",
+        "finished_at": "2026-07-06T13:00:00Z",
+        "summary": "Morning report: systems nominal. Priorities are clear.",
+    }
+    assert rows["plan-today"]["task_id"] is None
+    assert rows["plan-today"]["last_run"] is None
+
+
+@pytest.mark.asyncio
+async def test_sntnl_intent_run_unknown_intent_404(sntnl_intent_db):
+    run_intent = _hud_endpoint(SimpleNamespace(run_task_now=AsyncMock()), "POST", "/api/sntnl/intents/{intent_id}/run")
+
+    with pytest.raises(HTTPException) as exc:
+        await run_intent(_hud_req("alice"), "missing")
+
+    assert exc.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_sntnl_intent_run_creates_task_and_triggers_scheduler(sntnl_intent_db):
+    scheduler = SimpleNamespace(run_task_now=AsyncMock(return_value=True))
+    run_intent = _hud_endpoint(scheduler, "POST", "/api/sntnl/intents/{intent_id}/run")
+
+    out = await run_intent(_hud_req("alice"), "plan-today")
+
+    assert out == {"task_id": out["task_id"], "status": "queued"}
+    scheduler.run_task_now.assert_awaited_once_with(out["task_id"])
+    db = sntnl_intent_db()
+    try:
+        task = db.query(ScheduledTask).filter(ScheduledTask.id == out["task_id"]).first()
+        assert task is not None
+        assert task.owner == "alice"
+        assert task.name == "SNTNL · PLAN TODAY"
+    finally:
+        db.close()
+
+
+@pytest.mark.asyncio
+async def test_sntnl_intent_run_returns_inflight_status_without_double_fire(sntnl_intent_db):
+    from services.sntnl_intents import ensure_intent_task
+
+    task = ensure_intent_task(sntnl_intent_db, "metrics-pull", owner="alice")
+    db = sntnl_intent_db()
+    try:
+        db.add(TaskRun(id="run-active", task_id=task.id, status="running"))
+        db.commit()
+    finally:
+        db.close()
+
+    scheduler = SimpleNamespace(run_task_now=AsyncMock(return_value=True))
+    run_intent = _hud_endpoint(scheduler, "POST", "/api/sntnl/intents/{intent_id}/run")
+
+    out = await run_intent(_hud_req("alice"), "metrics-pull")
+
+    assert out == {"task_id": task.id, "status": "running"}
+    scheduler.run_task_now.assert_not_awaited()
