@@ -820,7 +820,7 @@ from companion import setup_companion_routes
 app.include_router(setup_companion_routes())
 
 from routes.sntnl_hud_routes import setup_sntnl_hud_routes
-app.include_router(setup_sntnl_hud_routes())
+app.include_router(setup_sntnl_hud_routes(task_scheduler))
 
 # ========= ROUTES (kept in app.py) =========
 

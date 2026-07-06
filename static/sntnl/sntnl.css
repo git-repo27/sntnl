@@ -182,6 +182,26 @@ button:focus-visible {
   text-transform: uppercase;
 }
 
+.intent-button.is-running {
+  border-color: var(--border-strong);
+  color: var(--text-hi);
+  box-shadow: inset 0 0 0 1px var(--accent-line), 0 0 18px var(--accent-soft);
+  animation: intent-pulse 1.4s ease-in-out infinite;
+}
+
+.intent-button[aria-busy="true"] {
+  cursor: progress;
+}
+
+@keyframes intent-pulse {
+  0%, 100% { box-shadow: inset 0 0 0 1px var(--accent-line), 0 0 10px var(--accent-soft); }
+  50% { box-shadow: inset 0 0 0 1px var(--border-strong), 0 0 22px var(--accent-glow); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .intent-button.is-running { animation: none; }
+}
+
 .hud-brand h1 {
   margin: 0;
   color: var(--text-hi);
@@ -668,6 +688,16 @@ button:focus-visible {
   border-radius: var(--panel-radius);
   background: var(--panel-strong);
   box-shadow: 0 16px 38px var(--shadow);
+}
+
+.result-card.is-error {
+  border-color: var(--danger);
+  box-shadow: 0 16px 38px var(--shadow), inset 0 0 0 1px var(--danger);
+}
+
+.result-card.is-error .result-card-glyph {
+  color: var(--danger);
+  text-shadow: 0 0 12px var(--danger);
 }
 
 .result-card-glyph {

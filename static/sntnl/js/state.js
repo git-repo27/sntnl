@@ -1,6 +1,6 @@
 const STATE_URL = '/api/sntnl/state';
 const EVENTS_URL = '/api/sntnl/events';
-const SSE_EVENTS = ['heartbeat', 'jobs', 'agent', 'tasks', 'documents'];
+const SSE_EVENTS = ['heartbeat', 'jobs', 'agent', 'tasks', 'documents', 'intent'];
 const INITIAL_RETRY_MS = 1000;
 const MAX_RETRY_MS = 15000;
 const DOWN_AFTER_MS = 15000;
