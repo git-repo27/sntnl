@@ -678,3 +678,79 @@ def test_workspace_tree_and_file_roundtrip(monkeypatch, authenticated_client, tm
 
     escape = authenticated_client.get("/api/sntnl/workspace/r1/file", params={"path": "../etc/passwd"})
     assert escape.status_code == 400
+
+
+def test_brain_search_merges_kinds_and_keeps_labels_short(monkeypatch):
+    """Second-brain search (B1): notes + memories + documents by text match,
+    same short-label + deep-link row shape as the trail."""
+    now = datetime(2026, 7, 6, 12, 0, tzinfo=timezone.utc)
+
+    class _SearchDb:
+        def query(self, model):
+            table = getattr(model, "__tablename__", "")
+            if table == "notes":
+                return _FakeQuery(
+                    [
+                        SimpleNamespace(
+                            id="note-1",
+                            title="Amber theme ideas",
+                            archived=False,
+                            owner="alice",
+                            updated_at=now,
+                        )
+                    ]
+                )
+            if table == "memories":
+                return _FakeQuery(
+                    [
+                        SimpleNamespace(
+                            id="mem-1",
+                            text="Operator prefers amber theme " + "x" * 80,
+                            owner="alice",
+                            timestamp=int(now.timestamp()),
+                        )
+                    ]
+                )
+            if table == "documents":
+                return _FakeQuery(
+                    [
+                        SimpleNamespace(
+                            id="doc-1",
+                            title="Amber palette notes",
+                            owner="alice",
+                            updated_at=now,
+                            created_at=now,
+                        )
+                    ]
+                )
+            raise AssertionError(f"unexpected model queried: {model!r}")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(hud_routes, "SessionLocal", lambda: _SearchDb(), raising=False)
+    monkeypatch.setattr(hud_routes, "_owner_session_filter", lambda q, user: q, raising=False)
+
+    rows = hud_routes._brain_search("alice", "amber")
+
+    assert {row["kind"] for row in rows} == {"note", "memory", "document"}
+    for row in rows:
+        assert set(row) == {"id", "kind", "title", "updated", "link"}
+        assert len(row["title"]) <= 57
+    note = next(r for r in rows if r["kind"] == "note")
+    assert note["link"] == "/notes"
+    doc = next(r for r in rows if r["kind"] == "document")
+    assert doc["link"] == "/documents"
+
+
+def test_brain_search_rejects_blank_and_tiny_queries():
+    assert hud_routes._brain_search("alice", "") == []
+    assert hud_routes._brain_search("alice", " a ") == []
+
+
+def test_brain_search_route_requires_auth():
+    if not app_module.AUTH_ENABLED:
+        pytest.skip("auth middleware was disabled when app.py was imported")
+    client = TestClient(app_module.app, follow_redirects=False)
+    response = client.get("/api/sntnl/brain/search", params={"q": "amber"})
+    assert response.status_code in (307, 401, 403)

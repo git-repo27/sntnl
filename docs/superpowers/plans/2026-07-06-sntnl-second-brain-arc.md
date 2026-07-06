@@ -39,6 +39,8 @@ no egress). "Organization of anything that helps context and workflow."
 - Acceptance: route tests (auth, owner scoping, shape, degradation path).
 - Gate: full pytest suite green.
 
+**Chunk B1 STATUS (2026-07-06): BUILT locally (Claude dev-builder lane), gate 4635/4/0 (+3 tests), committed.** SQL text search v1 across notes/memories/documents; vector lane joins in B3 as planned. Sweep P0/P1: none.
+
 ### Chunk B2: Second Brain surface search UI
 - Search input on the brain rail; results replace the trail while active,
   Escape restores; every row deep-links like today's trail rows; rendering

@@ -270,6 +270,95 @@ def _brain_snapshot(user: str) -> list[Dict[str, Any]]:
         db.close()
 
 
+def _brain_search(user: str, query: str) -> list[Dict[str, Any]]:
+    """Second-brain search (B1): notes + memories + documents by text match.
+
+    Same short-label + deep-link row shape as the trail — titles/snippets
+    are capped at _BRAIN_LABEL_CHARS, full content never leaves the row's
+    own surface. Owner scoping mirrors _brain_snapshot (notes/documents
+    strictly owned; memories include legacy NULL-owner machine-wide rows).
+    """
+    q = " ".join(str(query or "").split())
+    if len(q) < 2:
+        return []
+    like = f"%{q}%"
+    db = SessionLocal()
+    try:
+        rows: list[Dict[str, Any]] = []
+
+        notes = (
+            db.query(Note)
+            .filter(Note.owner == user)
+            .filter(or_(Note.archived == False, Note.archived.is_(None)))  # noqa: E712
+            .filter(or_(Note.title.ilike(like), Note.content.ilike(like)))
+            .order_by(Note.updated_at.desc())
+            .limit(_BRAIN_ITEM_LIMIT)
+            .all()
+        )
+        for note in notes:
+            title = (getattr(note, "title", "") or "").strip() or "Untitled note"
+            rows.append(
+                {
+                    "id": note.id,
+                    "kind": "note",
+                    "title": title[:_BRAIN_LABEL_CHARS],
+                    "updated": _to_iso(getattr(note, "updated_at", None)),
+                    "link": "/notes",
+                }
+            )
+
+        memories = (
+            db.query(Memory)
+            .filter(or_(Memory.owner == user, Memory.owner.is_(None)))
+            .filter(Memory.text.ilike(like))
+            .order_by(Memory.timestamp.desc())
+            .limit(_BRAIN_ITEM_LIMIT)
+            .all()
+        )
+        for memory in memories:
+            text = " ".join((getattr(memory, "text", "") or "").split())
+            ts = getattr(memory, "timestamp", None)
+            updated = None
+            if ts:
+                updated = (
+                    datetime.fromtimestamp(int(ts), tz=timezone.utc)
+                    .isoformat()
+                    .replace("+00:00", "Z")
+                )
+            rows.append(
+                {
+                    "id": memory.id,
+                    "kind": "memory",
+                    "title": text[:_BRAIN_LABEL_CHARS] or "Empty memory",
+                    "updated": updated,
+                    "link": "/memory",
+                }
+            )
+
+        doc_query = db.query(Document).filter(Document.title.ilike(like))
+        doc_query = _owner_session_filter(doc_query, user)
+        documents = (
+            doc_query.order_by(Document.updated_at.desc(), Document.created_at.desc())
+            .limit(_BRAIN_ITEM_LIMIT)
+            .all()
+        )
+        for doc in documents:
+            title = (getattr(doc, "title", "") or "").strip() or "Untitled"
+            rows.append(
+                {
+                    "id": doc.id,
+                    "kind": "document",
+                    "title": title[:_BRAIN_LABEL_CHARS],
+                    "updated": _to_iso(getattr(doc, "updated_at", None)),
+                    "link": "/documents",
+                }
+            )
+
+        return rows
+    finally:
+        db.close()
+
+
 def _providers_snapshot(user: str) -> list[Dict[str, Any]]:
     """Read-only OAuth sub-login link status (goal #6 surface).
 
@@ -469,6 +558,11 @@ def setup_sntnl_hud_routes(task_scheduler=None) -> APIRouter:
     async def sntnl_intents(request: Request):
         user = require_user(request)
         return {"intents": serialize_intents(SessionLocal, user)}
+
+    @router.get("/api/sntnl/brain/search")
+    async def sntnl_brain_search(request: Request, q: str = ""):
+        user = require_user(request)
+        return {"query": q, "results": _brain_search(user, q)}
 
     @router.post("/api/sntnl/intents/{intent_id}/run")
     async def run_sntnl_intent(request: Request, intent_id: str):
