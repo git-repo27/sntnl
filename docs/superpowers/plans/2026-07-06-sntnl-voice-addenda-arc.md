@@ -60,6 +60,24 @@ Apache, zero-GPL), **native Web-Audio AnalyserNode** (no dependency).
 - No new dependency. Acceptance: JS contract tests; harness screenshot
   pass. Gate: full suite green.
 
+## Status — ARC COMPLETE 2026-07-06
+
+- **V1 DONE (2b28462, Codex):** Kokoro ONNX CPU engine behind the local
+  provider (CUDA path untouched), espeak wheel-bug workaround, sentence
+  concat, TTS latency ring, spoken HUD acks. Live synth 0.92s audio in
+  974ms. Gate 4660/4/0 (independent rerun).
+- **V2 DONE (7f2cfd3, Codex):** vendored silero v6.2.1 ONNX (sha256 in
+  SOURCES.md) on existing onnxruntime; POST /api/stt/vad-probe; tap-SPACE
+  auto-listen with VAD endpointing, hold-SPACE unchanged, countdown
+  fallback. Gate 4672/4/0 (independent rerun).
+- **V3 DONE (045f13d, Claude UI lane):** audioReactive.js AnalyserNode
+  module; uAudio uniform (WebGL per-particle swell/size/bright), 2D
+  amplitude swell; mic + ack playback seams; reduced-motion inert.
+  Gate 4678/4/0.
+- **Bonus (5161f2a):** `sntnl` terminal command (open/start/stop/status/
+  logs/url/tunnel), SSH-session detection → tunnel recipe; loopback-only
+  pinned by contract test. Gate 4683/4/0.
+
 ## Decisions
 
 - Adoptions per operator 2026-07-06: silero-vad (onnx-vendored), Kokoro
