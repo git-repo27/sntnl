@@ -588,7 +588,7 @@ def setup_sntnl_hud_routes(task_scheduler=None) -> APIRouter:
 
     @router.get("/api/sntnl/term/targets")
     async def sntnl_term_targets(request: Request):
-        require_user(request)
+        _workspace_guards(request)
         # Labels + ids only — host/user/port details stay server-side.
         return {
             "targets": [

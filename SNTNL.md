@@ -64,6 +64,10 @@ Diff review works regardless — it reads plain git state.
   loads cache-only (no Hugging Face phone-home after first download).
 - Zero idle egress (verified by connection sampling); market fetchers
   are the single sanctioned egress point.
+- Never run with `AUTH_ENABLED=false` on a non-loopback or shared host:
+  with auth off, the terminal and code-workspace file write become
+  reachable by any caller that can reach the port. The default (auth on,
+  127.0.0.1 bind) already prevents this.
 
 ## Ops
 

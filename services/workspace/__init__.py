@@ -134,7 +134,7 @@ def write_file(root_path: str, rel_path: str, content: str) -> Dict[str, Any]:
 
 async def _git(root_path: str, *args: str) -> tuple[int, str, str]:
     proc = await asyncio.create_subprocess_exec(
-        "git", "-C", root_path, *args,
+        "git", "-C", root_path, "-c", "core.quotepath=false", *args,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
