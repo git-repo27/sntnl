@@ -22,6 +22,7 @@
     } catch (_) {}
   })();
   </script>
+  <link rel="stylesheet" href="/static/lib/xterm/xterm.css">
   <link rel="stylesheet" href="/static/sntnl/sntnl.css">
 </head>
 <body>
@@ -140,9 +141,16 @@
             <button id="term-dock-toggle" class="term-dock-toggle" type="button" aria-expanded="false" aria-controls="term-dock-panel">
               TRANSCRIPT <span aria-hidden="true">▸</span>
             </button>
-            <div id="term-dock-panel" class="term-dock-panel" role="region" aria-label="Terminal transcript">
-              <div id="term-readout" class="term-readout" aria-live="polite"></div>
-              <div id="term-xterm" class="term-xterm" hidden></div>
+            <div id="term-dock-panel" class="term-dock-panel" role="region" aria-label="Terminal dock">
+              <div class="term-dock-viewbar" role="tablist" aria-label="Terminal dock view">
+                <button id="term-view-readout" class="term-view-button is-active" type="button" role="tab" aria-selected="true" aria-controls="term-readout">READOUT</button>
+                <button id="term-view-terminal" class="term-view-button" type="button" role="tab" aria-selected="false" aria-controls="term-xterm">TERMINAL</button>
+                <span id="term-socket-status" class="term-view-status">IDLE</span>
+              </div>
+              <div class="term-dock-body">
+                <div id="term-readout" class="term-readout" role="tabpanel" aria-live="polite"></div>
+                <div id="term-xterm" class="term-xterm" role="tabpanel" hidden></div>
+              </div>
             </div>
           </div>
         </div>
@@ -203,5 +211,6 @@
   <script type="module" src="/static/sntnl/js/layout.js"></script>
   <script type="module" src="/static/sntnl/js/wire.js"></script>
   <script type="module" src="/static/sntnl/js/deck.js"></script>
+  <script type="module" src="/static/sntnl/js/term.js"></script>
 </body>
 </html>
