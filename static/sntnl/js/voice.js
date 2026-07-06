@@ -10,11 +10,23 @@ import { executeVoiceCommand, matchVoiceCommand } from './voiceCommands.js';
 
 const STATS_URL = '/api/stt/stats';
 const TRANSCRIBE_URL = '/api/stt/transcribe';
+const TTS_STATS_URL = '/api/tts/stats';
+const TTS_SYNTH_URL = '/api/tts/synthesize';
 const NOTE_CAPTURE_URL = '/api/notes';
 const DICTATION_TRIGGERS = ['note', 'capture', 'remember'];
 const NOTE_TITLE_MAX_CHARS = 60;
 const MIN_CAPTURE_MS = 300;
 const RESULT_RESET_MS = 2600;
+const COMMAND_ACKS = new Map([
+  ['open code', 'code open'],
+  ['close code', 'code closed'],
+  ['open terminal', 'terminal open'],
+  ['close terminal', 'terminal closed'],
+  ['focused mode', 'focused mode'],
+  ['theme cyan', 'cyan theme'],
+  ['theme classic', 'classic theme'],
+  ['market brief', 'market brief']
+]);
 
 const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -39,7 +51,9 @@ const state = {
   cancelled: false,
   busy: false,
   matchedButton: null,
-  resetTimer: 0
+  resetTimer: 0,
+  ttsAvailable: false,
+  ttsChecked: false
 };
 
 function setVoiceStatus(text) {
@@ -48,6 +62,50 @@ function setVoiceStatus(text) {
 
 function setVoiceStatusWithLatency(status, latencyMs) {
   setVoiceStatus(`${status} · ${(latencyMs / 1000).toFixed(1)}s`);
+}
+
+function ackPhraseForCommand(command) {
+  return COMMAND_ACKS.get(command?.phrase) || normalize(command?.label || '');
+}
+
+async function ensureTtsAvailable() {
+  if (state.ttsChecked) return state.ttsAvailable;
+  state.ttsChecked = true;
+  try {
+    const response = await fetch(TTS_STATS_URL, { credentials: 'same-origin' });
+    const stats = response.ok ? await response.json() : {};
+    state.ttsAvailable = Boolean(stats.available);
+  } catch (_) {
+    state.ttsAvailable = false;
+  }
+  return state.ttsAvailable;
+}
+
+async function speakAck(phrase) {
+  const clean = String(phrase || '').trim();
+  if (!clean) return;
+  try {
+    if (!(await ensureTtsAvailable())) return;
+    const response = await fetch(TTS_SYNTH_URL, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: phrase })
+    });
+    if (!response.ok) {
+      if (response.status === 503) state.ttsAvailable = false;
+      return;
+    }
+    const audioBlob = await response.blob();
+    const audioUrl = URL.createObjectURL(audioBlob);
+    const audio = new Audio(audioUrl);
+    const revoke = () => URL.revokeObjectURL(audioUrl);
+    audio.addEventListener('ended', revoke, { once: true });
+    audio.addEventListener('error', revoke, { once: true });
+    audio.play().catch(() => {
+      revoke();
+    });
+  } catch (_) {}
 }
 
 function setTag(text) {
@@ -295,6 +353,7 @@ async function onRecorderStop() {
         setVoiceStatusWithLatency('CAPTURED', performance.now() - transcribeStartedAt);
         flashCoreExecuting();
         showDictationResult();
+        speakAck('captured');
       } else {
         setVoiceStatus('CAPTURE FAILED');
         resetSoon();
@@ -307,6 +366,7 @@ async function onRecorderStop() {
       setVoiceStatusWithLatency('COMMAND', latencyMs);
       flashCoreExecuting();
       showCommandResult(voiceCommand);
+      speakAck(ackPhraseForCommand(voiceCommand));
       return;
     }
     setVoiceStatusWithLatency('HEARD', latencyMs);

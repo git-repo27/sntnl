@@ -144,6 +144,29 @@ def test_voice_js_drives_the_core_orb_through_the_full_voice_lifecycle():
     assert "flashCoreExecuting();" in dictation_block
 
 
+def test_voice_js_fetches_and_plays_short_tts_acks_after_command_and_dictation():
+    src = _src(_VOICE_JS)
+    assert "const TTS_STATS_URL = '/api/tts/stats';" in src
+    assert "const TTS_SYNTH_URL = '/api/tts/synthesize';" in src
+    assert "function ackPhraseForCommand(command)" in src
+    assert "async function ensureTtsAvailable()" in src
+    assert "async function speakAck(phrase)" in src
+    assert "fetch(TTS_STATS_URL" in src
+    assert "fetch(TTS_SYNTH_URL" in src
+    assert "method: 'POST'" in src
+    assert "credentials: 'same-origin'" in src
+    assert "'Content-Type': 'application/json'" in src
+    assert "body: JSON.stringify({ text: phrase })" in src
+    assert "new Audio(audioUrl)" in src
+    assert "audio.play().catch(() => {" in src
+
+    dictation_block = src[src.index("const dictatedNote = parseDictatedNote"):src.index("const voiceCommand")]
+    assert "speakAck('captured');" in dictation_block
+
+    command_block = src[src.index("const voiceCommand = matchVoiceCommand"):]
+    assert "speakAck(ackPhraseForCommand(voiceCommand));" in command_block
+
+
 def test_voice_js_renders_transcription_latency_from_client_fetch_timing():
     src = _src(_VOICE_JS)
     assert "function setVoiceStatusWithLatency(status, latencyMs)" in src
