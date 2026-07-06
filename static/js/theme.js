@@ -29,6 +29,11 @@ export const THEMES = {
                             inputBg: '#2f2f2f', brandColor: '#ffffff', brandMixTo: '#ffffff' } },
   claude:     { bg:'#262624', fg:'#f5f4f0', panel:'#30302e', border:'#4a4a47', red:'#c6613f' },
   cute:       { bg:'#fff0f5', fg:'#d4608a', panel:'#fff8fa', border:'#f0c0d0', red:'#ff6b9d' },
+  // S.N.T.N.L focused-mode skins — palette matches the HUD tokens
+  // (static/sntnl/sntnl.css); solid hexes are the rgba layers composited
+  // over the HUD background.
+  sntnl:        { bg:'#080704', fg:'#e9dcc0', panel:'#120f0a', border:'#3a2d13', red:'#e8b34a' },
+  'sntnl-cyan': { bg:'#041012', fg:'#c7eef2', panel:'#061519', border:'#123c43', red:'#3fd4e6' },
 };
 
 const DEFAULT_THEME = 'dark';
@@ -59,6 +64,8 @@ const THEME_DEFAULT_PATTERN = {
   organs:     'rain',
   ume:        'petals',
   cute:       'sparkles',
+  sntnl:        'embers',
+  'sntnl-cyan': 'constellations',
 };
 
 // Default effect colors for specific themes (overrides --fg)
@@ -67,6 +74,8 @@ const THEME_DEFAULT_EFFECT_COLOR = {
   organs:     '#451616',
   cute:       '#ff8cb8',
   ume:        '#f5a0c0',
+  sntnl:        '#e8b34a',
+  'sntnl-cyan': '#3fd4e6',
 };
 
 // Default effect intensity (0..1) per theme. Any theme not listed defaults to 1.
@@ -74,6 +83,8 @@ const THEME_DEFAULT_INTENSITY = {
   midnight:   0.5,
   terminal:   0.8,
   organs:     0.65,
+  sntnl:        0.55,
+  'sntnl-cyan': 0.55,
 };
 
 // Default frosted-glass state per theme. Themes not listed default to false.

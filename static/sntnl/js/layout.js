@@ -58,6 +58,19 @@ function initIntentPulse() {
   });
 }
 
+function initModeToggle() {
+  const button = document.getElementById('mode-toggle');
+  if (!button) return;
+
+  button.addEventListener('click', () => {
+    try {
+      localStorage.setItem('sntnl-mode', 'focused');
+    } catch (_) { /* still navigate */ }
+    window.location.href = '/classic';
+  });
+}
+
 initResultCardControls();
 initTerminalDock();
 initIntentPulse();
+initModeToggle();

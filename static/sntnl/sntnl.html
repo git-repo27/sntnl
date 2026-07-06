@@ -13,6 +13,14 @@
   <script nonce="{{CSP_NONCE}}">
   (function(){
     try {
+      // Focused-mode routing: '/' honors the persisted mode toggle;
+      // /sntnl always shows the HUD (escape hatch).
+      if (window.location.pathname === '/' && localStorage.getItem('sntnl-mode') === 'focused') {
+        window.location.replace('/classic');
+        return;
+      }
+    } catch (_) {}
+    try {
       var stored = localStorage.getItem('sntnl-theme');
       var theme = stored === 'cyan' ? 'cyan' : 'amber';
       document.documentElement.dataset.sntnlTheme = theme;
@@ -52,6 +60,9 @@
           <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Switch to cyan theme" aria-pressed="false">
             <span class="theme-swatch" aria-hidden="true"></span>
             <span id="theme-toggle-label">AMBER</span>
+          </button>
+          <button id="mode-toggle" class="theme-toggle" type="button" aria-label="Switch to focused workspace">
+            <span>FOCUS</span>
           </button>
         </div>
       </section>
