@@ -99,3 +99,35 @@ async def test_chart_proxies_range_and_interval_to_provider(monkeypatch):
     assert payload["symbol"] == "KRAKEN:XBTUSD"
     assert payload["bars"] == []
     assert calls == [("KRAKEN:XBTUSD", "1d", "5m")]
+
+
+@pytest.mark.asyncio
+async def test_terminal_chart_renders_from_provider_bars(monkeypatch):
+    async def fake_fetch(symbol, range_="60d", interval="1d", client=None):
+        # Two bars a day apart so the renderer has a real series.
+        return {
+            "symbol": symbol,
+            "bars": [
+                {"t": 1_700_000_000, "o": 100.0, "h": 105.0, "l": 99.0, "c": 104.0, "v": 1000.0},
+                {"t": 1_700_086_400, "o": 104.0, "h": 108.0, "l": 103.0, "c": 106.0, "v": 1500.0},
+            ],
+        }
+
+    monkeypatch.setattr(routes, "fetch", fake_fetch)
+    endpoint = _find_route("GET", "/chart/{symbol}/terminal")
+    result = await endpoint(_request(), "SPY", range_="30d", interval="1d", width=80, height=12, color=False)
+    assert result["symbol"] == "SPY"
+    assert isinstance(result["text"], str) and result["text"]
+    assert "\x1b[" not in result["text"]  # color=False strips ANSI
+
+
+@pytest.mark.asyncio
+async def test_terminal_chart_404_on_empty_bars(monkeypatch):
+    async def fake_fetch(symbol, range_="60d", interval="1d", client=None):
+        return {"symbol": symbol, "bars": []}
+
+    monkeypatch.setattr(routes, "fetch", fake_fetch)
+    endpoint = _find_route("GET", "/chart/{symbol}/terminal")
+    with pytest.raises(HTTPException) as exc:
+        await endpoint(_request(), "SPY", range_="30d", interval="1d", width=80, height=12, color=False)
+    assert exc.value.status_code == 404

@@ -3,13 +3,33 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 from typing import Any, Dict
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from services.market.providers import MarketDataError, fetch
+from services.market.terminal_chart import render_chart
 from services.market.watchlist import get_watchlist, set_watchlist
 from src.auth_helpers import require_user
+
+
+def _bars_to_rows(bars: Any) -> list:
+    """Adapt provider bars ({t,o,h,l,c,v}, epoch seconds) to the renderer's
+    (datetime, o, h, l, c, v) row tuples."""
+    rows = []
+    if not isinstance(bars, list):
+        return rows
+    for bar in bars:
+        if not isinstance(bar, dict):
+            continue
+        t = bar.get("t")
+        try:
+            when = datetime.fromtimestamp(float(t), tz=timezone.utc)
+        except (TypeError, ValueError, OSError):
+            continue
+        rows.append((when, bar.get("o"), bar.get("h"), bar.get("l"), bar.get("c"), bar.get("v")))
+    return rows
 
 
 def _coalesce_delta(payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -115,5 +135,34 @@ def setup_market_routes():
             return await fetch(symbol, range_=range_, interval=interval)
         except MarketDataError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    @router.get("/chart/{symbol}/terminal")
+    async def get_terminal_chart(
+        request: Request,
+        symbol: str,
+        range_: str = Query("60d", alias="range"),
+        interval: str = "1d",
+        width: int = Query(120, ge=40, le=400),
+        height: int = Query(24, ge=8, le=60),
+        color: bool = True,
+    ):
+        """Render the Unicode terminal chart for the HUD dock `chart` command."""
+        require_user(request)
+        try:
+            payload = await fetch(symbol, range_=range_, interval=interval)
+        except MarketDataError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        rows = _bars_to_rows(payload.get("bars"))
+        if not rows:
+            raise HTTPException(status_code=404, detail="No chart data for symbol")
+        text = render_chart(
+            rows,
+            ticker=str(payload.get("symbol") or symbol),
+            chart_height=height,
+            interval=interval,
+            width=width,
+            color=color,
+        )
+        return {"symbol": payload.get("symbol") or symbol, "text": text}
 
     return router
