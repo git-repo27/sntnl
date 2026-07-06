@@ -113,6 +113,26 @@ def test_voice_js_dictation_result_rendering_stays_text_content_only():
     assert ".innerHTML" not in src
 
 
+def test_voice_js_drives_the_core_orb_through_the_full_voice_lifecycle():
+    # Feature 5 (dynamic orbital UI): the orb must reflect every voice phase —
+    # listening while recording (pre-existing), thinking while the server
+    # transcribes, and an executing pulse when a command fires or a dictation
+    # lands. Mirrors the wire.js triggerCoreCompletion() pulse pattern.
+    src = _src(_VOICE_JS)
+    assert "import { pulse, setCoreState } from './core.js';" in src
+    assert "setCoreState('thinking');" in src
+    assert "function flashCoreExecuting()" in src
+    flash_idx = src.index("function flashCoreExecuting()")
+    flash_block = src[flash_idx:flash_idx + 400]
+    assert "pulse();" in flash_block
+    assert "setCoreState('executing');" in flash_block
+    # both action paths flash the orb
+    command_block = src[src.index("const voiceCommand = matchVoiceCommand"):]
+    assert "flashCoreExecuting();" in command_block
+    dictation_block = src[src.index("const dictatedNote = parseDictatedNote"):src.index("const voiceCommand")]
+    assert "flashCoreExecuting();" in dictation_block
+
+
 def test_voice_js_renders_transcription_latency_from_client_fetch_timing():
     src = _src(_VOICE_JS)
     assert "function setVoiceStatusWithLatency(status, latencyMs)" in src

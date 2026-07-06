@@ -5,7 +5,7 @@
 // Privacy: mic tracks are stopped after every capture; audio goes only to
 // the local server's local whisper; dictated notes persist only when requested.
 
-import { setCoreState } from './core.js';
+import { pulse, setCoreState } from './core.js';
 import { executeVoiceCommand, matchVoiceCommand } from './voiceCommands.js';
 
 const STATS_URL = '/api/stt/stats';
@@ -265,6 +265,7 @@ async function onRecorderStop() {
 
   state.busy = true;
   setVoiceStatus('TRANSCRIBING');
+  setCoreState('thinking');
   try {
     const form = new FormData();
     form.append('file', blob, 'voice.webm');
@@ -292,6 +293,7 @@ async function onRecorderStop() {
       const captured = await captureDictatedNote(dictatedNote);
       if (captured) {
         setVoiceStatusWithLatency('CAPTURED', performance.now() - transcribeStartedAt);
+        flashCoreExecuting();
         showDictationResult();
       } else {
         setVoiceStatus('CAPTURE FAILED');
@@ -303,6 +305,7 @@ async function onRecorderStop() {
     if (voiceCommand) {
       executeVoiceCommand(voiceCommand);
       setVoiceStatusWithLatency('COMMAND', latencyMs);
+      flashCoreExecuting();
       showCommandResult(voiceCommand);
       return;
     }
@@ -313,7 +316,22 @@ async function onRecorderStop() {
     resetSoon();
   } finally {
     state.busy = false;
+    // 'executing' flashes above settle back on their own; anything else
+    // (plain transcript, errors) returns the orb to idle here.
+    if (!state.coreFlashTimer) setCoreState('idle');
   }
+}
+
+// Feature 5 seam: voice actions land visibly on the core orb — same pulse
+// pattern wire.js uses for run completion (triggerCoreCompletion).
+function flashCoreExecuting() {
+  window.clearTimeout(state.coreFlashTimer);
+  pulse();
+  setCoreState('executing');
+  state.coreFlashTimer = window.setTimeout(() => {
+    state.coreFlashTimer = null;
+    setCoreState('idle');
+  }, 900);
 }
 
 function keyTargetIsTypable(target) {
