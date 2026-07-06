@@ -742,10 +742,18 @@ def test_brain_search_merges_kinds_and_keeps_labels_short(monkeypatch):
 
     monkeypatch.setattr(hud_routes, "SessionLocal", lambda: _SearchDb(), raising=False)
     monkeypatch.setattr(hud_routes, "_owner_session_filter", lambda q, user: q, raising=False)
+    # vault rows come from the chroma-backed indexer — stubbed here so the
+    # unit test never depends on a live service (covered in test_vault_index).
+    monkeypatch.setattr(
+        hud_routes,
+        "_vault_rows",
+        lambda q: [{"id": "v.md", "kind": "vault", "title": "v.md", "updated": None, "link": "/sntnl"}],
+        raising=False,
+    )
 
     rows = hud_routes._brain_search("alice", "amber")
 
-    assert {row["kind"] for row in rows} == {"note", "memory", "document", "session"}
+    assert {row["kind"] for row in rows} == {"note", "memory", "document", "session", "vault"}
     session = next(r for r in rows if r["kind"] == "session")
     assert session["link"] == "/classic#session-sess-1"
     for row in rows:

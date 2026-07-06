@@ -65,6 +65,19 @@ no egress). "Organization of anything that helps context and workflow."
   exclusions); search returns vault rows; reindex route admin-gated.
 - Gate: full pytest suite green.
 
+**Chunk B3 STATUS (2026-07-06): BUILT + LIVE-VERIFIED, gate 4647/4/0.**
+services/brain/VaultIndexer (injectable lanes, manifest-incremental,
+exclusions + symlink-safe + 512KB cap), admin POST /api/sntnl/brain/reindex,
+vault rows merged into brain search (VAULT chip). Runtime: fastembed
+all-MiniLM-L6-v2 downloaded under the operator's HF-models grant (ONNX,
+app cache dir); chromadb 1.5.9 digest-pinned in podman (cap-drop ALL,
+no-new-privileges, loopback :8100, volume sntnl-chroma at /data — the
+compose file's /chroma/chroma path is the OLD image layout; trivy: 2
+CRITICAL both perl-base, not in the serving path, accepted). First real
+index: 463 vault files in 146s; semantic probes hit the right docs
+(0.68 codex-orchestration-strategy). P2s: vault rows link /sntnl (no CODE
+deep-link yet), updated=None on vault rows.
+
 ### Chunk B4: Workflow context rows
 - Brain search also surfaces recent chat sessions (title match, deep link
   #session-<id>) and skills learned (services/memory/skills.py), making the

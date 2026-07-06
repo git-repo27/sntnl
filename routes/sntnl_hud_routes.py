@@ -376,9 +376,34 @@ def _brain_search(user: str, query: str) -> list[Dict[str, Any]]:
                 }
             )
 
+        rows.extend(_vault_rows(q))
         return rows
     finally:
         db.close()
+
+
+def _vault_rows(query: str) -> list[Dict[str, Any]]:
+    """Semantic vault hits (B3). Vault files are machine-wide operator
+    content (single-operator posture, same as NULL-owner memories); rows
+    carry the vault-relative path + a short snippet, nothing more."""
+    try:
+        from services.brain import get_vault_indexer
+        indexer = get_vault_indexer()
+        if not indexer.healthy:
+            return []
+        return [
+            {
+                "id": hit["path"],
+                "kind": "vault",
+                "title": hit["path"][:_BRAIN_LABEL_CHARS],
+                "updated": None,
+                "link": "/sntnl",
+            }
+            for hit in indexer.search(query, k=_BRAIN_ITEM_LIMIT)
+        ]
+    except Exception as e:
+        logger.warning("vault search unavailable: %s", e)
+        return []
 
 
 def _providers_snapshot(user: str) -> list[Dict[str, Any]]:
@@ -585,6 +610,23 @@ def setup_sntnl_hud_routes(task_scheduler=None) -> APIRouter:
     async def sntnl_brain_search(request: Request, q: str = ""):
         user = require_user(request)
         return {"query": q, "results": _brain_search(user, q)}
+
+    @router.post("/api/sntnl/brain/reindex")
+    async def sntnl_brain_reindex(request: Request):
+        """Admin: incremental vault reindex over sntnl_brain_vault_roots."""
+        _require_admin(request)
+        from services.brain import get_vault_indexer
+        from src.settings import load_settings as _load_app_settings
+        indexer = get_vault_indexer()
+        if not indexer.healthy:
+            raise HTTPException(503, "Vault embedding lane unavailable")
+        if indexer.reindexing:
+            return {"status": "already-running"}
+        roots = _load_app_settings().get("sntnl_brain_vault_roots") or []
+        if not roots:
+            raise HTTPException(400, "sntnl_brain_vault_roots is not configured")
+        counts = await asyncio.to_thread(indexer.reindex, roots)
+        return {"status": "ok", **counts}
 
     @router.post("/api/sntnl/intents/{intent_id}/run")
     async def run_sntnl_intent(request: Request, intent_id: str):
