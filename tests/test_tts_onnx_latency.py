@@ -192,6 +192,13 @@ def test_tts_stats_route_includes_latency_fields(monkeypatch, tmp_path):
     monkeypatch.setattr(service, "_get_kokoro", lambda: FakeLocal())
 
     app = fastapi.FastAPI()
+
+    @app.middleware("http")
+    async def _browser_session(request, call_next):
+        request.state.current_user = "alice"
+        request.state.api_token = False
+        return await call_next(request)
+
     app.include_router(setup_tts_routes(service))
 
     body = TestClient(app).get("/api/tts/stats").json()

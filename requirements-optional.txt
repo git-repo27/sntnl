@@ -41,3 +41,7 @@ markitdown[docx,pptx,xlsx,xls]==0.1.6
 
 # Optional system metrics collector for `/api/monitoring/*`.
 psutil==7.2.2
+
+# Standalone S.N.T.N.L terminal UI over the local API.
+textual==8.2.8
+plotext==5.3.2

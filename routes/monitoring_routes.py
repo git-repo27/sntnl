@@ -9,7 +9,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
 
 from services.monitoring.collector import Collector
-from src.auth_helpers import require_user
+from src.auth_helpers import require_user, require_user_or_scope
 
 
 _collector = Collector()
@@ -28,7 +28,7 @@ def setup_monitoring_routes():
 
     @router.get("/api/monitoring/snapshot")
     async def monitoring_snapshot(request: Request) -> dict:
-        require_user(request)
+        require_user_or_scope(request, "sntnl:read")
         snapshot = await _collector.snapshot()
         return {
             "available": snapshot["available"],

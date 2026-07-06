@@ -52,6 +52,23 @@ def require_authenticated_request(request: Request) -> str:
     return require_user(request)
 
 
+def require_user_or_scope(request: Request, scope: str) -> str:
+    """Allow a browser session or a bearer API token with ``scope``.
+
+    API-token callers are deliberately rejected by :func:`require_user`, so
+    routes that opt into token access must do a narrow, explicit scope check.
+    """
+    if _is_api_token_request(request):
+        scopes = set(getattr(request.state, "api_token_scopes", []) or [])
+        if scope not in scopes:
+            raise HTTPException(403, f"API token missing required scope: {scope}")
+        owner = getattr(request.state, "api_token_owner", None)
+        if not owner:
+            raise HTTPException(403, "API token has no owner")
+        return owner
+    return require_user(request)
+
+
 def _auth_disabled() -> bool:
     """True when the operator has explicitly turned off auth via .env.
     Mirrors the AUTH_ENABLED parse in app.py / core/middleware.py so the

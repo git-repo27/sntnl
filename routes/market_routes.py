@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from services.market.providers import MarketDataError, fetch
 from services.market.terminal_chart import render_chart
 from services.market.watchlist import get_watchlist, set_watchlist
-from src.auth_helpers import require_user
+from src.auth_helpers import require_user, require_user_or_scope
 
 
 def _bars_to_rows(bars: Any) -> list:
@@ -110,7 +110,7 @@ def setup_market_routes():
 
     @router.get("/quotes")
     async def get_quotes(request: Request):
-        require_user(request)
+        require_user_or_scope(request, "sntnl:read")
         symbols = get_watchlist()
 
         async def _entry(symbol: str):

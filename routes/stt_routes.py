@@ -1,10 +1,11 @@
 # routes/stt_routes.py
 """STT API routes — multi-provider (local Whisper, API endpoint, browser)."""
 
-from fastapi import APIRouter, HTTPException, UploadFile, File
+from fastapi import APIRouter, HTTPException, Request, UploadFile, File
 import logging
 
 from src.upload_limits import read_upload_limited, STT_MAX_AUDIO_BYTES
+from src.auth_helpers import require_user_or_scope
 
 logger = logging.getLogger(__name__)
 
@@ -14,8 +15,9 @@ def setup_stt_routes(stt_service, vad_probe=None):
     router = APIRouter(prefix="/api/stt", tags=["stt"])
 
     @router.get("/stats")
-    async def get_stt_stats():
+    async def get_stt_stats(request: Request):
         """Get STT service statistics"""
+        require_user_or_scope(request, "sntnl:read")
         try:
             return stt_service.get_stats()
         except Exception as e:

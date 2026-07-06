@@ -19,7 +19,7 @@ from routes.document_helpers import _owner_session_filter
 from routes.auth_routes import SESSION_COOKIE
 from routes.shell_routes import _reject_cross_site, _require_admin
 from src.app_helpers import abs_join, serve_html_with_nonce
-from src.auth_helpers import require_user
+from src.auth_helpers import require_user, require_user_or_scope
 from src import agent_runs, bg_jobs
 from services.terminal import (
     TerminalCapacityError,
@@ -598,23 +598,23 @@ def setup_sntnl_hud_routes(task_scheduler=None) -> APIRouter:
 
     @router.get("/api/sntnl/state")
     async def sntnl_state(request: Request):
-        user = require_user(request)
+        user = require_user_or_scope(request, "sntnl:read")
         return _state_snapshot(user)
 
     @router.get("/api/sntnl/intents")
     async def sntnl_intents(request: Request):
-        user = require_user(request)
+        user = require_user_or_scope(request, "sntnl:read")
         return {"intents": serialize_intents(SessionLocal, user)}
 
     @router.get("/api/sntnl/brain/search")
     async def sntnl_brain_search(request: Request, q: str = ""):
-        user = require_user(request)
+        user = require_user_or_scope(request, "sntnl:read")
         return {"query": q, "results": _brain_search(user, q)}
 
     @router.post("/api/sntnl/brief/run")
     async def sntnl_market_brief(request: Request):
         """Deterministic daily market brief → note (Second Brain trail)."""
-        user = require_user(request)
+        user = require_user_or_scope(request, "sntnl:brief")
         from services.market.daily_brief import build_daily_brief, publish_brief
         content = await build_daily_brief()
         note_id = publish_brief(user, content)

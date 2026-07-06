@@ -3,10 +3,11 @@
 TTS API routes — multi-provider (local Kokoro, API endpoint, browser).
 """
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel
 import logging
+from src.auth_helpers import require_user_or_scope
 
 logger = logging.getLogger(__name__)
 
@@ -19,8 +20,9 @@ def setup_tts_routes(tts_service):
     router = APIRouter(prefix="/api/tts", tags=["tts"])
 
     @router.get("/stats")
-    async def get_tts_stats():
+    async def get_tts_stats(request: Request):
         """Get TTS service statistics"""
+        require_user_or_scope(request, "sntnl:read")
         try:
             return tts_service.get_stats()
         except Exception as e:
