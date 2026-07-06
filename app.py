@@ -848,11 +848,11 @@ async def serve_classic(request: Request):
 
 @app.get("/notes")
 async def serve_notes(request: Request):
-    return await serve_index(request)
+    return await serve_classic(request)
 
 @app.get("/calendar")
 async def serve_calendar(request: Request):
-    return await serve_index(request)
+    return await serve_classic(request)
 
 # Per-tool deep-link routes — all serve the same SPA, the JS auto-opens
 # the matching modal based on window.location.pathname. Each route also
@@ -860,27 +860,27 @@ async def serve_calendar(request: Request):
 # bookmarks render with tool-specific icons.
 @app.get("/cookbook")
 async def serve_cookbook(request: Request):
-    return await serve_index(request)
+    return await serve_classic(request)
 
 @app.get("/email")
 async def serve_email(request: Request):
-    return await serve_index(request)
+    return await serve_classic(request)
 
 @app.get("/memory")
 async def serve_memory(request: Request):
-    return await serve_index(request)
+    return await serve_classic(request)
 
 @app.get("/gallery")
 async def serve_gallery(request: Request):
-    return await serve_index(request)
+    return await serve_classic(request)
 
 @app.get("/tasks")
 async def serve_tasks(request: Request):
-    return await serve_index(request)
+    return await serve_classic(request)
 
 @app.get("/library")
 async def serve_library(request: Request):
-    return await serve_index(request)
+    return await serve_classic(request)
 
 @app.get("/backgrounds")
 async def serve_backgrounds(request: Request):

@@ -84,3 +84,18 @@ def test_sntnl_shell_routes_inherit_auth_redirect(monkeypatch, path):
 
     assert response.status_code == 302
     assert response.headers["location"] == "/login"
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/notes", "/calendar", "/cookbook", "/email", "/memory", "/gallery", "/tasks", "/library"],
+)
+def test_spa_deep_links_serve_classic_shell(authenticated_client, path):
+    """Per-tool deep links belong to the classic SPA (its JS auto-opens the
+    matching modal from pathname) — the HUD taking over "/" must not capture
+    them."""
+    response = authenticated_client.get(path)
+
+    assert response.status_code == 200
+    assert "<title>Odysseus Chat</title>" in response.text
+    assert "S . N . T . N . L" not in response.text
