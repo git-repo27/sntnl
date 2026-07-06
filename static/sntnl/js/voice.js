@@ -229,11 +229,17 @@ function keyTargetIsTypable(target) {
   if (target.closest('input, textarea, select, [contenteditable="true"]')) return true;
   // xterm owns its keystrokes when the terminal panel has focus
   if (target.closest('.term-xterm')) return true;
+  // the CODE workspace owns all keys while open (editor, tree, commit box)
+  const codePanel = document.getElementById('code-panel');
+  if (codePanel && !codePanel.hidden) return true;
   return false;
 }
 
 function onKeyDown(event) {
-  if (event.code === 'Enter' && state.matchedButton && !refs.result?.hidden) {
+  if (
+    event.code === 'Enter' && state.matchedButton && !refs.result?.hidden
+    && !keyTargetIsTypable(event.target)
+  ) {
     event.preventDefault();
     confirmMatched();
     return;
