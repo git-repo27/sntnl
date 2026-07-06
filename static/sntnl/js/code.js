@@ -1,0 +1,463 @@
+// CODE workspace (sub-project G): file tree + CodeMirror editor + agent-edit
+// diff review. The agent runs through the app's own /api/chat seam with
+// mode=agent and workspace=<root path>; edits land in the working tree and
+// are reviewed here as git diff cards with per-file APPLY / REJECT.
+
+const ROOTS_URL = '/api/sntnl/workspace/roots';
+const CHAT_URL = '/api/chat';
+const MAX_LOG_LINES = 80;
+
+const refs = {
+  toggle: document.getElementById('code-toggle'),
+  panel: document.getElementById('code-panel'),
+  close: document.getElementById('code-close'),
+  rootSelect: document.getElementById('code-root'),
+  status: document.getElementById('code-status'),
+  tree: document.getElementById('code-tree'),
+  treeRefresh: document.getElementById('code-tree-refresh'),
+  fileLabel: document.getElementById('code-file-label'),
+  save: document.getElementById('code-save'),
+  editorMount: document.getElementById('code-editor'),
+  instruction: document.getElementById('code-instruction'),
+  run: document.getElementById('code-run'),
+  scan: document.getElementById('code-scan'),
+  agentLog: document.getElementById('code-agent-log'),
+  diffCards: document.getElementById('code-diff-cards'),
+  applyBar: document.getElementById('code-apply-bar'),
+  commitMsg: document.getElementById('code-commit-msg'),
+  applyAll: document.getElementById('code-apply-all'),
+  rejectAll: document.getElementById('code-reject-all')
+};
+
+const state = {
+  roots: [],
+  rootId: '',
+  editor: null,
+  openPath: '',
+  dirty: false,
+  running: false,
+  diffPaths: []
+};
+
+const MODE_BY_EXT = {
+  py: 'python', js: 'javascript', mjs: 'javascript', ts: 'javascript',
+  json: { name: 'javascript', json: true }, md: 'markdown', sh: 'shell',
+  bash: 'shell', html: 'htmlmixed', htm: 'htmlmixed', xml: 'xml',
+  css: 'css', c: 'text/x-csrc', h: 'text/x-csrc', cpp: 'text/x-c++src',
+  java: 'text/x-java', rs: 'text/x-rustsrc', yml: 'yaml', yaml: 'yaml'
+};
+
+function setStatus(text, isError = false) {
+  if (!refs.status) return;
+  refs.status.textContent = text;
+  refs.status.classList.toggle('is-error', isError);
+}
+
+function currentRoot() {
+  return state.roots.find((r) => r.id === state.rootId) || null;
+}
+
+function api(path) {
+  return `/api/sntnl/workspace/${encodeURIComponent(state.rootId)}${path}`;
+}
+
+async function fetchJson(url, options = {}) {
+  const response = await fetch(url, { credentials: 'same-origin', ...options });
+  if (!response.ok) {
+    let detail = `${response.status}`;
+    try {
+      const body = await response.json();
+      detail = body.detail || detail;
+    } catch (_) { /* keep status */ }
+    throw new Error(typeof detail === 'string' ? detail : JSON.stringify(detail));
+  }
+  return response.json();
+}
+
+// ── panel open/close ──
+
+function openPanel() {
+  if (!refs.panel) return;
+  refs.panel.hidden = false;
+  refs.toggle?.setAttribute('aria-pressed', 'true');
+  if (!state.roots.length) {
+    loadRoots();
+  }
+}
+
+function closePanel() {
+  if (!refs.panel) return;
+  refs.panel.hidden = true;
+  refs.toggle?.setAttribute('aria-pressed', 'false');
+}
+
+// ── roots + tree ──
+
+async function loadRoots() {
+  try {
+    const payload = await fetchJson(ROOTS_URL);
+    state.roots = Array.isArray(payload.roots) ? payload.roots : [];
+  } catch (error) {
+    setStatus(`ROOTS: ${error.message}`, true);
+    return;
+  }
+  refs.rootSelect.replaceChildren();
+  if (!state.roots.length) {
+    const option = document.createElement('option');
+    option.textContent = 'NO ROOTS CONFIGURED';
+    option.value = '';
+    refs.rootSelect.appendChild(option);
+    setStatus('ADD sntnl_workspace_roots IN SETTINGS', true);
+    return;
+  }
+  for (const root of state.roots) {
+    const option = document.createElement('option');
+    option.value = root.id;
+    option.textContent = root.label.toUpperCase();
+    refs.rootSelect.appendChild(option);
+  }
+  state.rootId = state.roots[0].id;
+  refs.rootSelect.value = state.rootId;
+  setStatus('READY');
+  await renderTree();
+  await scanChanges({ quiet: true });
+}
+
+function treeItem(entry, depth) {
+  const row = document.createElement('button');
+  row.type = 'button';
+  row.className = `code-tree-row is-${entry.type}`;
+  row.style.paddingLeft = `${10 + depth * 14}px`;
+  row.dataset.path = entry.path;
+  row.dataset.type = entry.type;
+  row.setAttribute('role', 'treeitem');
+  const glyph = entry.type === 'dir' ? (entry.heavy ? '▸▪' : '▸') : '·';
+  row.textContent = `${glyph} ${entry.name}`;
+  return row;
+}
+
+async function renderTree() {
+  refs.tree.replaceChildren();
+  await expandDir('', refs.tree, 0);
+}
+
+async function expandDir(path, container, depth) {
+  let entries = [];
+  try {
+    const payload = await fetchJson(api(`/tree?path=${encodeURIComponent(path)}`));
+    entries = payload.entries || [];
+  } catch (error) {
+    setStatus(`TREE: ${error.message}`, true);
+    return;
+  }
+  for (const entry of entries) {
+    const row = treeItem(entry, depth);
+    container.appendChild(row);
+    if (entry.type === 'dir') {
+      const children = document.createElement('div');
+      children.className = 'code-tree-children';
+      children.hidden = true;
+      container.appendChild(children);
+      row.addEventListener('click', async () => {
+        const open = !children.hidden;
+        children.hidden = open;
+        row.classList.toggle('is-open', !open);
+        if (!open && !children.childElementCount && !entry.heavy) {
+          await expandDir(entry.path, children, depth + 1);
+        }
+      });
+    } else {
+      row.addEventListener('click', () => openFile(entry.path, row));
+    }
+  }
+}
+
+// ── editor ──
+
+function editorMode(path) {
+  const ext = path.split('.').pop().toLowerCase();
+  return MODE_BY_EXT[ext] || null;
+}
+
+function ensureEditor() {
+  if (state.editor || !window.CodeMirror) return;
+  state.editor = window.CodeMirror(refs.editorMount, {
+    value: '',
+    lineNumbers: true,
+    matchBrackets: true,
+    styleActiveLine: true,
+    theme: 'default',
+    viewportMargin: 60
+  });
+  state.editor.on('change', () => {
+    if (!state.openPath) return;
+    state.dirty = true;
+    refs.save.disabled = false;
+  });
+}
+
+async function openFile(path, row) {
+  ensureEditor();
+  if (!state.editor) {
+    setStatus('EDITOR FAILED TO LOAD', true);
+    return;
+  }
+  try {
+    const payload = await fetchJson(api(`/file?path=${encodeURIComponent(path)}`));
+    if (payload.binary) {
+      setStatus('BINARY FILE', true);
+      return;
+    }
+    state.openPath = path;
+    state.dirty = false;
+    refs.save.disabled = true;
+    refs.fileLabel.textContent = path + (payload.truncated ? ' (TRUNCATED)' : '');
+    state.editor.setOption('mode', editorMode(path));
+    state.editor.setValue(payload.content);
+    state.editor.markClean();
+    refs.tree.querySelectorAll('.code-tree-row.is-active').forEach((el) => el.classList.remove('is-active'));
+    row?.classList.add('is-active');
+    setStatus('READY');
+  } catch (error) {
+    setStatus(`OPEN: ${error.message}`, true);
+  }
+}
+
+async function saveFile() {
+  if (!state.openPath || !state.editor) return;
+  try {
+    await fetchJson(api('/file'), {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: state.openPath, content: state.editor.getValue() })
+    });
+    state.dirty = false;
+    refs.save.disabled = true;
+    setStatus('SAVED');
+    await scanChanges({ quiet: true });
+  } catch (error) {
+    setStatus(`SAVE: ${error.message}`, true);
+  }
+}
+
+// ── agent runs ──
+
+function logLine(text, className = '') {
+  if (!refs.agentLog) return;
+  const line = document.createElement('div');
+  line.className = `code-log-line ${className}`.trim();
+  line.textContent = text;
+  refs.agentLog.appendChild(line);
+  while (refs.agentLog.childElementCount > MAX_LOG_LINES) {
+    refs.agentLog.firstElementChild.remove();
+  }
+  refs.agentLog.scrollTop = refs.agentLog.scrollHeight;
+}
+
+async function runAgent() {
+  const root = currentRoot();
+  const instruction = refs.instruction.value.trim();
+  if (!root || !instruction || state.running) return;
+  state.running = true;
+  refs.run.disabled = true;
+  refs.agentLog.replaceChildren();
+  setStatus('AGENT RUNNING');
+  logLine(`▸ ${instruction}`, 'is-instruction');
+
+  const form = new FormData();
+  form.append('message', instruction);
+  form.append('session', `sntnl-code-${Date.now()}`);
+  form.append('mode', 'agent');
+  form.append('workspace', root.path);
+  form.append('allow_bash', 'true');
+  form.append('no_memory', 'true');
+
+  try {
+    const response = await fetch(CHAT_URL, {
+      method: 'POST',
+      credentials: 'same-origin',
+      body: form
+    });
+    if (!response.ok || !response.body) {
+      throw new Error(`agent request failed (${response.status})`);
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let textTail = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop();
+      for (const line of lines) {
+        if (!line.startsWith('data: ')) continue;
+        let chunk = null;
+        try {
+          chunk = JSON.parse(line.slice(6));
+        } catch (_) {
+          continue;
+        }
+        if (chunk.delta) {
+          textTail += chunk.delta;
+          const parts = textTail.split('\n');
+          textTail = parts.pop();
+          for (const part of parts) {
+            if (part.trim()) logLine(part.trim());
+          }
+        } else if (chunk.type === 'tool_start') {
+          logLine(`⚙ ${chunk.tool || chunk.name || 'tool'}`, 'is-tool');
+        } else if (chunk.type === 'workspace_rejected') {
+          logLine('✕ workspace rejected by server', 'is-error');
+        } else if (chunk.type === 'error') {
+          logLine(`✕ ${chunk.message || 'agent error'}`, 'is-error');
+        }
+      }
+    }
+    if (textTail.trim()) logLine(textTail.trim());
+    logLine('■ run complete', 'is-done');
+    setStatus('RUN COMPLETE');
+  } catch (error) {
+    logLine(`✕ ${error.message}`, 'is-error');
+    setStatus('AGENT FAILED', true);
+  } finally {
+    state.running = false;
+    refs.run.disabled = false;
+    await scanChanges({ quiet: false });
+    if (state.openPath) {
+      // refresh the open file — the agent may have edited it
+      const active = refs.tree.querySelector('.code-tree-row.is-active');
+      await openFile(state.openPath, active);
+    }
+  }
+}
+
+// ── diff review ──
+
+function diffCard(file) {
+  const card = document.createElement('article');
+  card.className = 'code-diff-card';
+  const head = document.createElement('header');
+  const title = document.createElement('span');
+  title.textContent = `${file.path} · ${file.status.toUpperCase()}`;
+  const actions = document.createElement('span');
+  actions.className = 'code-diff-actions';
+  const apply = document.createElement('button');
+  apply.type = 'button';
+  apply.className = 'hud-mini-button';
+  apply.textContent = 'APPLY';
+  apply.addEventListener('click', () => applyPaths([file.path]));
+  const reject = document.createElement('button');
+  reject.type = 'button';
+  reject.className = 'hud-mini-button is-danger';
+  reject.textContent = 'REJECT';
+  reject.addEventListener('click', () => rejectPaths([file.path]));
+  actions.append(apply, reject);
+  head.append(title, actions);
+  const pre = document.createElement('pre');
+  pre.className = 'code-diff-body';
+  renderDiffInto(pre, file.diff || '(no diff)');
+  card.append(head, pre);
+  return card;
+}
+
+function renderDiffInto(pre, diffText) {
+  for (const line of diffText.split('\n')) {
+    const span = document.createElement('span');
+    span.textContent = line + '\n';
+    if (line.startsWith('+') && !line.startsWith('+++')) span.className = 'diff-add';
+    else if (line.startsWith('-') && !line.startsWith('---')) span.className = 'diff-del';
+    else if (line.startsWith('@@')) span.className = 'diff-hunk';
+    pre.appendChild(span);
+  }
+}
+
+async function scanChanges({ quiet } = {}) {
+  if (!state.rootId) return;
+  try {
+    const payload = await fetchJson(api('/diff'));
+    refs.diffCards.replaceChildren();
+    state.diffPaths = [];
+    if (!payload.git) {
+      if (!quiet) setStatus('NOT A GIT ROOT — DIFF REVIEW OFF');
+      refs.applyBar.hidden = true;
+      return;
+    }
+    const files = payload.files || [];
+    state.diffPaths = files.map((f) => f.path);
+    for (const file of files) {
+      refs.diffCards.appendChild(diffCard(file));
+    }
+    refs.applyBar.hidden = files.length === 0;
+    if (!quiet) setStatus(files.length ? `${files.length} CHANGED FILE${files.length > 1 ? 'S' : ''}` : 'WORKING TREE CLEAN');
+  } catch (error) {
+    if (!quiet) setStatus(`DIFF: ${error.message}`, true);
+  }
+}
+
+async function applyPaths(paths) {
+  try {
+    const result = await fetchJson(api('/apply'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ paths, message: refs.commitMsg.value })
+    });
+    setStatus(`COMMITTED ${result.rev || ''}`.trim());
+    refs.commitMsg.value = '';
+    await scanChanges({ quiet: true });
+  } catch (error) {
+    setStatus(`APPLY: ${error.message}`, true);
+  }
+}
+
+async function rejectPaths(paths) {
+  try {
+    await fetchJson(api('/revert'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ paths })
+    });
+    setStatus('REVERTED');
+    await scanChanges({ quiet: true });
+    if (state.openPath && paths.includes(state.openPath)) {
+      const active = refs.tree.querySelector('.code-tree-row.is-active');
+      await openFile(state.openPath, active);
+    }
+  } catch (error) {
+    setStatus(`REVERT: ${error.message}`, true);
+  }
+}
+
+// ── wiring ──
+
+function initCodePanel() {
+  if (!refs.panel || !refs.toggle) return;
+  refs.toggle.addEventListener('click', () => {
+    if (refs.panel.hidden) openPanel();
+    else closePanel();
+  });
+  refs.close?.addEventListener('click', closePanel);
+  refs.rootSelect?.addEventListener('change', async () => {
+    state.rootId = refs.rootSelect.value;
+    state.openPath = '';
+    refs.fileLabel.textContent = 'NO FILE OPEN';
+    state.editor?.setValue('');
+    await renderTree();
+    await scanChanges({ quiet: true });
+  });
+  refs.treeRefresh?.addEventListener('click', renderTree);
+  refs.save?.addEventListener('click', saveFile);
+  refs.run?.addEventListener('click', runAgent);
+  refs.scan?.addEventListener('click', () => scanChanges({ quiet: false }));
+  refs.applyAll?.addEventListener('click', () => state.diffPaths.length && applyPaths(state.diffPaths));
+  refs.rejectAll?.addEventListener('click', () => state.diffPaths.length && rejectPaths(state.diffPaths));
+  document.addEventListener('keydown', (event) => {
+    if (event.code === 'KeyS' && (event.ctrlKey || event.metaKey) && !refs.panel.hidden) {
+      event.preventDefault();
+      saveFile();
+    }
+  });
+}
+
+initCodePanel();

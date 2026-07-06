@@ -28,6 +28,16 @@ from services.terminal import (
     TerminalUnsupportedError,
     ssh_argv,
 )
+from services.workspace import (
+    WorkspaceError,
+    git_apply,
+    git_changes,
+    git_revert,
+    list_dir,
+    list_roots,
+    read_file,
+    write_file,
+)
 from services.sntnl_intents import (
     INTENTS,
     ensure_intent_task,
@@ -486,6 +496,95 @@ def setup_sntnl_hud_routes(task_scheduler=None) -> APIRouter:
     async def sntnl_events(request: Request):
         user = require_user(request)
         return StreamingResponse(_event_stream(request, user), media_type="text/event-stream")
+
+    # ── CODE workspace (sub-project G) ──
+    # File read/write + git actions are shell-adjacent surface: admin-only,
+    # cross-site rejected, every path confined by the agent-tool resolver.
+
+    def _workspace_guards(request: Request) -> None:
+        require_user(request)
+        _reject_cross_site(request)
+        _require_admin(request)
+
+    def _workspace_root(root_id: str) -> Dict[str, Any]:
+        root = list_roots().get(root_id)
+        if root is None:
+            raise HTTPException(404, "Unknown workspace root")
+        return root
+
+    @router.get("/api/sntnl/workspace/roots")
+    async def workspace_roots(request: Request):
+        _workspace_guards(request)
+        # Paths included by design: the chat agent API takes a workspace
+        # path, and this surface is admin-only on a single-user app.
+        return {"roots": list(list_roots().values())}
+
+    @router.get("/api/sntnl/workspace/{root_id}/tree")
+    async def workspace_tree(request: Request, root_id: str, path: str = ""):
+        _workspace_guards(request)
+        root = _workspace_root(root_id)
+        try:
+            return {"entries": list_dir(root["path"], path)}
+        except (WorkspaceError, ValueError) as exc:
+            raise HTTPException(400, str(exc))
+
+    @router.get("/api/sntnl/workspace/{root_id}/file")
+    async def workspace_file(request: Request, root_id: str, path: str):
+        _workspace_guards(request)
+        root = _workspace_root(root_id)
+        try:
+            return read_file(root["path"], path)
+        except (WorkspaceError, ValueError) as exc:
+            raise HTTPException(400, str(exc))
+
+    @router.put("/api/sntnl/workspace/{root_id}/file")
+    async def workspace_save(request: Request, root_id: str):
+        _workspace_guards(request)
+        root = _workspace_root(root_id)
+        body = await request.json()
+        path = str(body.get("path") or "")
+        content = body.get("content")
+        if not path or not isinstance(content, str):
+            raise HTTPException(400, "path and content required")
+        try:
+            return write_file(root["path"], path, content)
+        except (WorkspaceError, ValueError) as exc:
+            raise HTTPException(400, str(exc))
+
+    @router.get("/api/sntnl/workspace/{root_id}/diff")
+    async def workspace_diff(request: Request, root_id: str):
+        _workspace_guards(request)
+        root = _workspace_root(root_id)
+        try:
+            return await git_changes(root["path"])
+        except WorkspaceError as exc:
+            raise HTTPException(400, str(exc))
+
+    @router.post("/api/sntnl/workspace/{root_id}/apply")
+    async def workspace_apply(request: Request, root_id: str):
+        _workspace_guards(request)
+        root = _workspace_root(root_id)
+        body = await request.json()
+        paths = body.get("paths")
+        if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
+            raise HTTPException(400, "paths list required")
+        try:
+            return await git_apply(root["path"], str(body.get("message") or ""), paths)
+        except WorkspaceError as exc:
+            raise HTTPException(400, str(exc))
+
+    @router.post("/api/sntnl/workspace/{root_id}/revert")
+    async def workspace_revert(request: Request, root_id: str):
+        _workspace_guards(request)
+        root = _workspace_root(root_id)
+        body = await request.json()
+        paths = body.get("paths")
+        if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
+            raise HTTPException(400, "paths list required")
+        try:
+            return await git_revert(root["path"], paths)
+        except WorkspaceError as exc:
+            raise HTTPException(400, str(exc))
 
     @router.get("/api/sntnl/term/targets")
     async def sntnl_term_targets(request: Request):

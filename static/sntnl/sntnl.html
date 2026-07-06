@@ -31,6 +31,7 @@
   })();
   </script>
   <link rel="stylesheet" href="/static/lib/xterm/xterm.css">
+  <link rel="stylesheet" href="/static/lib/codemirror/codemirror.css">
   <link rel="stylesheet" href="/static/sntnl/sntnl.css">
 </head>
 <body>
@@ -63,6 +64,9 @@
           </button>
           <button id="mode-toggle" class="theme-toggle" type="button" aria-label="Switch to focused workspace">
             <span>FOCUS</span>
+          </button>
+          <button id="code-toggle" class="theme-toggle" type="button" aria-label="Open code workspace" aria-pressed="false">
+            <span>CODE</span>
           </button>
         </div>
       </section>
@@ -226,6 +230,44 @@
     </main>
   </div>
 
+  <section id="code-panel" class="code-panel" hidden aria-label="Code workspace">
+    <header class="code-topbar">
+      <h2>CODE <span class="section-tag">WORKSPACE.G</span></h2>
+      <select id="code-root" aria-label="Workspace root"></select>
+      <span id="code-status" class="term-view-status">IDLE</span>
+      <button id="code-close" class="hud-mini-button" type="button" aria-label="Close code workspace">CLOSE</button>
+    </header>
+    <div class="code-main">
+      <aside class="code-tree-pane" aria-label="Files">
+        <div class="code-pane-head"><span>FILES</span><button id="code-tree-refresh" class="hud-mini-button" type="button">RESCAN</button></div>
+        <div id="code-tree" class="code-tree" role="tree"></div>
+      </aside>
+      <div class="code-editor-pane">
+        <div class="code-pane-head">
+          <span id="code-file-label">NO FILE OPEN</span>
+          <button id="code-save" class="hud-mini-button" type="button" disabled>SAVE</button>
+        </div>
+        <div id="code-editor" class="code-editor"></div>
+      </div>
+      <aside class="code-agent-pane" aria-label="Agent edit">
+        <div class="code-pane-head"><span>AGENT EDIT</span><span class="section-tag">DIFF.REVIEW</span></div>
+        <textarea id="code-instruction" class="code-instruction" rows="3"
+          placeholder="Describe the change — the agent edits inside this workspace, you review the diff…"></textarea>
+        <div class="code-agent-actions">
+          <button id="code-run" class="hud-mini-button" type="button">RUN AGENT</button>
+          <button id="code-scan" class="hud-mini-button" type="button">SCAN CHANGES</button>
+        </div>
+        <div id="code-agent-log" class="code-agent-log" aria-live="polite"></div>
+        <div id="code-diff-cards" class="code-diff-cards"></div>
+        <div id="code-apply-bar" class="code-apply-bar" hidden>
+          <input id="code-commit-msg" type="text" placeholder="commit message" aria-label="Commit message" />
+          <button id="code-apply-all" class="hud-mini-button" type="button">APPLY ALL</button>
+          <button id="code-reject-all" class="hud-mini-button is-danger" type="button">REJECT ALL</button>
+        </div>
+      </aside>
+    </div>
+  </section>
+
   <template id="result-card-template">
     <article class="result-card">
       <span class="result-card-glyph" aria-hidden="true">&#9670;</span>
@@ -237,6 +279,18 @@
     </article>
   </template>
 
+  <script defer src="/static/lib/codemirror/codemirror.js"></script>
+  <script defer src="/static/lib/codemirror/mode/python/python.js"></script>
+  <script defer src="/static/lib/codemirror/mode/javascript/javascript.js"></script>
+  <script defer src="/static/lib/codemirror/mode/markdown/markdown.js"></script>
+  <script defer src="/static/lib/codemirror/mode/shell/shell.js"></script>
+  <script defer src="/static/lib/codemirror/mode/xml/xml.js"></script>
+  <script defer src="/static/lib/codemirror/mode/css/css.js"></script>
+  <script defer src="/static/lib/codemirror/mode/htmlmixed/htmlmixed.js"></script>
+  <script defer src="/static/lib/codemirror/mode/clike/clike.js"></script>
+  <script defer src="/static/lib/codemirror/mode/yaml/yaml.js"></script>
+  <script defer src="/static/lib/codemirror/addon/edit/matchbrackets.js"></script>
+  <script defer src="/static/lib/codemirror/addon/selection/active-line.js"></script>
   <script type="module" src="/static/sntnl/js/theme.js"></script>
   <script type="module" src="/static/sntnl/js/clock.js"></script>
   <script type="module" src="/static/sntnl/js/layout.js"></script>
@@ -244,6 +298,7 @@
   <script type="module" src="/static/sntnl/js/vitals.js"></script>
   <script type="module" src="/static/sntnl/js/deck.js"></script>
   <script type="module" src="/static/sntnl/js/voice.js"></script>
+  <script type="module" src="/static/sntnl/js/code.js"></script>
   <script type="module" src="/static/sntnl/js/term.js"></script>
 </body>
 </html>

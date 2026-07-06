@@ -632,3 +632,49 @@ def test_brain_snapshot_merges_notes_and_memories(monkeypatch):
     assert memory["link"] == "/memory"
     assert len(memory["title"]) <= 57  # content truncated, never full text
     assert memory["updated"] == "2026-07-06T12:00:00Z"
+
+
+def test_workspace_roots_requires_admin(monkeypatch):
+    if not app_module.AUTH_ENABLED:
+        pytest.skip("auth middleware was disabled when app.py was imported")
+    monkeypatch.setattr(
+        app_module.auth_manager,
+        "_config",
+        {"users": {"alice": {"password_hash": "hash", "is_admin": True}}},
+    )
+    monkeypatch.setattr(app_module.auth_manager, "_sessions", {})
+    client = TestClient(app_module.app, follow_redirects=False)
+    response = client.get("/api/sntnl/workspace/roots")
+    assert response.status_code in (302, 401, 403)
+
+
+def test_workspace_unknown_root_404(monkeypatch, authenticated_client):
+    monkeypatch.setattr(hud_routes, "list_roots", lambda: {})
+    response = authenticated_client.get("/api/sntnl/workspace/nope/tree")
+    assert response.status_code == 404
+
+
+def test_workspace_tree_and_file_roundtrip(monkeypatch, authenticated_client, tmp_path):
+    (tmp_path / "hello.txt").write_text("hi\n")
+    monkeypatch.setattr(
+        hud_routes,
+        "list_roots",
+        lambda: {"r1": {"id": "r1", "label": "R1", "path": str(tmp_path)}},
+    )
+    tree = authenticated_client.get("/api/sntnl/workspace/r1/tree")
+    assert tree.status_code == 200
+    assert [e["name"] for e in tree.json()["entries"]] == ["hello.txt"]
+
+    file_resp = authenticated_client.get("/api/sntnl/workspace/r1/file", params={"path": "hello.txt"})
+    assert file_resp.status_code == 200
+    assert file_resp.json()["content"] == "hi\n"
+
+    save = authenticated_client.put(
+        "/api/sntnl/workspace/r1/file",
+        json={"path": "hello.txt", "content": "bye\n"},
+    )
+    assert save.status_code == 200
+    assert (tmp_path / "hello.txt").read_text() == "bye\n"
+
+    escape = authenticated_client.get("/api/sntnl/workspace/r1/file", params={"path": "../etc/passwd"})
+    assert escape.status_code == 400
