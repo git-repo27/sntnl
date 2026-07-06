@@ -64,6 +64,9 @@ const SETUP_PROVIDER_NAMES = ['deepseek', 'openai', 'openrouter', 'ollama', 'xai
 const SETUP_DEVICE_AUTH_PROVIDERS = [
   { key: 'copilot', name: 'GitHub Copilot', aliases: ['github'], command: '/setup copilot' },
   { key: 'chatgpt-subscription', name: 'ChatGPT Subscription', aliases: ['chatgptsubscription', 'chatgpt-sub', 'codex'], command: '/setup chatgpt-subscription' },
+  // "claude" stays an alias of the anthropic API-key provider; the
+  // subscription twin gets the -sub/-subscription spellings only.
+  { key: 'anthropic-subscription', name: 'Claude Subscription', aliases: ['anthropicsubscription', 'anthropic-sub', 'claude-subscription', 'claude-sub'], command: '/setup anthropic-subscription' },
 ];
 const SETUP_PROVIDER_HINT_NAMES = SETUP_PROVIDER_NAMES.concat(SETUP_DEVICE_AUTH_PROVIDERS.map(provider => provider.key));
 const SETUP_PROVIDER_HINT = SETUP_PROVIDER_HINT_NAMES.slice(0, -1).join(', ') + ', or ' + SETUP_PROVIDER_HINT_NAMES[SETUP_PROVIDER_HINT_NAMES.length - 1];
@@ -5034,6 +5037,12 @@ async function _setupProviderDeviceFlow(providerKey) {
   try {
     const result = await runProviderDeviceFlow(providerKey, {
       onStart: async ({ start, authUrl }) => {
+        if (config.browserless) {
+          // Local-login flow (Anthropic reuses this machine's Claude sign-in) —
+          // no browser step, no user code.
+          await _setupReply(`Connecting your ${config.label} account on this machine...`);
+          return;
+        }
         const place = providerKey === 'copilot' ? 'GitHub' : 'OpenAI';
         const action = providerKey === 'copilot' ? 'approve the request' : 'enter the code';
         if (providerKey === 'chatgpt-subscription') {
@@ -5049,7 +5058,7 @@ async function _setupProviderDeviceFlow(providerKey) {
         await _setupReply(`Opening ${place} - ${action} (code ${start.user_code}). Waiting...`);
       },
       openWindow: (url) => {
-        if (providerKey === 'chatgpt-subscription') return;
+        if (providerKey === 'chatgpt-subscription' || config.browserless) return;
         try { if (url) window.open(url, '_blank', 'noopener'); } catch (e) {}
       },
     });
@@ -5867,6 +5876,7 @@ const COMMANDS = {
       ollama:     { help: 'Ollama Cloud',  usage: '/setup ollama KEY',          handler: (a, c) => _cmdSetup(['ollama',     ...a], c) },
       copilot:    { help: 'GitHub Copilot', usage: '/setup copilot',            handler: (a, c) => _cmdSetup(['copilot',    ...a], c) },
       'chatgpt-subscription': { help: 'ChatGPT Subscription', alias: ['codex'], usage: '/setup chatgpt-subscription', handler: (a, c) => _cmdSetup(['chatgpt-subscription', ...a], c) },
+      'anthropic-subscription': { help: 'Claude Subscription (this machine\'s Claude login)', alias: ['claude-sub'], usage: '/setup anthropic-subscription', handler: (a, c) => _cmdSetup(['anthropic-subscription', ...a], c) },
       local:      { help: 'Local model server (vLLM / LM Studio / llama.cpp / Ollama)',
                     usage: '/setup local http://localhost:8000/v1',
                     handler: (a, c) => _cmdSetup(['local', ...a], c) },

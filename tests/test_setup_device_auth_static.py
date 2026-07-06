@@ -39,4 +39,4 @@ def test_setup_chatgpt_subscription_prints_auth_url_without_auto_opening_tab():
     assert "Open this URL" in flow_block
     assert "authUrl" in flow_block
     assert 'href="\' + uiModule.esc(authUrl || \'\') + \'"' in flow_block
-    assert "if (providerKey === 'chatgpt-subscription') return;" in flow_block
+    assert "if (providerKey === 'chatgpt-subscription' || config.browserless) return;" in flow_block

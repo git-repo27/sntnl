@@ -51,6 +51,18 @@ def test_grouped_providers_render_method_icons():
     assert "adm-provider-method" in menu_block
 
 
+def test_setup_slash_command_knows_anthropic_subscription():
+    slash = (_REPO / "static" / "js" / "slashCommands.js").read_text(encoding="utf-8")
+    # Listed as a connectable provider on the /setup surface…
+    providers_block = _between(slash, "const SETUP_DEVICE_AUTH_PROVIDERS", "const SETUP_PROVIDER_HINT_NAMES")
+    assert "'anthropic-subscription'" in providers_block
+    # …dispatchable as a subcommand (otherwise: "Unknown subcommand")…
+    assert "'anthropic-subscription': { help:" in slash
+    # …and the browserless flow prints a connect message instead of a user code.
+    flow_block = _between(slash, "async function _setupProviderDeviceFlow", "async function _cmdSetup")
+    assert "config.browserless" in flow_block
+
+
 def test_provider_selection_is_inert_and_add_button_starts_device_flow():
     change_block = _between(_ADMIN, "provider.addEventListener('change'", "urlInput.addEventListener('input'")
     add_block = _between(_ADMIN, "el('adm-epAddBtn').addEventListener('click'", "async function _startProviderDeviceAuth")
