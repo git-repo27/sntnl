@@ -1,0 +1,293 @@
+// Audio I/O: push-to-talk voice commands (sub-project D, v1).
+// Hold SPACE → record mic → local STT (/api/stt/transcribe) → transcript in
+// the Audio I/O panel → fuzzy-match a Command Deck intent → confirm chip
+// clicks the deck button (deck.js owns the run lifecycle). ESC cancels.
+// Privacy: mic tracks are stopped after every capture; audio goes only to
+// the local server's local whisper; nothing persists client-side.
+
+import { setCoreState } from './core.js';
+
+const STATS_URL = '/api/stt/stats';
+const TRANSCRIBE_URL = '/api/stt/transcribe';
+const MIN_CAPTURE_MS = 300;
+const RESULT_RESET_MS = 2600;
+
+const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+const refs = {
+  panel: document.getElementById('audio-panel'),
+  tag: document.getElementById('audio-tag'),
+  waveform: document.getElementById('audio-waveform'),
+  voiceStatus: document.getElementById('voice-status'),
+  result: document.getElementById('voice-result'),
+  resultText: document.getElementById('voice-result-text'),
+  resultAction: document.getElementById('voice-result-action'),
+  deckGrid: document.getElementById('deck-grid')
+};
+
+const state = {
+  available: false,
+  recorder: null,
+  stream: null,
+  chunks: [],
+  recordingStartedAt: 0,
+  spaceHeld: false,
+  cancelled: false,
+  busy: false,
+  matchedButton: null,
+  resetTimer: 0
+};
+
+function setVoiceStatus(text) {
+  if (refs.voiceStatus) refs.voiceStatus.textContent = text;
+}
+
+function setTag(text) {
+  if (refs.tag) refs.tag.textContent = text;
+}
+
+function setWaveLive(live) {
+  if (!refs.waveform) return;
+  refs.waveform.classList.toggle('is-live', live && !reducedMotionQuery.matches);
+}
+
+function clearResetTimer() {
+  if (state.resetTimer) {
+    window.clearTimeout(state.resetTimer);
+    state.resetTimer = 0;
+  }
+}
+
+function resetSoon() {
+  clearResetTimer();
+  state.resetTimer = window.setTimeout(() => {
+    hideResult();
+    setVoiceStatus(state.available ? 'READY' : 'OFFLINE');
+  }, RESULT_RESET_MS);
+}
+
+function hideResult() {
+  if (refs.result) refs.result.hidden = true;
+  state.matchedButton = null;
+}
+
+function showResult(transcript, matchedButton) {
+  if (!refs.result || !refs.resultText || !refs.resultAction) return;
+  clearResetTimer();
+  refs.resultText.textContent = `“${transcript}”`;
+  state.matchedButton = matchedButton || null;
+  if (matchedButton) {
+    const label = (matchedButton.dataset.intentLabel || matchedButton.textContent).trim();
+    refs.resultAction.textContent = `RUN ${label.replace(/^•\s*/, '')} ⏎`;
+    refs.resultAction.hidden = false;
+  } else {
+    refs.resultAction.textContent = 'NO MATCHING INTENT';
+    refs.resultAction.hidden = false;
+    refs.resultAction.disabled = true;
+  }
+  refs.resultAction.disabled = !matchedButton;
+  refs.result.hidden = false;
+  if (!matchedButton) resetSoon();
+}
+
+function normalize(text) {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9 ]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function matchIntent(transcript) {
+  if (!refs.deckGrid) return null;
+  const spoken = normalize(transcript);
+  if (!spoken) return null;
+  let best = null;
+  let bestScore = 0;
+  for (const button of refs.deckGrid.querySelectorAll('.intent-button')) {
+    const label = normalize(button.dataset.intentLabel || button.textContent);
+    if (!label) continue;
+    const words = label.split(' ');
+    const hits = words.filter((w) => spoken.includes(w)).length;
+    const score = hits / words.length;
+    if (score > bestScore) {
+      bestScore = score;
+      best = button;
+    }
+  }
+  return bestScore >= 0.99 ? best : null; // every label word must be heard
+}
+
+function confirmMatched() {
+  const button = state.matchedButton;
+  if (!button) return;
+  hideResult();
+  setVoiceStatus('DISPATCHED');
+  resetSoon();
+  button.click();
+}
+
+function stopTracks() {
+  if (state.stream) {
+    for (const track of state.stream.getTracks()) track.stop();
+    state.stream = null;
+  }
+}
+
+async function startRecording() {
+  if (state.busy || state.recorder) return;
+  if (!navigator.mediaDevices?.getUserMedia) {
+    setVoiceStatus('NO MIC API');
+    return;
+  }
+  hideResult();
+  clearResetTimer();
+  state.cancelled = false;
+  try {
+    state.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (_) {
+    setVoiceStatus('MIC DENIED');
+    return;
+  }
+  // The key may have been released while the permission prompt was up.
+  if (!state.spaceHeld) {
+    stopTracks();
+    return;
+  }
+  state.chunks = [];
+  state.recorder = new MediaRecorder(state.stream);
+  state.recorder.addEventListener('dataavailable', (event) => {
+    if (event.data && event.data.size > 0) state.chunks.push(event.data);
+  });
+  state.recorder.addEventListener('stop', onRecorderStop);
+  state.recorder.start();
+  state.recordingStartedAt = performance.now();
+  setVoiceStatus('LISTENING');
+  setTag('VOICE.LIVE');
+  setWaveLive(true);
+  setCoreState('listening');
+}
+
+function stopRecording(cancelled) {
+  state.cancelled = Boolean(cancelled);
+  if (state.recorder && state.recorder.state !== 'inactive') {
+    state.recorder.stop();
+  } else {
+    stopTracks();
+  }
+}
+
+async function onRecorderStop() {
+  const durationMs = performance.now() - state.recordingStartedAt;
+  const blob = new Blob(state.chunks, { type: state.recorder?.mimeType || 'audio/webm' });
+  state.recorder = null;
+  state.chunks = [];
+  stopTracks();
+  setWaveLive(false);
+  setTag(state.available ? 'VOICE.READY' : 'VOICE.STANDBY');
+  setCoreState('idle');
+
+  if (state.cancelled || durationMs < MIN_CAPTURE_MS || blob.size === 0) {
+    setVoiceStatus(state.available ? 'READY' : 'OFFLINE');
+    return;
+  }
+
+  state.busy = true;
+  setVoiceStatus('TRANSCRIBING');
+  try {
+    const form = new FormData();
+    form.append('file', blob, 'voice.webm');
+    const response = await fetch(TRANSCRIBE_URL, {
+      method: 'POST',
+      credentials: 'same-origin',
+      body: form
+    });
+    if (!response.ok) {
+      setVoiceStatus(response.status === 503 ? 'OFFLINE' : 'STT ERROR');
+      resetSoon();
+      return;
+    }
+    const payload = await response.json();
+    const transcript = String(payload.text || '').trim();
+    if (!transcript) {
+      setVoiceStatus('NOTHING HEARD');
+      resetSoon();
+      return;
+    }
+    setVoiceStatus('HEARD');
+    showResult(transcript, matchIntent(transcript));
+  } catch (_) {
+    setVoiceStatus('STT ERROR');
+    resetSoon();
+  } finally {
+    state.busy = false;
+  }
+}
+
+function keyTargetIsTypable(target) {
+  if (!(target instanceof Element)) return false;
+  if (target.closest('input, textarea, select, [contenteditable="true"]')) return true;
+  // xterm owns its keystrokes when the terminal panel has focus
+  if (target.closest('.term-xterm')) return true;
+  return false;
+}
+
+function onKeyDown(event) {
+  if (event.code === 'Enter' && state.matchedButton && !refs.result?.hidden) {
+    event.preventDefault();
+    confirmMatched();
+    return;
+  }
+  if (event.code === 'Escape') {
+    if (state.recorder) {
+      stopRecording(true);
+      setVoiceStatus('CANCELLED');
+      resetSoon();
+    } else if (refs.result && !refs.result.hidden) {
+      hideResult();
+      setVoiceStatus(state.available ? 'READY' : 'OFFLINE');
+    }
+    return;
+  }
+  if (event.code !== 'Space' || event.repeat) return;
+  if (keyTargetIsTypable(event.target)) return;
+  if (!state.available) {
+    setVoiceStatus('OFFLINE');
+    return;
+  }
+  event.preventDefault();
+  state.spaceHeld = true;
+  startRecording();
+}
+
+function onKeyUp(event) {
+  if (event.code !== 'Space') return;
+  if (!state.spaceHeld) return;
+  state.spaceHeld = false;
+  if (state.recorder) {
+    event.preventDefault();
+    stopRecording(false);
+  }
+}
+
+async function initVoice() {
+  if (!refs.panel) return;
+  if (refs.resultAction) {
+    refs.resultAction.addEventListener('click', confirmMatched);
+  }
+  document.addEventListener('keydown', onKeyDown);
+  document.addEventListener('keyup', onKeyUp);
+  window.addEventListener('beforeunload', stopTracks);
+
+  try {
+    const response = await fetch(STATS_URL, { credentials: 'same-origin' });
+    const stats = response.ok ? await response.json() : {};
+    state.available = Boolean(stats.available);
+  } catch (_) {
+    state.available = false;
+  }
+  setVoiceStatus(state.available ? 'READY' : 'OFFLINE');
+  setTag(state.available ? 'VOICE.READY' : 'VOICE.STANDBY');
+}
+
+initVoice();

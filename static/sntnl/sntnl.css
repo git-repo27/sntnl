@@ -971,6 +971,50 @@ button:focus-visible {
   opacity: 0.75;
 }
 
+.waveform-placeholder.is-live {
+  background:
+    repeating-linear-gradient(90deg, var(--accent) 0 9px, transparent 9px 16px)
+    50% 50% / 100% 2px no-repeat;
+  opacity: 1;
+  animation: sntnl-wave-live 900ms linear infinite;
+  filter: drop-shadow(0 0 8px var(--accent-glow));
+}
+
+@keyframes sntnl-wave-live {
+  0% { background-position: 0 50%; }
+  100% { background-position: 16px 50%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .waveform-placeholder.is-live { animation: none; }
+}
+
+.voice-result {
+  display: grid;
+  gap: 7px;
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline-strong);
+}
+
+.voice-result p {
+  margin: 0;
+  color: var(--text);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.voice-result .hud-mini-button {
+  justify-self: start;
+  border: 1px solid var(--border);
+}
+
+.voice-result .hud-mini-button:disabled {
+  color: var(--text-dim);
+  cursor: default;
+  box-shadow: none;
+}
+
 .audio-row {
   display: flex;
   justify-content: space-between;

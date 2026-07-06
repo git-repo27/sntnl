@@ -190,11 +190,15 @@
         <section id="audio-panel" class="hud-section audio-panel" aria-labelledby="audio-title">
           <header class="section-header">
             <h2 id="audio-title">AUDIO I/O</h2>
-            <span class="section-tag">VOICE.STANDBY</span>
+            <span id="audio-tag" class="section-tag">VOICE.STANDBY</span>
           </header>
-          <div class="waveform-placeholder" aria-hidden="true"></div>
-          <div class="audio-row"><span>VOICE LINK</span><span>STANDBY</span></div>
+          <div id="audio-waveform" class="waveform-placeholder" aria-hidden="true"></div>
+          <div class="audio-row"><span>VOICE LINK</span><span id="voice-status" aria-live="polite">STANDBY</span></div>
           <div class="audio-row"><span>HOLD SPACE TO TALK</span><span>ESC TO STOP</span></div>
+          <div id="voice-result" class="voice-result" hidden>
+            <p id="voice-result-text"></p>
+            <button id="voice-result-action" class="hud-mini-button" type="button"></button>
+          </div>
         </section>
 
         <section id="ai-wire" class="hud-section ai-wire" aria-labelledby="ai-wire-title">
@@ -228,6 +232,7 @@
   <script type="module" src="/static/sntnl/js/wire.js"></script>
   <script type="module" src="/static/sntnl/js/vitals.js"></script>
   <script type="module" src="/static/sntnl/js/deck.js"></script>
+  <script type="module" src="/static/sntnl/js/voice.js"></script>
   <script type="module" src="/static/sntnl/js/term.js"></script>
 </body>
 </html>
