@@ -1,7 +1,239 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from datetime import datetime, timezone
+from typing import Any, Dict, Iterable, Optional
+
 from fastapi import APIRouter, Request
+from fastapi.responses import StreamingResponse
+from sqlalchemy import or_
 
 from core.constants import BASE_DIR
+from core.database import Document, ScheduledTask, SessionLocal
+from routes.document_helpers import _owner_session_filter
 from src.app_helpers import abs_join, serve_html_with_nonce
+from src.auth_helpers import require_user
+from src import agent_runs, bg_jobs
+
+
+_STARTED_AT_MONOTONIC = time.monotonic()
+_STATE_TASK_LIMIT = 5
+_STATE_DOCUMENT_LIMIT = 5
+_STATE_JOB_LIMIT = 12
+_HEARTBEAT_S = 5.0
+_FAST_POLL_S = 2.0
+_SLOW_HINT_S = 60.0
+
+
+def _uptime_s() -> int:
+    return max(0, int(time.monotonic() - _STARTED_AT_MONOTONIC))
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _to_iso(value: Any) -> Optional[str]:
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return datetime.fromtimestamp(value, tz=timezone.utc).isoformat().replace("+00:00", "Z")
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        else:
+            value = value.astimezone(timezone.utc)
+        return value.isoformat().replace("+00:00", "Z")
+    if isinstance(value, str):
+        return value
+    return str(value)
+
+
+def _to_epoch(value: Any) -> float:
+    if value is None:
+        return 0.0
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        return value.timestamp()
+    return 0.0
+
+
+def _job_row(job_id: str, rec: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "id": str(rec.get("id") or job_id),
+        "status": rec.get("status") or "unknown",
+        "command": rec.get("command") or "",
+        "session_id": rec.get("session_id"),
+        "started_at": _to_iso(rec.get("started_at")),
+        "ended_at": _to_iso(rec.get("ended_at")),
+        "exit_code": rec.get("exit_code"),
+    }
+
+
+def _jobs_snapshot() -> Dict[str, Any]:
+    jobs = bg_jobs.refresh()
+    rows_with_sort = [
+        (_to_epoch(rec.get("ended_at") or rec.get("started_at")), _job_row(job_id, rec))
+        for job_id, rec in jobs.items()
+    ]
+    rows_with_sort.sort(key=lambda pair: pair[0], reverse=True)
+    rows = [row for _, row in rows_with_sort]
+    now_epoch = time.time()
+    completed_24h = sum(
+        1
+        for rec in jobs.values()
+        if rec.get("status") in {"done", "failed"}
+        and rec.get("ended_at")
+        and now_epoch - float(rec.get("ended_at") or 0) <= 86400
+    )
+    return {
+        "active": sum(1 for rec in jobs.values() if rec.get("status") == "running"),
+        "queued": sum(1 for rec in jobs.values() if rec.get("status") == "queued"),
+        "completed_24h": completed_24h,
+        "recent": rows[:_STATE_JOB_LIMIT],
+    }
+
+
+def _agent_snapshot() -> Dict[str, Any]:
+    runs = getattr(agent_runs, "_RUNS", {})
+    session_ids = sorted(str(session_id) for session_id in getattr(runs, "keys", lambda: [])())
+    statuses: Dict[str, str] = {}
+    active_sessions = []
+    for session_id in session_ids:
+        status = agent_runs.get_status(session_id)
+        if not status:
+            continue
+        statuses[session_id] = status
+        if agent_runs.is_active(session_id):
+            active_sessions.append(session_id)
+    return {
+        "active_sessions": active_sessions,
+        "statuses": statuses,
+    }
+
+
+def _task_row(task: ScheduledTask) -> Dict[str, Any]:
+    return {
+        "id": getattr(task, "id", ""),
+        "name": getattr(task, "name", None) or "Untitled Task",
+        "next_run": _to_iso(getattr(task, "next_run", None)),
+        "status": getattr(task, "status", None) or "unknown",
+    }
+
+
+def _tasks_snapshot(user: str) -> list[Dict[str, Any]]:
+    db = SessionLocal()
+    try:
+        q = db.query(ScheduledTask)
+        if user:
+            q = q.filter(ScheduledTask.owner == user)
+        rows = (
+            q.order_by(ScheduledTask.next_run.asc(), ScheduledTask.created_at.desc())
+            .limit(_STATE_TASK_LIMIT)
+            .all()
+        )
+        return [_task_row(task) for task in rows]
+    finally:
+        db.close()
+
+
+def _document_row(doc: Document) -> Dict[str, Any]:
+    return {
+        "id": getattr(doc, "id", ""),
+        "title": getattr(doc, "title", None) or "Untitled",
+        "updated": _to_iso(getattr(doc, "updated_at", None) or getattr(doc, "created_at", None)),
+    }
+
+
+def _documents_snapshot(user: str) -> list[Dict[str, Any]]:
+    db = SessionLocal()
+    try:
+        q = db.query(Document).filter(Document.is_active == True).filter(
+            or_(Document.archived == False, Document.archived.is_(None))
+        )
+        q = _owner_session_filter(q, user)
+        rows = (
+            q.order_by(Document.updated_at.desc(), Document.created_at.desc())
+            .limit(_STATE_DOCUMENT_LIMIT)
+            .all()
+        )
+        return [_document_row(doc) for doc in rows]
+    finally:
+        db.close()
+
+
+def _state_snapshot(user: str) -> Dict[str, Any]:
+    return {
+        "jobs": _jobs_snapshot(),
+        "agent": _agent_snapshot(),
+        "tasks": _tasks_snapshot(user),
+        "documents": _documents_snapshot(user),
+        "uptime_s": _uptime_s(),
+        "server_time": _utc_now(),
+    }
+
+
+def _signature(payload: Any) -> str:
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+
+
+def _sse(event: str, data: Any) -> str:
+    payload = json.dumps(data, separators=(",", ":"), default=str)
+    return f"event: {event}\ndata: {payload}\n\n"
+
+
+async def _is_disconnected(request: Request) -> bool:
+    disconnected = request.is_disconnected()
+    if hasattr(disconnected, "__await__"):
+        disconnected = await disconnected
+    return bool(disconnected)
+
+
+async def _event_stream(request: Request) -> Iterable[str]:
+    yield _sse("heartbeat", {"t": _utc_now(), "uptime_s": _uptime_s()})
+
+    last_heartbeat = time.monotonic()
+    last_fast_poll = 0.0
+    last_slow_hint = time.monotonic()
+    last_jobs_sig = _signature(_jobs_snapshot())
+    last_agent_sig = _signature(_agent_snapshot())
+
+    while True:
+        if await _is_disconnected(request):
+            return
+
+        now = time.monotonic()
+        if now - last_heartbeat >= _HEARTBEAT_S:
+            yield _sse("heartbeat", {"t": _utc_now(), "uptime_s": _uptime_s()})
+            last_heartbeat = now
+
+        if now - last_fast_poll >= _FAST_POLL_S:
+            jobs_payload = _jobs_snapshot()
+            jobs_sig = _signature(jobs_payload)
+            if jobs_sig != last_jobs_sig:
+                yield _sse("jobs", jobs_payload)
+                last_jobs_sig = jobs_sig
+
+            agent_payload = _agent_snapshot()
+            agent_sig = _signature(agent_payload)
+            if agent_sig != last_agent_sig:
+                yield _sse("agent", agent_payload)
+                last_agent_sig = agent_sig
+
+            last_fast_poll = now
+
+        if now - last_slow_hint >= _SLOW_HINT_S:
+            hint = {"t": _utc_now(), "refresh": True}
+            yield _sse("tasks", hint)
+            yield _sse("documents", hint)
+            last_slow_hint = now
+
+        await asyncio.sleep(0.5)
 
 
 def setup_sntnl_hud_routes() -> APIRouter:
@@ -10,5 +242,15 @@ def setup_sntnl_hud_routes() -> APIRouter:
     @router.get("/sntnl")
     async def serve_sntnl_hud(request: Request):
         return serve_html_with_nonce(request, abs_join(BASE_DIR, "static/sntnl/sntnl.html"))
+
+    @router.get("/api/sntnl/state")
+    async def sntnl_state(request: Request):
+        user = require_user(request)
+        return _state_snapshot(user)
+
+    @router.get("/api/sntnl/events")
+    async def sntnl_events(request: Request):
+        require_user(request)
+        return StreamingResponse(_event_stream(request), media_type="text/event-stream")
 
     return router
