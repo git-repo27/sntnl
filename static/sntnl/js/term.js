@@ -1,0 +1,307 @@
+import { Terminal } from '../../lib/xterm/xterm.mjs';
+import { FitAddon } from '../../lib/xterm/addon-fit.mjs';
+
+const INITIAL_RECONNECT_MS = 1000;
+const MAX_RECONNECT_MS = 8000;
+const TERMINAL_CLOSE_CODES = new Set([1000, 1001, 1011, 4401]);
+
+const refs = {
+  dock: document.getElementById('term-dock'),
+  toggle: document.getElementById('term-dock-toggle'),
+  panel: document.getElementById('term-dock-panel'),
+  mount: document.getElementById('term-xterm'),
+  readout: document.getElementById('term-readout'),
+  status: document.getElementById('term-socket-status'),
+  readoutButton: document.getElementById('term-view-readout'),
+  terminalButton: document.getElementById('term-view-terminal')
+};
+
+const state = {
+  terminal: null,
+  fit: null,
+  socket: null,
+  resizeObserver: null,
+  reconnectTimer: 0,
+  reconnectDelayMs: INITIAL_RECONNECT_MS,
+  reconnectAllowed: false,
+  view: 'readout',
+  fitFrame: 0
+};
+
+function cssVar(name, fallback) {
+  const value = window.getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return value || fallback;
+}
+
+function terminalTheme() {
+  return {
+    background: cssVar('--bg-deep', '#020201'),
+    foreground: cssVar('--text', '#e9dcc0'),
+    cursor: cssVar('--accent', '#e8b34a'),
+    cursorAccent: cssVar('--bg-deep', '#020201'),
+    selectionBackground: cssVar('--accent-soft', 'rgba(232, 179, 74, 0.18)'),
+    black: '#050505',
+    brightBlack: cssVar('--text-dim', '#746a55'),
+    red: cssVar('--danger', '#ff6d57'),
+    brightRed: cssVar('--danger', '#ff6d57'),
+    green: cssVar('--good', '#79d38a'),
+    brightGreen: cssVar('--good', '#79d38a'),
+    yellow: cssVar('--warn', '#e8b34a'),
+    brightYellow: cssVar('--warn', '#e8b34a'),
+    blue: cssVar('--accent-dim', '#7b6029'),
+    brightBlue: cssVar('--accent', '#e8b34a'),
+    magenta: cssVar('--text-lo', '#a99a77'),
+    brightMagenta: cssVar('--text-hi', '#fff4d8'),
+    cyan: cssVar('--accent', '#e8b34a'),
+    brightCyan: cssVar('--accent', '#e8b34a'),
+    white: cssVar('--text', '#e9dcc0'),
+    brightWhite: cssVar('--text-hi', '#fff4d8')
+  };
+}
+
+function setStatus(label, className = '') {
+  if (!refs.status) return;
+  refs.status.classList.remove('is-connected', 'is-retry', 'is-disconnected', 'is-error');
+  if (className) refs.status.classList.add(className);
+  refs.status.textContent = label;
+}
+
+function isDockOpen() {
+  return Boolean(refs.dock?.classList.contains('is-open'));
+}
+
+function websocketUrl() {
+  const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${scheme}//${window.location.host}/api/sntnl/term`;
+}
+
+function setView(view) {
+  state.view = view === 'terminal' ? 'terminal' : 'readout';
+  if (refs.dock) refs.dock.dataset.termView = state.view;
+  if (refs.readout) refs.readout.hidden = state.view !== 'readout';
+  if (refs.mount) refs.mount.hidden = state.view !== 'terminal';
+
+  refs.readoutButton?.classList.toggle('is-active', state.view === 'readout');
+  refs.terminalButton?.classList.toggle('is-active', state.view === 'terminal');
+  refs.readoutButton?.setAttribute('aria-selected', state.view === 'readout' ? 'true' : 'false');
+  refs.terminalButton?.setAttribute('aria-selected', state.view === 'terminal' ? 'true' : 'false');
+
+  if (state.view === 'terminal') {
+    ensureTerminal();
+    connectSocket();
+    requestFit();
+    window.requestAnimationFrame(() => state.terminal?.focus());
+  }
+}
+
+function applyTheme() {
+  if (state.terminal) {
+    state.terminal.options.theme = terminalTheme();
+  }
+}
+
+function ensureTerminal() {
+  if (state.terminal || !refs.mount) return;
+
+  state.terminal = new Terminal({
+    allowProposedApi: false,
+    convertEol: false,
+    cursorBlink: true,
+    fontFamily: cssVar('--font-mono', '"SNTNL Fira Code", monospace'),
+    fontSize: 12,
+    lineHeight: 1.12,
+    scrollback: 4000,
+    theme: terminalTheme()
+  });
+  state.fit = new FitAddon();
+  state.terminal.loadAddon(state.fit);
+  state.terminal.open(refs.mount);
+  state.terminal.onData((data) => {
+    sendFrame({ type: 'input', data });
+  });
+  state.terminal.onResize(({ cols, rows }) => {
+    sendFrame({ type: 'resize', rows, cols });
+  });
+  state.terminal.writeln('SNTNL LOCAL TERMINAL');
+
+  if ('ResizeObserver' in window) {
+    state.resizeObserver = new ResizeObserver(() => requestFit());
+    state.resizeObserver.observe(refs.panel || refs.mount);
+  } else {
+    window.addEventListener('resize', requestFit);
+  }
+}
+
+function requestFit() {
+  if (state.fitFrame) return;
+  state.fitFrame = window.requestAnimationFrame(() => {
+    state.fitFrame = 0;
+    fitTerminal();
+  });
+}
+
+function fitTerminal() {
+  if (!state.terminal || !state.fit || !refs.mount || refs.mount.hidden || !isDockOpen()) {
+    return;
+  }
+  try {
+    state.fit.fit();
+    sendResize();
+  } catch (error) {
+    console.debug('[sntnl] terminal fit failed', error);
+  }
+}
+
+function sendResize() {
+  if (!state.terminal) return;
+  sendFrame({
+    type: 'resize',
+    rows: state.terminal.rows,
+    cols: state.terminal.cols
+  });
+}
+
+function sendFrame(frame) {
+  if (!state.socket || state.socket.readyState !== WebSocket.OPEN) {
+    return;
+  }
+  state.socket.send(JSON.stringify(frame));
+}
+
+function writeSystemLine(text) {
+  if (!state.terminal) return;
+  state.terminal.writeln(`\x1b[2m${text}\x1b[0m`);
+}
+
+function clearReconnectTimer() {
+  if (state.reconnectTimer) {
+    window.clearTimeout(state.reconnectTimer);
+    state.reconnectTimer = 0;
+  }
+}
+
+function scheduleReconnect() {
+  if (!state.reconnectAllowed || !isDockOpen() || state.reconnectTimer) {
+    return;
+  }
+  setStatus('RETRY', 'is-retry');
+  const delay = state.reconnectDelayMs;
+  state.reconnectDelayMs = Math.min(MAX_RECONNECT_MS, Math.round(delay * 1.7));
+  state.reconnectTimer = window.setTimeout(() => {
+    state.reconnectTimer = 0;
+    connectSocket();
+  }, delay);
+}
+
+function connectSocket() {
+  ensureTerminal();
+  if (!state.terminal) return;
+  if (state.socket && [WebSocket.CONNECTING, WebSocket.OPEN].includes(state.socket.readyState)) {
+    return;
+  }
+
+  clearReconnectTimer();
+  state.reconnectAllowed = true;
+  setStatus('CONNECTING', 'is-retry');
+
+  const socket = new WebSocket(websocketUrl());
+  state.socket = socket;
+
+  socket.addEventListener('open', () => {
+    if (socket !== state.socket) return;
+    state.reconnectDelayMs = INITIAL_RECONNECT_MS;
+    setStatus('CONNECTED', 'is-connected');
+    writeSystemLine('[connected]');
+    requestFit();
+    sendResize();
+  });
+
+  socket.addEventListener('message', (event) => {
+    if (socket !== state.socket) return;
+    let frame = null;
+    try {
+      frame = JSON.parse(event.data);
+    } catch (_) {
+      return;
+    }
+    if (frame?.type === 'output' && typeof frame.data === 'string') {
+      state.terminal.write(frame.data);
+    }
+  });
+
+  socket.addEventListener('close', (event) => {
+    if (socket !== state.socket) return;
+    state.socket = null;
+    const refused = event.code === 4401;
+    const unsupported = event.code === 1011;
+    const retryable = state.reconnectAllowed && isDockOpen() && !TERMINAL_CLOSE_CODES.has(event.code);
+
+    if (refused) {
+      setStatus('REFUSED', 'is-error');
+      writeSystemLine('[access refused]');
+      return;
+    }
+    if (unsupported) {
+      setStatus('UNSUPPORTED', 'is-error');
+      writeSystemLine('[terminal unsupported]');
+      return;
+    }
+
+    setStatus(retryable ? 'DISCONNECTED' : 'IDLE', retryable ? 'is-disconnected' : '');
+    writeSystemLine(retryable ? '[disconnected]' : '[session closed]');
+    if (retryable) {
+      scheduleReconnect();
+    }
+  });
+
+  socket.addEventListener('error', () => {
+    if (socket === state.socket) {
+      setStatus('DISCONNECTED', 'is-disconnected');
+    }
+  });
+}
+
+function closeSocket() {
+  clearReconnectTimer();
+  state.reconnectAllowed = false;
+  if (!state.socket) {
+    setStatus('IDLE');
+    return;
+  }
+  if ([WebSocket.CONNECTING, WebSocket.OPEN].includes(state.socket.readyState)) {
+    state.socket.close(1000, 'dock closed');
+  } else {
+    state.socket = null;
+    setStatus('IDLE');
+  }
+}
+
+function initTerminalDock() {
+  if (!refs.dock || !refs.toggle || !refs.mount || !refs.readout) return;
+
+  setView('readout');
+  setStatus('IDLE');
+
+  refs.readoutButton?.addEventListener('click', () => setView('readout'));
+  refs.terminalButton?.addEventListener('click', () => setView('terminal'));
+
+  refs.toggle.addEventListener('click', () => {
+    window.requestAnimationFrame(() => {
+      if (isDockOpen()) {
+        setView('terminal');
+      } else {
+        closeSocket();
+      }
+    });
+  });
+
+  const themeObserver = new MutationObserver(applyTheme);
+  themeObserver.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ['data-sntnl-theme', 'style']
+  });
+
+  window.addEventListener('beforeunload', closeSocket);
+}
+
+initTerminalDock();

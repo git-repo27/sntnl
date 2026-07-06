@@ -17,6 +17,7 @@ pytest.importorskip("fastapi")
 pytest.importorskip("starlette.testclient")
 
 from starlette.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 # tests/conftest.py installs a lightweight src.database stub for collection.
 # app.py imports src.webhook_manager at startup, which needs this re-export.
@@ -314,6 +315,37 @@ def test_sntnl_intent_run_inherits_auth_rejection(monkeypatch):
 
     assert response.status_code == 401
     assert response.json()["error"] == "Not authenticated"
+
+
+def test_sntnl_term_websocket_refuses_without_admin_session(monkeypatch):
+    if not app_module.AUTH_ENABLED:
+        pytest.skip("auth middleware was disabled when app.py was imported")
+
+    monkeypatch.setattr(
+        app_module.auth_manager,
+        "_config",
+        {"users": {"alice": {"password_hash": "hash", "is_admin": True}}},
+    )
+    monkeypatch.setattr(app_module.auth_manager, "_sessions", {})
+
+    client = TestClient(app_module.app, follow_redirects=False)
+
+    with pytest.raises(WebSocketDisconnect) as exc:
+        with client.websocket_connect("/api/sntnl/term"):
+            pass
+
+    assert exc.value.code == 4401
+
+
+def test_sntnl_term_websocket_refuses_cross_site(authenticated_client):
+    with pytest.raises(WebSocketDisconnect) as exc:
+        with authenticated_client.websocket_connect(
+            "/api/sntnl/term",
+            headers={"sec-fetch-site": "cross-site"},
+        ):
+            pass
+
+    assert exc.value.code == 4401
 
 
 @pytest.mark.asyncio

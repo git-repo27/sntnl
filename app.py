@@ -732,6 +732,9 @@ app.include_router(calendar_router)
 from routes.shell_routes import setup_shell_routes
 app.include_router(setup_shell_routes())
 
+from routes.monitoring_routes import setup_monitoring_routes
+app.include_router(setup_monitoring_routes())
+
 # Cookbook (model download/serve/cache, cookbook state sync)
 from routes.cookbook_routes import setup_cookbook_routes
 app.include_router(setup_cookbook_routes())
@@ -757,6 +760,9 @@ app.include_router(setup_backup_routes(memory_manager, preset_manager, skills_ma
 
 from routes.font_routes import setup_font_routes
 app.include_router(setup_font_routes())
+
+from routes.market_routes import setup_market_routes
+app.include_router(setup_market_routes())
 
 
 # MCP (Model Context Protocol)
