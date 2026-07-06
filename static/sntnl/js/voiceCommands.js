@@ -48,10 +48,6 @@ function focusedMode() {
   clickModeToward('focused');
 }
 
-function classicMode() {
-  clickModeToward('classic');
-}
-
 function themeCyan() {
   if (window.sntnlTheme?.current?.() !== 'cyan') {
     window.sntnlTheme.apply('cyan');
@@ -78,7 +74,6 @@ export const COMMANDS = [
   { phrase: 'open terminal', label: 'OPEN TERMINAL', run: openTerminal },
   { phrase: 'close terminal', label: 'CLOSE TERMINAL', run: closeTerminal },
   { phrase: 'focused mode', label: 'FOCUSED MODE', run: focusedMode },
-  { phrase: 'classic mode', label: 'CLASSIC MODE', run: classicMode },
   { phrase: 'theme cyan', label: 'THEME CYAN', run: themeCyan },
   { phrase: 'theme classic', label: 'THEME CLASSIC', run: themeClassic },
   { phrase: 'market brief', label: 'MARKET BRIEF', run: runMarketBrief }

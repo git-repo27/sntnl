@@ -15,7 +15,9 @@ _VOCABULARY_V1 = [
     ("open terminal", "OPEN TERMINAL", "openTerminal"),
     ("close terminal", "CLOSE TERMINAL", "closeTerminal"),
     ("focused mode", "FOCUSED MODE", "focusedMode"),
-    ("classic mode", "CLASSIC MODE", "classicMode"),
+    # "classic mode" removed (chunk-1 sweep P2): #mode-toggle's aria-label
+    # never contains "classic" on the HUD page, so the entry could never
+    # act — it only echoed a false success strip.
     ("theme cyan", "THEME CYAN", "themeCyan"),
     ("theme classic", "THEME CLASSIC", "themeClassic"),
     ("market brief", "MARKET BRIEF", "runMarketBrief"),
