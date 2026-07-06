@@ -466,7 +466,8 @@ function updateCorePill() {
     return;
   }
   const running = state.coreReady && !document.hidden;
-  setPill('core', `CORE ${DOT} ${running ? 'RUNNING' : 'PAUSED'}`, running ? 'is-online' : 'is-stale');
+  const runningLabel = state.coreMode === '2d' ? '2D' : 'RUNNING';
+  setPill('core', `CORE ${DOT} ${running ? runningLabel : 'PAUSED'}`, running ? 'is-online' : 'is-stale');
 }
 
 function applySnapshot(snapshot) {
@@ -495,7 +496,8 @@ function initCoreGlue() {
   }
 
   try {
-    initCore(refs.coreCanvas);
+    const coreHandle = initCore(refs.coreCanvas);
+    state.coreMode = coreHandle.mode;
     state.coreReady = true;
     window.sntnlCoreStatus = {
       isRunning: () => state.coreReady && !document.hidden

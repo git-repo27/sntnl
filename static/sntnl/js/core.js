@@ -9,6 +9,7 @@ import {
   Vector3,
   WebGLRenderer
 } from '../../lib/three/three.module.js';
+import { create2DCore } from './core2d.js';
 
 const STATES = Object.freeze({
   idle: 0,
@@ -577,6 +578,7 @@ function createCore(canvas) {
 
 function normalizeHandle(api) {
   return {
+    mode: api.mode || 'webgl',
     setCoreState: api.setCoreState,
     pulse: api.pulse,
     setAccentFromCSS: api.setAccentFromCSS,
@@ -593,7 +595,15 @@ export function initCore(canvas) {
     activeHandle.destroyCore();
   }
 
-  const created = createCore(canvas);
+  let created;
+  try {
+    created = createCore(canvas);
+  } catch (error) {
+    // WebGL unavailable (headless browser, webgl.disabled profile, no GPU):
+    // degrade to the 2D software core rather than CORE · DOWN.
+    console.warn('[sntnl] WebGL core unavailable, using 2D fallback', error);
+    created = create2DCore(canvas);
+  }
   activeHandle = created;
   return normalizeHandle(created);
 }
