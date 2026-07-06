@@ -376,7 +376,7 @@ const VAULT_TRAIL_MAX = 8;
 
 // Second-brain trail (goal #5): documents + notes + memories merged by
 // recency; each row deep-links into its classic surface.
-function renderVaultTrail() {
+export function renderVaultTrail() {
   clearNode(refs.documentsList);
   const trail = [];
   for (const doc of Array.isArray(state.documents) ? state.documents : []) {

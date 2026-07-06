@@ -49,6 +49,8 @@ no egress). "Organization of anything that helps context and workflow."
   Escape restore); harness screenshot with seeded rows.
 - Gate: full pytest suite green.
 
+**Chunk B2 STATUS (2026-07-06): BUILT locally (Claude UI lane), gate 4640/4/0 (+5 tests), committed.** Search input on the brain rail, debounced, results as trail rows, Escape/empty restores live trail via wire.js export. Sweep P0/P1: none; deferred: harness screenshot to next visual pass.
+
 ### Chunk B3: Obsidian vault ingestion (the "obsidian rag" half)
 - Settings key `sntnl_brain_vault_roots` [{id,label,path}] (admin-set, same
   shape as workspace roots). Indexer walks *.md under each root

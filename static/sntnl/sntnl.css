@@ -1403,6 +1403,19 @@ a.trail-row:hover span:not(.trail-kind) {
 
 .code-agent-actions { display: flex; gap: 8px; }
 
+.brain-search {
+  width: 100%;
+  margin: 0 0 8px;
+  padding: 6px 9px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+  background: var(--shade-soft);
+  font: inherit;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+}
+
 .code-agent-log {
   flex: 0 0 auto;
   max-height: 180px;
