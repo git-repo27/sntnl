@@ -14,6 +14,7 @@ from sqlalchemy import or_
 
 from core.constants import BASE_DIR
 from core.database import Document, Memory, Note, ProviderAuthSession, ScheduledTask, SessionLocal
+from core.database import Session as ChatSession
 from routes.document_helpers import _owner_session_filter
 from routes.auth_routes import SESSION_COOKIE
 from routes.shell_routes import _reject_cross_site, _require_admin
@@ -332,6 +333,27 @@ def _brain_search(user: str, query: str) -> list[Dict[str, Any]]:
                     "title": text[:_BRAIN_LABEL_CHARS] or "Empty memory",
                     "updated": updated,
                     "link": "/memory",
+                }
+            )
+
+        sessions = (
+            db.query(ChatSession)
+            .filter(ChatSession.owner == user)
+            .filter(or_(ChatSession.archived == False, ChatSession.archived.is_(None)))  # noqa: E712
+            .filter(ChatSession.name.ilike(like))
+            .order_by(ChatSession.updated_at.desc())
+            .limit(_BRAIN_ITEM_LIMIT)
+            .all()
+        )
+        for session in sessions:
+            name = (getattr(session, "name", "") or "").strip() or "Untitled session"
+            rows.append(
+                {
+                    "id": session.id,
+                    "kind": "session",
+                    "title": name[:_BRAIN_LABEL_CHARS],
+                    "updated": _to_iso(getattr(session, "updated_at", None)),
+                    "link": f"/classic#session-{session.id}",
                 }
             )
 

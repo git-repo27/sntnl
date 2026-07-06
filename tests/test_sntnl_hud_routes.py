@@ -711,6 +711,18 @@ def test_brain_search_merges_kinds_and_keeps_labels_short(monkeypatch):
                         )
                     ]
                 )
+            if table == "sessions":
+                return _FakeQuery(
+                    [
+                        SimpleNamespace(
+                            id="sess-1",
+                            name="Amber HUD polish",
+                            owner="alice",
+                            archived=False,
+                            updated_at=now,
+                        )
+                    ]
+                )
             if table == "documents":
                 return _FakeQuery(
                     [
@@ -733,7 +745,9 @@ def test_brain_search_merges_kinds_and_keeps_labels_short(monkeypatch):
 
     rows = hud_routes._brain_search("alice", "amber")
 
-    assert {row["kind"] for row in rows} == {"note", "memory", "document"}
+    assert {row["kind"] for row in rows} == {"note", "memory", "document", "session"}
+    session = next(r for r in rows if r["kind"] == "session")
+    assert session["link"] == "/classic#session-sess-1"
     for row in rows:
         assert set(row) == {"id", "kind", "title", "updated", "link"}
         assert len(row["title"]) <= 57

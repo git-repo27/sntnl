@@ -7,7 +7,7 @@ import { renderVaultTrail } from './wire.js';
 
 const SEARCH_URL = '/api/sntnl/brain/search';
 const DEBOUNCE_MS = 250;
-const KIND_CHIPS = { note: 'NOTE', memory: 'MEM', document: 'DOC' };
+const KIND_CHIPS = { note: 'NOTE', memory: 'MEM', document: 'DOC', session: 'CHAT' };
 
 const refs = {
   input: document.getElementById('brain-search'),

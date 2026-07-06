@@ -72,6 +72,12 @@ no egress). "Organization of anything that helps context and workflow."
 - Acceptance: route tests extended; contract test for row kinds.
 - Gate: full pytest suite green.
 
+**Chunk B4 STATUS (2026-07-06): BUILT locally (sessions lane), gate
+4640/4/0, committed.** Chat sessions (owned, unarchived, name match) now
+surface as CHAT rows deep-linking /classic#session-<id>. Skills rows
+DEFERRED: SkillsManager is file-based with no clean read seam from routes —
+revisit when B3 builds the indexer plumbing. Sweep P0/P1: none.
+
 ## Decisions needed
 
 1. **Vault root default** — recommend ~/ai-workspace as the single v1 root
