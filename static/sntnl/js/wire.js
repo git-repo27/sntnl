@@ -350,7 +350,7 @@ function renderTasks(tasks) {
   clearNode(refs.directivesList);
   const rows = Array.isArray(tasks) ? tasks : [];
   if (!rows.length) {
-    renderEmptyList(refs.directivesList, 'No scheduled directives.');
+    renderEmptyList(refs.directivesList, 'NO SCHEDULED DIRECTIVES', 'list-empty');
     return;
   }
   for (const task of rows) {
@@ -375,12 +375,10 @@ function renderDocuments(documents) {
   const rows = Array.isArray(documents) ? documents : [];
   if (!rows.length) {
     const row = document.createElement('div');
-    row.className = 'document-row';
+    row.className = 'document-row list-empty';
     const title = document.createElement('span');
-    title.textContent = 'No recent documents';
-    const time = document.createElement('time');
-    time.textContent = '--';
-    row.append(title, time);
+    title.textContent = 'NO RECENT DOCUMENTS';
+    row.append(title);
     refs.documentsList?.appendChild(row);
     return;
   }
@@ -402,7 +400,7 @@ function renderDocuments(documents) {
 function renderAiWire() {
   clearNode(refs.aiWireList);
   if (!state.aiWire.length) {
-    renderEmptyList(refs.aiWireList, 'No completions observed.');
+    renderEmptyList(refs.aiWireList, 'NO COMPLETIONS OBSERVED', 'list-empty');
     return;
   }
   for (const entry of state.aiWire) {

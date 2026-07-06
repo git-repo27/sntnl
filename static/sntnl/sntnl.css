@@ -502,6 +502,21 @@ button:focus-visible {
   fill: none;
 }
 
+.list-empty,
+.check-list li.list-empty,
+.intel-list li.list-empty {
+  display: block;
+  padding: 5px 0;
+  color: var(--text-dim);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  white-space: nowrap;
+}
+
+.intel-list li.list-empty::before {
+  content: none;
+}
+
 .check-list,
 .intel-list {
   display: grid;
