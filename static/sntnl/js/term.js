@@ -3,7 +3,8 @@ import { FitAddon } from '../../lib/xterm/addon-fit.mjs';
 
 const INITIAL_RECONNECT_MS = 1000;
 const MAX_RECONNECT_MS = 8000;
-const TERMINAL_CLOSE_CODES = new Set([1000, 1001, 1011, 4401]);
+const TERMINAL_CLOSE_CODES = new Set([1000, 1001, 1008, 1011, 4401]);
+const TARGETS_URL = '/api/sntnl/term/targets';
 
 const refs = {
   dock: document.getElementById('term-dock'),
@@ -13,7 +14,8 @@ const refs = {
   readout: document.getElementById('term-readout'),
   status: document.getElementById('term-socket-status'),
   readoutButton: document.getElementById('term-view-readout'),
-  terminalButton: document.getElementById('term-view-terminal')
+  terminalButton: document.getElementById('term-view-terminal'),
+  targetSelect: document.getElementById('term-target')
 };
 
 const state = {
@@ -25,7 +27,8 @@ const state = {
   reconnectDelayMs: INITIAL_RECONNECT_MS,
   reconnectAllowed: false,
   view: 'readout',
-  fitFrame: 0
+  fitFrame: 0,
+  target: ''
 };
 
 function cssVar(name, fallback) {
@@ -72,7 +75,45 @@ function isDockOpen() {
 
 function websocketUrl() {
   const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${scheme}//${window.location.host}/api/sntnl/term`;
+  const base = `${scheme}//${window.location.host}/api/sntnl/term`;
+  return state.target ? `${base}?target=${encodeURIComponent(state.target)}` : base;
+}
+
+// SSH targets (sub-project E): operator-configured names only; the select
+// stays hidden when none are configured.
+async function initTargets() {
+  if (!refs.targetSelect) return;
+  let targets = [];
+  try {
+    const response = await fetch(TARGETS_URL, { credentials: 'same-origin' });
+    if (response.ok) {
+      const payload = await response.json();
+      targets = Array.isArray(payload.targets) ? payload.targets : [];
+    }
+  } catch (_) { /* keep local-only */ }
+  if (!targets.length) return;
+  for (const target of targets) {
+    if (!target || typeof target.id !== 'string') continue;
+    const option = document.createElement('option');
+    option.value = target.id;
+    option.textContent = String(target.label || target.id).toUpperCase();
+    refs.targetSelect.appendChild(option);
+  }
+  refs.targetSelect.hidden = false;
+  refs.targetSelect.addEventListener('change', () => {
+    state.target = refs.targetSelect.value;
+    const label = refs.targetSelect.selectedOptions[0]?.textContent || 'LOCAL';
+    writeSystemLine(`[switching to ${label}]`);
+    state.reconnectDelayMs = INITIAL_RECONNECT_MS;
+    if (state.socket) {
+      const previous = state.socket;
+      state.socket = null;
+      try { previous.close(); } catch (_) { /* already closing */ }
+    }
+    if (isDockOpen() && state.view === 'terminal') {
+      connectSocket();
+    }
+  });
 }
 
 function setView(view) {
@@ -305,3 +346,4 @@ function initTerminalDock() {
 }
 
 initTerminalDock();
+initTargets();

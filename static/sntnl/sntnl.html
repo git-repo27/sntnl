@@ -159,6 +159,9 @@
               <div class="term-dock-viewbar" role="tablist" aria-label="Terminal dock view">
                 <button id="term-view-readout" class="term-view-button is-active" type="button" role="tab" aria-selected="true" aria-controls="term-readout">READOUT</button>
                 <button id="term-view-terminal" class="term-view-button" type="button" role="tab" aria-selected="false" aria-controls="term-xterm">TERMINAL</button>
+                <select id="term-target" class="term-target" hidden aria-label="Terminal target">
+                  <option value="">LOCAL</option>
+                </select>
                 <span id="term-socket-status" class="term-view-status">IDLE</span>
               </div>
               <div class="term-dock-body">

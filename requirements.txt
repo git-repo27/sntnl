@@ -1,5 +1,8 @@
 fastapi
 uvicorn
+# WebSocket transport for uvicorn — required since the S.N.T.N.L terminal
+# dock added the app's first websocket endpoint (/api/sntnl/term).
+websockets
 python-multipart
 python-dotenv
 httpx

@@ -26,6 +26,7 @@ from services.terminal import (
     TerminalSession,
     TerminalSessionManager,
     TerminalUnsupportedError,
+    ssh_argv,
 )
 from services.sntnl_intents import (
     INTENTS,
@@ -288,6 +289,39 @@ async def _event_stream(request: Request, user: str) -> Iterable[str]:
         await asyncio.sleep(0.5)
 
 
+def _ssh_targets() -> Dict[str, Dict[str, Any]]:
+    """Named SSH targets from server-side settings (`sntnl_ssh_targets`).
+
+    Targets are operator-configured; the client only ever sends a target id.
+    Malformed entries are skipped (and argv validation in ssh_argv is the
+    final guard), so a bad settings edit can't break the local terminal.
+    """
+    from src.settings import load_settings
+
+    raw = load_settings().get("sntnl_ssh_targets", [])
+    targets: Dict[str, Dict[str, Any]] = {}
+    if not isinstance(raw, list):
+        return targets
+    for entry in raw:
+        if not isinstance(entry, dict):
+            continue
+        target_id = str(entry.get("id") or "").strip()
+        host = str(entry.get("host") or "").strip()
+        if not target_id or not host:
+            continue
+        try:
+            argv = ssh_argv(host, entry.get("port"), entry.get("user"))
+        except ValueError:
+            logger.warning("Skipping invalid sntnl_ssh_targets entry %r", target_id)
+            continue
+        targets[target_id] = {
+            "id": target_id,
+            "label": str(entry.get("label") or target_id).strip() or target_id,
+            "argv": argv,
+        }
+    return targets
+
+
 def _authenticate_term_websocket(websocket: WebSocket) -> None:
     auth_manager = getattr(websocket.app.state, "auth_manager", None)
     if auth_manager:
@@ -358,6 +392,17 @@ def setup_sntnl_hud_routes(task_scheduler=None) -> APIRouter:
         user = require_user(request)
         return StreamingResponse(_event_stream(request, user), media_type="text/event-stream")
 
+    @router.get("/api/sntnl/term/targets")
+    async def sntnl_term_targets(request: Request):
+        require_user(request)
+        # Labels + ids only — host/user/port details stay server-side.
+        return {
+            "targets": [
+                {"id": t["id"], "label": t["label"]}
+                for t in _ssh_targets().values()
+            ]
+        }
+
     @router.websocket("/api/sntnl/term")
     async def sntnl_term(websocket: WebSocket):
         try:
@@ -374,9 +419,19 @@ def setup_sntnl_hud_routes(task_scheduler=None) -> APIRouter:
             async with send_lock:
                 await websocket.send_json({"type": "output", "data": data})
 
+        session_kwargs: Dict[str, Any] = {}
+        target_id = (websocket.query_params.get("target") or "").strip()
+        if target_id:
+            target = _ssh_targets().get(target_id)
+            if target is None:
+                await send_output("\r\nUnknown terminal target.\r\n")
+                await websocket.close(code=1008)
+                return
+            session_kwargs["argv"] = target["argv"]
+
         try:
             try:
-                session = await _TERM_MANAGER.create_session(send_output)
+                session = await _TERM_MANAGER.create_session(send_output, **session_kwargs)
             except TerminalCapacityError as exc:
                 await websocket.send_json({"type": "output", "data": f"\r\n{exc}\r\n"})
                 await websocket.close(code=1013)

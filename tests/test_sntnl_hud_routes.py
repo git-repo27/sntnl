@@ -500,3 +500,57 @@ async def test_sntnl_intent_run_returns_inflight_status_without_double_fire(sntn
 
     assert out == {"task_id": task.id, "status": "running"}
     scheduler.run_task_now.assert_not_awaited()
+
+
+def test_sntnl_term_targets_returns_labels_only(monkeypatch, authenticated_client):
+    monkeypatch.setattr(
+        hud_routes,
+        "_ssh_targets",
+        lambda: {
+            "t1": {"id": "t1", "label": "4070", "argv": ["ssh", "-tt", "h1"]},
+        },
+    )
+    response = authenticated_client.get("/api/sntnl/term/targets")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload == {"targets": [{"id": "t1", "label": "4070"}]}
+
+
+def test_sntnl_term_targets_empty_without_config(monkeypatch, authenticated_client):
+    # Hermetic: the endpoint reads the machine's real settings otherwise.
+    import src.settings as settings_module
+
+    monkeypatch.setattr(settings_module, "load_settings", lambda: {})
+    response = authenticated_client.get("/api/sntnl/term/targets")
+    assert response.status_code == 200
+    assert response.json() == {"targets": []}
+
+
+def test_sntnl_term_websocket_rejects_unknown_target(monkeypatch, authenticated_client):
+    import src.settings as settings_module
+
+    monkeypatch.setattr(settings_module, "load_settings", lambda: {})
+    with pytest.raises(WebSocketDisconnect) as exc:
+        with authenticated_client.websocket_connect("/api/sntnl/term?target=nope") as ws:
+            ws.receive_json()
+            ws.receive_json()
+
+    assert exc.value.code == 1008
+
+
+def test_ssh_targets_skips_malformed_settings_entries(monkeypatch):
+    monkeypatch.setattr(
+        "src.settings.load_settings",
+        lambda: {
+            "sntnl_ssh_targets": [
+                {"id": "good", "label": "Lab", "host": "lab.tail.net", "port": 22},
+                {"id": "badhost", "host": "-oProxyCommand=evil"},
+                {"host": "no-id.example"},
+                "not-a-dict",
+            ]
+        },
+    )
+    targets = hud_routes._ssh_targets()
+    assert set(targets) == {"good"}
+    assert targets["good"]["label"] == "Lab"
+    assert targets["good"]["argv"][0] == "ssh"

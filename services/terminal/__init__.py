@@ -6,6 +6,7 @@ import asyncio
 import inspect
 import logging
 import os
+import re
 import select
 import signal
 import struct
@@ -63,6 +64,40 @@ def unsupported_message() -> str:
 def _default_shell_argv(shell: str | None = None) -> list[str]:
     selected = (shell or os.environ.get("SHELL") or "/bin/bash").strip() or "/bin/bash"
     return [selected, "-l"]
+
+
+# SSH targets (sub-project E). Hosts/users come from server-side settings,
+# never from the client — these validators are the last line of defense
+# against argv injection if a config value is malformed.
+_SSH_HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]*$")
+_SSH_USER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+_SSH_PORT_RE = re.compile(r"^\d{1,5}$")
+
+
+def ssh_argv(host: str, port: str | int | None = None, user: str | None = None) -> list[str]:
+    """Build an interactive ssh argv. Raises ValueError on any invalid part."""
+    host = str(host or "").strip()
+    if not host or not _SSH_HOST_RE.match(host):
+        raise ValueError("invalid ssh host")
+    argv = [
+        "ssh",
+        "-tt",
+        "-o", "ConnectTimeout=8",
+        "-o", "ServerAliveInterval=30",
+        "-o", "ServerAliveCountMax=3",
+    ]
+    if port is not None and str(port).strip() not in ("", "22"):
+        port_s = str(port).strip()
+        if not _SSH_PORT_RE.match(port_s) or not (1 <= int(port_s) <= 65535):
+            raise ValueError("invalid ssh port")
+        argv += ["-p", port_s]
+    if user:
+        user_s = str(user).strip()
+        if not _SSH_USER_RE.match(user_s):
+            raise ValueError("invalid ssh user")
+        argv += ["-l", user_s]
+    argv.append(host)
+    return argv
 
 
 def _read_ready(fd: int) -> bytes | None:
