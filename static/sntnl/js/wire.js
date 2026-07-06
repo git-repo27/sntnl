@@ -169,13 +169,12 @@ function appendSpark(buffer, value, svg) {
 }
 
 function renderSystem(uptimeS) {
-  const { value, delta } = metric(refs.vitalSystem);
-  setText(value, 'STBY');
+  // The vital-system card's value/delta/sparkline are owned by vitals.js
+  // (live CPU/RAM from the monitoring collector). Here we only drive the
+  // ALIVE pill from app uptime, which arrives on every heartbeat.
   if (Number.isFinite(Number(uptimeS))) {
-    setText(delta, `UP ${formatDuration(Number(uptimeS))}`);
     setPill('alive', `ALIVE ${DOT} ONLINE`, 'is-online');
   } else {
-    setText(delta, 'UPTIME --');
     setPill('alive', `ALIVE ${DOT} BOOT`, 'is-stale');
   }
 }

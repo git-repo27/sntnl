@@ -481,6 +481,14 @@ button:focus-visible {
   font-size: 10px;
 }
 
+.metric-delta.is-up {
+  color: var(--good);
+}
+
+.metric-delta.is-down {
+  color: var(--danger);
+}
+
 .sparkline {
   display: block;
   width: 100%;
