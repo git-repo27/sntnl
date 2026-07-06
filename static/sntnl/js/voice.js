@@ -10,6 +10,7 @@ import { executeVoiceCommand, matchVoiceCommand } from './voiceCommands.js';
 
 const STATS_URL = '/api/stt/stats';
 const TRANSCRIBE_URL = '/api/stt/transcribe';
+const VAD_PROBE_URL = '/api/stt/vad-probe';
 const TTS_STATS_URL = '/api/tts/stats';
 const TTS_SYNTH_URL = '/api/tts/synthesize';
 const NOTE_CAPTURE_URL = '/api/notes';
@@ -17,6 +18,10 @@ const DICTATION_TRIGGERS = ['note', 'capture', 'remember'];
 const NOTE_TITLE_MAX_CHARS = 60;
 const MIN_CAPTURE_MS = 300;
 const RESULT_RESET_MS = 2600;
+const TAP_TOGGLE_MAX_MS = 250;
+const VAD_CHUNK_MS = 400;
+const TAP_SILENT_PROBES_TO_STOP = 3;
+const TAP_FALLBACK_MAX_MS = 8000;
 const COMMAND_ACKS = new Map([
   ['open code', 'code open'],
   ['close code', 'code closed'],
@@ -48,10 +53,23 @@ const state = {
   chunks: [],
   recordingStartedAt: 0,
   spaceHeld: false,
+  spacePressedAt: 0,
   cancelled: false,
   busy: false,
   matchedButton: null,
   resetTimer: 0,
+  recordingMode: 'hold',
+  tapListening: false,
+  pendingTapMode: false,
+  tapStopping: false,
+  tapSilentProbes: 0,
+  tapHeardSpeech: false,
+  tapFallback: false,
+  tapFallbackStartedAt: 0,
+  tapChunkTimer: 0,
+  tapFallbackStopTimer: 0,
+  tapFallbackCountdownTimer: 0,
+  vadProbeChain: Promise.resolve(),
   ttsAvailable: false,
   ttsChecked: false
 };
@@ -121,6 +139,102 @@ function clearResetTimer() {
   if (state.resetTimer) {
     window.clearTimeout(state.resetTimer);
     state.resetTimer = 0;
+  }
+}
+
+function clearTapTimers() {
+  if (state.tapChunkTimer) {
+    window.clearInterval(state.tapChunkTimer);
+    state.tapChunkTimer = 0;
+  }
+  if (state.tapFallbackStopTimer) {
+    window.clearTimeout(state.tapFallbackStopTimer);
+    state.tapFallbackStopTimer = 0;
+  }
+  if (state.tapFallbackCountdownTimer) {
+    window.clearInterval(state.tapFallbackCountdownTimer);
+    state.tapFallbackCountdownTimer = 0;
+  }
+}
+
+function requestTapChunk() {
+  if (!state.recorder || state.recorder.state !== 'recording') return;
+  try {
+    state.recorder.requestData();
+  } catch (_) {}
+}
+
+function updateTapFallbackCountdown() {
+  const elapsedMs = performance.now() - state.tapFallbackStartedAt;
+  const remainingSeconds = Math.max(0, Math.ceil((TAP_FALLBACK_MAX_MS - elapsedMs) / 1000));
+  setVoiceStatus(`LISTENING · auto ${remainingSeconds}s`);
+}
+
+function activateTapFallback() {
+  if (!state.tapListening || state.tapFallback || state.tapStopping) return;
+  if (state.tapChunkTimer) {
+    window.clearInterval(state.tapChunkTimer);
+    state.tapChunkTimer = 0;
+  }
+  state.tapFallback = true;
+  state.tapFallbackStartedAt = performance.now();
+  updateTapFallbackCountdown();
+  state.tapFallbackCountdownTimer = window.setInterval(updateTapFallbackCountdown, 250);
+  state.tapFallbackStopTimer = window.setTimeout(() => {
+    if (state.recorder && state.tapListening) stopRecording(false);
+  }, TAP_FALLBACK_MAX_MS);
+}
+
+function activateTapMode() {
+  if (!state.recorder || state.tapListening) return;
+  clearTapTimers();
+  state.recordingMode = 'tap';
+  state.tapListening = true;
+  state.pendingTapMode = false;
+  state.tapStopping = false;
+  state.tapSilentProbes = 0;
+  state.tapHeardSpeech = false;
+  state.tapFallback = false;
+  state.tapFallbackStartedAt = 0;
+  state.vadProbeChain = Promise.resolve();
+  setVoiceStatus('LISTENING · auto');
+  requestTapChunk();
+  state.tapChunkTimer = window.setInterval(requestTapChunk, VAD_CHUNK_MS);
+}
+
+function queueVadProbe(blob) {
+  if (!blob || blob.size === 0 || state.tapStopping || state.tapFallback) return;
+  state.vadProbeChain = state.vadProbeChain
+    .then(() => probeVadChunk(blob))
+    .catch(() => {
+      activateTapFallback();
+    });
+}
+
+async function probeVadChunk(blob) {
+  if (!state.tapListening || state.tapStopping || state.tapFallback) return;
+  const form = new FormData();
+  form.append('file', blob, 'vad-chunk.webm');
+  const response = await fetch(VAD_PROBE_URL, {
+    method: 'POST',
+    credentials: 'same-origin',
+    body: form
+  });
+  if (!state.tapListening || state.tapStopping || state.tapFallback) return;
+  if (!response.ok) {
+    activateTapFallback();
+    return;
+  }
+  const payload = await response.json();
+  if (!state.tapListening || state.tapStopping || state.tapFallback) return;
+  if (Boolean(payload.speech)) {
+    state.tapHeardSpeech = true;
+    state.tapSilentProbes = 0;
+  } else if (state.tapHeardSpeech) {
+    state.tapSilentProbes += 1;
+  }
+  if (state.tapHeardSpeech && state.tapSilentProbes >= TAP_SILENT_PROBES_TO_STOP && state.recorder) {
+    stopRecording(false);
   }
 }
 
@@ -266,39 +380,61 @@ function stopTracks() {
 async function startRecording() {
   if (state.busy || state.recorder) return;
   if (!navigator.mediaDevices?.getUserMedia) {
+    state.pendingTapMode = false;
+    state.spaceHeld = false;
     setVoiceStatus('NO MIC API');
     return;
   }
   hideResult();
   clearResetTimer();
+  clearTapTimers();
   state.cancelled = false;
+  state.recordingMode = 'hold';
+  state.tapListening = false;
+  state.tapStopping = false;
+  state.tapSilentProbes = 0;
+  state.tapHeardSpeech = false;
+  state.tapFallback = false;
+  state.vadProbeChain = Promise.resolve();
   try {
     state.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   } catch (_) {
+    state.pendingTapMode = false;
+    state.spaceHeld = false;
     setVoiceStatus('MIC DENIED');
     return;
   }
   // The key may have been released while the permission prompt was up.
-  if (!state.spaceHeld) {
+  if (!state.spaceHeld && !state.pendingTapMode) {
     stopTracks();
     return;
   }
   state.chunks = [];
   state.recorder = new MediaRecorder(state.stream);
   state.recorder.addEventListener('dataavailable', (event) => {
-    if (event.data && event.data.size > 0) state.chunks.push(event.data);
+    if (event.data && event.data.size > 0) {
+      state.chunks.push(event.data);
+      if (state.recordingMode === 'tap') queueVadProbe(event.data);
+    }
   });
   state.recorder.addEventListener('stop', onRecorderStop);
   state.recorder.start();
   state.recordingStartedAt = performance.now();
-  setVoiceStatus('LISTENING');
   setTag('VOICE.LIVE');
   setWaveLive(true);
   setCoreState('listening');
+  if (state.pendingTapMode) {
+    activateTapMode();
+  } else {
+    setVoiceStatus('LISTENING');
+  }
 }
 
 function stopRecording(cancelled) {
   state.cancelled = Boolean(cancelled);
+  state.tapStopping = true;
+  state.pendingTapMode = false;
+  clearTapTimers();
   if (state.recorder && state.recorder.state !== 'inactive') {
     state.recorder.stop();
   } else {
@@ -307,10 +443,19 @@ function stopRecording(cancelled) {
 }
 
 async function onRecorderStop() {
+  clearTapTimers();
   const durationMs = performance.now() - state.recordingStartedAt;
   const blob = new Blob(state.chunks, { type: state.recorder?.mimeType || 'audio/webm' });
   state.recorder = null;
   state.chunks = [];
+  state.recordingMode = 'hold';
+  state.tapListening = false;
+  state.pendingTapMode = false;
+  state.tapStopping = false;
+  state.tapSilentProbes = 0;
+  state.tapHeardSpeech = false;
+  state.tapFallback = false;
+  state.vadProbeChain = Promise.resolve();
   stopTracks();
   setWaveLive(false);
   setTag(state.available ? 'VOICE.READY' : 'VOICE.STANDBY');
@@ -427,6 +572,12 @@ function onKeyDown(event) {
   }
   if (event.code !== 'Space' || event.repeat) return;
   if (keyTargetIsTypable(event.target)) return;
+  if (state.tapListening && state.recorder) {
+    event.preventDefault();
+    state.spaceHeld = true;
+    state.spacePressedAt = performance.now();
+    return;
+  }
   if (!state.available) {
     setVoiceStatus('OFFLINE');
     return;
@@ -434,12 +585,29 @@ function onKeyDown(event) {
   event.preventDefault();
   state.spaceHeld = true;
   startRecording();
+  state.spacePressedAt = performance.now();
+  state.pendingTapMode = false;
 }
 
 function onKeyUp(event) {
   if (event.code !== 'Space') return;
   if (!state.spaceHeld) return;
+  const pressMs = performance.now() - state.spacePressedAt;
   state.spaceHeld = false;
+  if (state.tapListening && state.recorder) {
+    event.preventDefault();
+    stopRecording(false);
+    return;
+  }
+  if (pressMs <= TAP_TOGGLE_MAX_MS) {
+    event.preventDefault();
+    if (state.recorder) {
+      activateTapMode();
+    } else {
+      state.pendingTapMode = true;
+    }
+    return;
+  }
   if (state.recorder) {
     event.preventDefault();
     stopRecording(false);

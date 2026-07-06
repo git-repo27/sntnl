@@ -9,7 +9,7 @@ from src.upload_limits import read_upload_limited, STT_MAX_AUDIO_BYTES
 logger = logging.getLogger(__name__)
 
 
-def setup_stt_routes(stt_service):
+def setup_stt_routes(stt_service, vad_probe=None):
     """Setup STT routes with the provided STT service"""
     router = APIRouter(prefix="/api/stt", tags=["stt"])
 
@@ -52,6 +52,42 @@ def setup_stt_routes(stt_service):
             raise HTTPException(
                 status_code=500,
                 detail={"message": f"Transcription failed: {str(e)}"}
+            )
+
+    @router.post("/vad-probe")
+    async def vad_probe_audio(file: UploadFile = File(...)):
+        """Probe a short uploaded audio chunk for local speech activity."""
+        try:
+            probe = vad_probe
+            if probe is None:
+                from services.stt.vad import get_vad_probe
+                probe = get_vad_probe()
+            if not probe.available:
+                raise HTTPException(
+                    status_code=503,
+                    detail={"message": "VAD service not available"}
+                )
+
+            audio_bytes = await read_upload_limited(file, STT_MAX_AUDIO_BYTES, "Audio file")
+            if not audio_bytes:
+                raise HTTPException(status_code=400, detail={"message": "Empty audio file"})
+
+            result = probe.probe_audio(audio_bytes)
+            return {"speech": bool(result.speech), "prob": float(result.prob)}
+
+        except HTTPException:
+            raise
+        except Exception as e:
+            from services.stt.vad import VADUnavailable
+            if isinstance(e, VADUnavailable):
+                raise HTTPException(
+                    status_code=503,
+                    detail={"message": "VAD service not available"}
+                )
+            logger.error(f"VAD probe error: {e}", exc_info=True)
+            raise HTTPException(
+                status_code=500,
+                detail={"message": f"VAD probe failed: {str(e)}"}
             )
 
     return router

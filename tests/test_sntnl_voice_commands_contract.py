@@ -181,6 +181,45 @@ def test_voice_js_renders_transcription_latency_from_client_fetch_timing():
     assert src.count("fetch(STATS_URL") == 1
 
 
+def test_voice_js_adds_vad_backed_tap_to_talk_without_moving_transcribe_url():
+    src = _src(_VOICE_JS)
+    assert "const TRANSCRIBE_URL = '/api/stt/transcribe';" in src
+    assert "const VAD_PROBE_URL = '/api/stt/vad-probe';" in src
+    assert "const TAP_TOGGLE_MAX_MS =" in src
+    assert "const VAD_CHUNK_MS =" in src
+    assert "const TAP_SILENT_PROBES_TO_STOP =" in src
+    assert "function activateTapMode()" in src
+    assert "function queueVadProbe(blob)" in src
+    assert "fetch(VAD_PROBE_URL" in src
+    assert "credentials: 'same-origin'" in src
+    assert "form.append('file', blob, 'vad-chunk.webm');" in src
+    assert "state.tapSilentProbes >= TAP_SILENT_PROBES_TO_STOP" in src
+
+
+def test_voice_js_quick_space_toggles_tap_mode_but_hold_release_still_stops_recording():
+    src = _src(_VOICE_JS)
+    assert "state.spacePressedAt = performance.now();" in src
+    assert "const pressMs = performance.now() - state.spacePressedAt;" in src
+    assert "if (pressMs <= TAP_TOGGLE_MAX_MS)" in src
+    assert "activateTapMode();" in src
+    assert "state.pendingTapMode = true;" in src
+    assert "state.spaceHeld = true;\n  startRecording();" in src
+    tap_branch = src.index("if (pressMs <= TAP_TOGGLE_MAX_MS)")
+    hold_stop_branch = src.rindex("if (state.recorder) {\n    event.preventDefault();\n    stopRecording(false);\n  }")
+    assert tap_branch < hold_stop_branch
+
+
+def test_voice_js_tap_mode_has_distinct_status_and_unavailable_countdown_fallback():
+    src = _src(_VOICE_JS)
+    assert "const TAP_FALLBACK_MAX_MS =" in src
+    assert "function activateTapFallback()" in src
+    assert "function updateTapFallbackCountdown()" in src
+    assert "setVoiceStatus('LISTENING · auto');" in src
+    assert "setVoiceStatus(`LISTENING · auto ${remainingSeconds}s`);" in src
+    assert re.search(r"if \(!response\.ok\) \{\s+activateTapFallback\(\);\s+return;\s+\}", src)
+    assert ".innerHTML" not in src
+
+
 def test_voice_command_module_does_not_call_chat_or_llm_paths():
     # Amended with the "market brief" command (feature 2): commands stay off
     # every chat/LLM path, but exactly one deterministic loopback POST — the
