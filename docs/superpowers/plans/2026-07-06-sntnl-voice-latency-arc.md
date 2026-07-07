@@ -361,10 +361,17 @@ float16): tiny 89.1 / base 120.2 / small 147.5 / medium 289.1 / large-v3
 478.1 ms p50 on the 4 s jfk clip — **large-v3 ADOPTED** (rule: largest
 < 500 ms). Install snags: (1) health curl during the first-boot model
 download window looks dead — expected, preload precedes bind; (2) **port
-7010 on the 4070 was held by Cursor (IDE dynamic port) → bind Errno 98
-crash loop** — canonical port moved to **17010** everywhere (server, tunnel
-unit, install/README, app default stt_remote_url, tests, spec) rather than
-killing the IDE's listener; fixed ports in IDE range are re-collision bait.
+7010 on the 4070 was held by Cursor → bind Errno 98 crash loop**; moving to
+17010 collided AGAIN with the same Cursor PID within minutes. TRUE ROOT
+CAUSE: **Cursor runs a Remote-SSH session into the ThinkPad and its
+auto-port-forwarding mirrors any new ThinkPad listener back onto the 4070**
+— so whatever port our reverse tunnel publishes on the ThinkPad instantly
+gets bound on the 4070 by Cursor, beating the server to it (and creating a
+packet loop that made tunnel curls time out). STRUCTURAL FIX: asymmetric
+ports — the 4070 server binds **17011** (never appears on the ThinkPad, so
+never mirrored), the tunnel publishes it as **17010** on the ThinkPad
+(`-R 17010:127.0.0.1:17011`); app default stt_remote_url stays 17010.
+Cursor may mirror ThinkPad:17010 freely — nothing on the 4070 uses it.
 
 ## Self-review notes
 

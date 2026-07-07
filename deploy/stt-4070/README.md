@@ -15,7 +15,7 @@ The installer copies the bundle to `~/sntnl-stt`, creates `~/sntnl-stt/venv`,
 installs pinned requirements, creates `~/.config/sntnl/stt-token` only if it is
 absent, installs both user systemd units, and enables them.
 
-The server always binds `127.0.0.1:17010`. Do not expose it on a public
+The server binds `127.0.0.1:17011` on the 4070; the reverse tunnel publishes it as `127.0.0.1:17010` on the ThinkPad. The ports are deliberately different: IDE remote-SSH auto-port-forwarding (Cursor/VS Code) mirrors any ThinkPad listener back onto the 4070, so the 4070-side bind must be a port that never appears on the ThinkPad. Do not expose it on a public
 interface.
 
 ## Token Copy
@@ -34,7 +34,7 @@ On the 4070:
 ```bash
 systemctl --user status sntnl-stt.service
 systemctl --user status sntnl-stt-tunnel.service
-curl -s -H "Authorization: Bearer $(cat ~/.config/sntnl/stt-token)" http://127.0.0.1:17010/health
+curl -s -H "Authorization: Bearer $(cat ~/.config/sntnl/stt-token)" http://127.0.0.1:17011/health
 ```
 
 On the ThinkPad, after the tunnel is up and the token has been copied:

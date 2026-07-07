@@ -44,7 +44,7 @@ Token copy recipe for the ThinkPad:
 Verify on the 4070:
   systemctl --user status sntnl-stt.service
   systemctl --user status sntnl-stt-tunnel.service
-  curl -s -H "Authorization: Bearer $(cat ~/.config/sntnl/stt-token)" http://127.0.0.1:17010/health
+  curl -s -H "Authorization: Bearer $(cat ~/.config/sntnl/stt-token)" http://127.0.0.1:17011/health
 
 Verify from the ThinkPad after the reverse tunnel is up:
   curl -s -H "Authorization: Bearer $(cat ~/.config/sntnl/stt-token)" http://127.0.0.1:17010/health

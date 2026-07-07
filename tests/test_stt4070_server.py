@@ -168,7 +168,7 @@ def test_server_source_pins_loopback_port_and_no_transcript_logging():
     source = SERVER_PATH.read_text(encoding="utf-8")
 
     assert 'host="127.0.0.1"' in source
-    assert "port=17010" in source
+    assert "port=17011" in source
     assert "secrets.compare_digest" in source
     assert not re.search(
         r"logger\.(debug|info|warning|error|exception|critical)\([^)]*\b(text|transcript)\b",

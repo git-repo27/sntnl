@@ -230,4 +230,4 @@ if __name__ == "__main__":
     app.state.transcriber = preloaded
     import uvicorn
 
-    uvicorn.run(app, host="127.0.0.1", port=17010)
+    uvicorn.run(app, host="127.0.0.1", port=17011)
