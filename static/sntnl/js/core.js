@@ -30,7 +30,7 @@ const CORE_CLUSTER_PARTICLES = 340;
 // Interior liquid (operator 2026-07-06: "not seeing the water in the
 // sphere") — the reference GIF's fluid fills the volume; these particles
 // give the circulation and density waves material to carry inside the glass.
-const INTERIOR_PARTICLES = 1600;
+const INTERIOR_PARTICLES = 3200;
 // Operator taste pass 2026-07-06: the web IS the aesthetic — denser lines,
 // smaller/crisper points that read as constellation nodes, not spheres.
 // Jarvis2 reference: a crystalline lattice — MANY SHORT links between close
@@ -94,12 +94,25 @@ vec3 liquidFlow(vec3 pos, float timeScale) {
   return flow;
 }
 
+// The slosh surge: one directional wave that slowly wanders and periodically
+// builds and crashes against the inside of the sphere — water in a ball.
+vec3 sloshDirection() {
+  return normalize(vec3(cos(uTime * 0.11), 0.35 * sin(uTime * 0.07), sin(uTime * 0.11)));
+}
+
+float sloshSurge(vec3 pos) {
+  float crash = 0.55 + 0.45 * sin(uTime * 0.13);
+  return sin(uTime * 0.5 - dot(pos, sloshDirection()) * 3.0) * crash;
+}
+
 // Traveling luminosity clouds — the video's pooled-liquid density, faked as
-// brightness waves migrating through the volume.
+// brightness waves migrating through the volume; the slosh crest brightens
+// the interior where the wave is crashing.
 float densityWave(vec3 pos) {
   float a = sin(uTime * 0.23 + dot(pos, vec3(2.2, 1.7, 2.9)));
   float b = sin(uTime * 0.31 + dot(pos, vec3(3.8, 2.9, 1.6)) + 1.9);
-  return 0.5 + 0.25 * a + 0.25 * b;
+  float interiorness = 1.0 - smoothstep(0.80, 0.92, length(pos));
+  return clamp(0.5 + 0.25 * a + 0.25 * b + 0.30 * sloshSurge(pos) * interiorness, 0.0, 1.3);
 }
 
 vec3 displace(vec3 pos, float seed, vec4 w) {
@@ -129,6 +142,9 @@ vec3 displace(vec3 pos, float seed, vec4 w) {
   // speech energy stirs it harder. Liquid inside, crystal outside.
   float stir = 0.10 * (0.85 + 0.5 * w.z + 0.6 * uAudio + 0.4 * uAudioMid);
   displaced += liquidFlow(pos, timeScale) * stir * mix(0.45, 1.6, interiorness);
+  // The wave: interior material surges along a wandering direction and
+  // crashes against the shell — bounded (pure sinusoids), so nothing winds.
+  displaced += sloshDirection() * sloshSurge(pos) * 0.12 * interiorness;
 
   // Differential shear, BOUNDED: an earlier accumulating version wound the
   // lattice links around the sphere until the web smeared into streaks.
@@ -161,11 +177,23 @@ varying float vPulse;
 varying float vSeed;
 varying float vCore;
 varying float vWave;
+varying float vFlare;
 ${DISPLACE_GLSL}
 void main() {
   vec4 w = stateWeights();
   vec3 displaced = displace(position, aSeed, w);
   vWave = densityWave(position);
+
+  // Synapses: connection points light up briefly on their own random
+  // schedules. The heart beats with an irregular, living rhythm — two
+  // incommensurate slow waves plus a rare deeper surge.
+  float flare = pow(max(0.0, sin(uTime * 0.9 + aSeed * 37.0)), 24.0) * (1.0 - aCore);
+  float heartbeat = aCore * (
+    0.10 * sin(uTime * 0.9)
+    + 0.08 * sin(uTime * 1.37 + 1.7)
+    + 0.25 * pow(max(0.0, sin(uTime * 0.23 + 0.5)), 10.0)
+  );
+  vFlare = 0.9 * flare + 1.2 * max(heartbeat, 0.0);
   // The core cluster stays gathered at the heart — audio makes it blaze
   // and swell in place rather than scatter with the shell.
   displaced = mix(displaced, position * (1.0 + 0.35 * uAudioLow + 0.12 * uAudio), aCore);
@@ -176,7 +204,8 @@ void main() {
   float depth = clamp(-mv.z, 1.1, 10.0);
   float size = mix(1.4, 6.5, 1.0 / depth);
   float stateSize = mix(1.0, 1.45, w.y + w.w * 0.6);
-  float sparkle = 1.0 + 0.24 * uAudio + 0.22 * uAudioHigh * (0.4 + 1.2 * hash(aSeed * 7.7));
+  float sparkle = (1.0 + 0.24 * uAudio + 0.22 * uAudioHigh * (0.4 + 1.2 * hash(aSeed * 7.7)))
+    * (1.0 + 0.55 * flare + 0.6 * max(heartbeat, 0.0));
   float coreSize = 1.0 + aCore * (1.15 + 1.8 * uAudioLow + 0.6 * uAudioMid);
   float sizeCap = mix(10.0, 22.0, aCore);
   gl_PointSize = clamp(size * uPixelRatio * stateSize * (1.0 + 0.3 * w.z) * sparkle * coreSize, 1.6, sizeCap);
@@ -196,6 +225,7 @@ varying float vSeed;
 varying float vPulse;
 varying float vCore;
 varying float vWave;
+varying float vFlare;
 
 void main() {
   float dist = distance(gl_PointCoord, vec2(0.5));
@@ -214,8 +244,9 @@ void main() {
 
   float pulseGlow = (1.0 - uStateBlend) * 0.55 + vPulse * 1.5;
   float bright = 0.34 + (0.6 * wThinking) + (1.3 * wExecuting) + pulseGlow + (0.45 * uAudio) + (0.35 * uAudioLow);
-  // The heart blazes with the voice's low end.
-  bright += vCore * (0.3 + 1.1 * uAudioLow);
+  // The heart blazes with the voice's low end; synapse flares and the
+  // heartbeat ride on top of everything.
+  bright += vCore * (0.3 + 1.1 * uAudioLow) + vFlare;
   float breathe = 0.22 + 0.18 * wListening;
 
   vec3 color = mix(uAccent, vec3(1.0), 0.16 * wThinking + 0.2 * wExecuting + 0.08 * pulseGlow);
@@ -235,10 +266,16 @@ void main() {
 
 const LINE_VERTEX_SHADER = `
 attribute float aSeed;
+attribute float aT;
+attribute float aLineSeed;
+attribute float aDendrite;
 
 ${SHARED_UNIFORMS_GLSL}
 varying float vSeed;
 varying float vWave;
+varying float vT;
+varying float vLineSeed;
+varying float vDendrite;
 ${DISPLACE_GLSL}
 void main() {
   vec4 w = stateWeights();
@@ -246,6 +283,9 @@ void main() {
   gl_Position = projectionMatrix * modelViewMatrix * vec4(displaced, 1.0);
   vSeed = aSeed;
   vWave = densityWave(position);
+  vT = aT;
+  vLineSeed = aLineSeed;
+  vDendrite = aDendrite;
 }
 `;
 
@@ -256,19 +296,42 @@ uniform vec3 uAccent;
 ${SHARED_UNIFORMS_GLSL}
 varying float vSeed;
 varying float vWave;
+varying float vT;
+varying float vLineSeed;
+varying float vDendrite;
+
+float lhash(float n) {
+  return fract(sin(n) * 43758.5453123);
+}
 
 void main() {
   float state = clamp(uState, 0.0, 3.0);
   float wListening = 1.0 - smoothstep(0.0, 1.0, abs(state - 1.0));
   float shimmer = 0.60 + 0.40 * sin(uTime * 1.7 + vSeed * 13.0);
-  // The neural web: the defining layer (+10% operator pass 2026-07-06) —
-  // clearly present at rest, luminous when spoken to, pulsing with the
-  // liquid density waves like signal running down the pathways.
-  // Idle now carries voice-mode presence (operator: Jarvis2 at rest too).
+  // The neural web: clearly present at rest (Jarvis2), luminous when spoken
+  // to, pulsing with the liquid density waves.
   float alpha = (0.30 + 0.06 * wListening) * shimmer * (1.0 + 1.6 * uAudioHigh + 0.7 * uAudio);
   alpha *= (0.65 + 0.55 * vWave);
+  // Dendrites read a step brighter (+10%, operator pass).
+  alpha *= mix(1.0, 1.10, vDendrite);
   vec3 color = mix(uAccent, vec3(1.0), 0.12 + 0.25 * uAudioHigh);
-  gl_FragColor = vec4(color, clamp(alpha, 0.0, 0.6));
+
+  // Neurons firing: each line runs its own sparse schedule; a bright signal
+  // travels aT 0→1 when its cycle fires. Dendrites fire more often — they
+  // carry signals between the heart and the shell. And occasionally the
+  // whole web cascades for one beat: a thought passing through.
+  float cycle = uTime * 0.30 + vLineSeed * 0.73;
+  float ci = floor(cycle);
+  float cascade = step(0.955, lhash(floor(uTime / 7.0) * 5.13 + 0.31));
+  float gateThreshold = mix(mix(0.93, 0.70, vDendrite), 0.35, cascade);
+  float gate = step(gateThreshold, lhash(ci * 3.7 + vLineSeed * 13.1));
+  float travel = fract(cycle) * 1.3 - 0.15;
+  float span = vT - travel;
+  float pulse = gate * exp(-160.0 * span * span) * (0.9 + 0.6 * uAudio);
+  alpha += pulse * 0.5;
+  color = mix(color, vec3(1.0), clamp(pulse, 0.0, 0.9));
+
+  gl_FragColor = vec4(color, clamp(alpha, 0.0, 0.85));
 }
 `;
 
@@ -428,8 +491,14 @@ function buildLineWeb(cloudGeometry, shellCount, coreCount) {
   // Dendrites: soma particle → two interior waypoints → shell hub.
   // Waypoints are radial interpolations with tangential wander, giving each
   // pathway an organic curve through the volume.
+  // Signal plumbing (neurons firing): every line vertex carries its position
+  // along the path (aT 0→1), a per-line identity (aLineSeed, constant across
+  // the line so pulses stay coherent), and a dendrite flag. Dendrite aT is
+  // cumulative across the polyline so a signal travels soma→shell unbroken.
   const dendriteVerts = [];
   const dendriteSeeds = [];
+  const dendriteTs = [];
+  const dendriteLineSeeds = [];
   const dendriteCount = Math.min(DENDRITE_COUNT, coreCount);
   for (let d = 0; d < dendriteCount; d += 1) {
     const somaIndex = coreStart + Math.floor(Math.random() * coreCount);
@@ -442,8 +511,10 @@ function buildLineWeb(cloudGeometry, shellCount, coreCount) {
     const hz = cloudPositions[hubIndex * 3 + 2];
     const somaSeed = cloudSeeds[somaIndex];
     const hubSeed = cloudSeeds[hubIndex];
+    const pathSeed = Math.random() * 1000;
 
     let prev = [sx, sy, sz, somaSeed];
+    let prevT = 0;
     for (const t of [0.42, 0.74, 1.0]) {
       const wander = t < 1.0 ? 0.16 : 0;
       const point = t < 1.0
@@ -456,17 +527,26 @@ function buildLineWeb(cloudGeometry, shellCount, coreCount) {
         : [hx, hy, hz, hubSeed];
       dendriteVerts.push(prev[0], prev[1], prev[2], point[0], point[1], point[2]);
       dendriteSeeds.push(prev[3], point[3]);
+      dendriteTs.push(prevT, t);
+      dendriteLineSeeds.push(pathSeed, pathSeed);
       prev = point;
+      prevT = t;
     }
   }
 
   const webVertCount = pairs.size * 2;
   const dendriteVertCount = dendriteSeeds.length;
-  const positions = new Float32Array((webVertCount + dendriteVertCount) * 3);
-  const seeds = new Float32Array(webVertCount + dendriteVertCount);
+  const totalVerts = webVertCount + dendriteVertCount;
+  const positions = new Float32Array(totalVerts * 3);
+  const seeds = new Float32Array(totalVerts);
+  const ts = new Float32Array(totalVerts);
+  const lineSeeds = new Float32Array(totalVerts);
+  const dendriteFlags = new Float32Array(totalVerts);
   let cursor = 0;
   for (const key of pairs) {
     const [a, b] = key.split(':').map(Number);
+    const segSeed = Math.random() * 1000;
+    let end = 0;
     for (const hubIndex of [hubs[a], hubs[b]]) {
       const src = hubIndex * 3;
       const dst = cursor * 3;
@@ -474,15 +554,24 @@ function buildLineWeb(cloudGeometry, shellCount, coreCount) {
       positions[dst + 1] = cloudPositions[src + 1];
       positions[dst + 2] = cloudPositions[src + 2];
       seeds[cursor] = cloudSeeds[hubIndex];
+      ts[cursor] = end;
+      lineSeeds[cursor] = segSeed;
       cursor += 1;
+      end = 1;
     }
   }
   positions.set(dendriteVerts, cursor * 3);
   seeds.set(dendriteSeeds, cursor);
+  ts.set(dendriteTs, cursor);
+  lineSeeds.set(dendriteLineSeeds, cursor);
+  dendriteFlags.fill(1, cursor);
 
   const geometry = new BufferGeometry();
   geometry.setAttribute('position', new Float32BufferAttribute(positions, 3));
   geometry.setAttribute('aSeed', new Float32BufferAttribute(seeds, 1));
+  geometry.setAttribute('aT', new Float32BufferAttribute(ts, 1));
+  geometry.setAttribute('aLineSeed', new Float32BufferAttribute(lineSeeds, 1));
+  geometry.setAttribute('aDendrite', new Float32BufferAttribute(dendriteFlags, 1));
   return geometry;
 }
 

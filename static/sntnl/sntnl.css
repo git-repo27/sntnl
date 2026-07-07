@@ -160,6 +160,11 @@ button:focus-visible {
   min-height: var(--topbar-height);
   padding: 16px 20px;
   border-radius: var(--panel-radius);
+  /* The core stage extends up beneath this header (see #core-stage) so the
+     avatar is never cut off; the header stays transparent above the orb. */
+  position: relative;
+  z-index: 3;
+  background: transparent;
 }
 
 .hud-brand h1,
@@ -627,7 +632,10 @@ a.trail-row:hover span:not(.trail-kind) {
 #core-stage {
   position: relative;
   min-height: 100%;
-  height: calc(100vh - var(--topbar-height) - 54px);
+  /* Reach up beneath the transparent topbar: the orb owns the full column
+     height, so its crown is visible instead of clipped at the header line. */
+  margin-top: calc(-1 * var(--topbar-height));
+  height: calc(100vh - 54px);
   border-radius: var(--panel-radius);
   overflow: hidden;
   background:
@@ -682,18 +690,9 @@ a.trail-row:hover span:not(.trail-kind) {
   pointer-events: none;
 }
 
-/* Spherical framing (operator 2026-07-06): the dashed mid ring is gone; the
-   inner ring became a tilted equatorial band — an orthographic ellipse that
-   makes the circles read as a sphere, not a flat target. */
-.core-reticle::after {
-  position: absolute;
-  inset: -2%;
-  border: 1px solid var(--accent-line);
-  border-radius: 50%;
-  content: "";
-  transform: rotateX(72deg) rotateZ(-6deg);
-  opacity: 0.55;
-}
+/* Ring pass (operator 2026-07-06): dashed mid ring and the equatorial oval
+   are both gone — the sphere silhouette ring alone frames the orb; the
+   volume fill carries the spherical reading. */
 
 #result-cards {
   position: absolute;
