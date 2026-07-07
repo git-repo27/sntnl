@@ -1,0 +1,179 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+APP_URL="http://127.0.0.1:7000/"
+CHROMADB_URL="http://127.0.0.1:8100/api/v2/heartbeat"
+STT_URL="http://127.0.0.1:17010/health"
+OLLAMA_URL="http://127.0.0.1:17012/api/version"
+JOBS_URL="http://127.0.0.1:17014/health"
+
+NO_OPEN=0
+runtime=""
+
+usage() {
+  printf 'Usage: %s [--no-open]\n' "$0" >&2
+}
+
+while (($#)); do
+  case "$1" in
+    --no-open)
+      NO_OPEN=1
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      usage
+      exit 2
+      ;;
+  esac
+  shift
+done
+
+resolve_runtime() {
+  runtime=""
+  for candidate in podman docker; do
+    if command -v "$candidate" >/dev/null 2>&1; then
+      runtime="$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+start_chromadb() {
+  if ! resolve_runtime; then
+    return 0
+  fi
+
+  local running=""
+  if running="$("$runtime" inspect -f '{{.State.Running}}' chromadb 2>/dev/null)"; then
+    if [[ "$running" == "true" ]]; then
+      return 0
+    fi
+  fi
+
+  "$runtime" start chromadb >/dev/null 2>&1 || true
+}
+
+start_app_service() {
+  if ! systemctl --user is-active --quiet sntnl.service; then
+    systemctl --user start sntnl.service
+  fi
+}
+
+probe_http() {
+  local url="$1"
+  local code=""
+  local rc=0
+  if ! command -v curl >/dev/null 2>&1; then
+    printf '000 127\n'
+    return 0
+  fi
+  if code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 2 "$url" 2>/dev/null)"; then
+    rc=0
+  else
+    rc=$?
+  fi
+  printf '%s %s\n' "${code:-000}" "$rc"
+}
+
+wait_for_app() {
+  local deadline=$((SECONDS + 30))
+  local code=""
+  local rc=""
+  while ((SECONDS < deadline)); do
+    read -r code rc <<<"$(probe_http "$APP_URL")"
+    if [[ "$code" == "200" || "$code" == "302" ]]; then
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
+}
+
+http_status() {
+  local label="$1"
+  local url="$2"
+  local code=""
+  local rc=""
+  read -r code rc <<<"$(probe_http "$url")"
+  if [[ "$code" != "000" ]]; then
+    printf '%-14s reachable (%s)\n' "$label" "$code"
+  else
+    printf '%-14s down\n' "$label"
+  fi
+}
+
+app_status() {
+  local code=""
+  local rc=""
+  read -r code rc <<<"$(probe_http "$APP_URL")"
+  if [[ "$code" == "200" || "$code" == "302" ]]; then
+    printf '%-14s up (%s)\n' "APP" "$code"
+  elif [[ "$code" != "000" ]]; then
+    printf '%-14s reachable (%s)\n' "APP" "$code"
+  else
+    printf '%-14s down\n' "APP"
+  fi
+}
+
+chromadb_status() {
+  local code=""
+  local rc=""
+  read -r code rc <<<"$(probe_http "$CHROMADB_URL")"
+  # A container we just started needs a moment to answer — don't report a
+  # boot race as "down".
+  for _ in 1 2 3; do
+    [[ "$code" != "000" ]] && break
+    sleep 2
+    read -r code rc <<<"$(probe_http "$CHROMADB_URL")"
+  done
+  if [[ "$code" != "000" ]]; then
+    printf '%-14s up (%s)\n' "CHROMADB" "$code"
+  else
+    printf '%-14s down\n' "CHROMADB"
+  fi
+}
+
+jobs_status() {
+  local code=""
+  local rc=""
+  read -r code rc <<<"$(probe_http "$JOBS_URL")"
+  if [[ "$code" != "000" ]]; then
+    printf '%-14s reachable (%s)\n' "JOBS TUNNEL" "$code"
+  elif [[ "$rc" == "7" ]]; then
+    printf '%-14s not installed\n' "JOBS TUNNEL"
+  else
+    printf '%-14s down\n' "JOBS TUNNEL"
+  fi
+}
+
+print_status_table() {
+  printf '%-14s %s\n' "SERVICE" "STATUS"
+  app_status
+  chromadb_status
+  http_status "STT TUNNEL" "$STT_URL"
+  http_status "OLLAMA TUNNEL" "$OLLAMA_URL"
+  jobs_status
+}
+
+open_hud() {
+  if [[ "$NO_OPEN" == "1" ]]; then
+    return 0
+  fi
+  if command -v sntnl-desktop >/dev/null 2>&1; then
+    sntnl-desktop >/dev/null 2>&1 &
+  elif command -v xdg-open >/dev/null 2>&1; then
+    xdg-open "$APP_URL" >/dev/null 2>&1 &
+  else
+    printf 'Open %s\n' "$APP_URL"
+  fi
+}
+
+start_chromadb
+start_app_service
+wait_for_app || true
+print_status_table
+open_hud

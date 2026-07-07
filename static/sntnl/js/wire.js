@@ -17,6 +17,7 @@ const MAX_READOUT = 50;
 const MAX_SPARK_POINTS = 36;
 const RUNNER_STALE_MS = 15000;
 const EXECUTING_MS = 760;
+const HOST_REFRESH_MS = 20000;
 
 const relativeFormatter = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
 const timeFormatter = new Intl.DateTimeFormat(undefined, {
@@ -32,6 +33,13 @@ const refs = {
   directivesList: document.getElementById('directives-list'),
   documentsList: document.getElementById('documents-list'),
   uplinksList: document.getElementById('uplinks-list'),
+  uplinksProviders: document.getElementById('uplinks-providers'),
+  uplinkContainers: document.getElementById('uplinks-containers'),
+  uplinkContainersToggle: document.getElementById('uplinks-containers-toggle'),
+  uplinkContainersBody: document.getElementById('uplinks-containers-body'),
+  uplinkPorts: document.getElementById('uplinks-ports'),
+  uplinkPortsToggle: document.getElementById('uplinks-ports-toggle'),
+  uplinkPortsBody: document.getElementById('uplinks-ports-body'),
   aiWireList: document.querySelector('#ai-wire .intel-list'),
   deckStatus: document.getElementById('deck-status'),
   termReadout: document.getElementById('term-readout'),
@@ -66,6 +74,26 @@ const state = {
   documents: [],
   brain: [],
   intentRuns: { active: 0, queued: 0 }
+};
+
+const uplinkPanels = {
+  containers: {
+    section: refs.uplinkContainers,
+    toggle: refs.uplinkContainersToggle,
+    body: refs.uplinkContainersBody,
+    timer: 0,
+    expanded: false,
+    loading: false,
+    armed: new Map()
+  },
+  ports: {
+    section: refs.uplinkPorts,
+    toggle: refs.uplinkPortsToggle,
+    body: refs.uplinkPortsBody,
+    timer: 0,
+    expanded: false,
+    loading: false
+  }
 };
 
 function metric(card) {
@@ -491,15 +519,258 @@ function updateCorePill() {
   setPill('core', `CORE ${DOT} ${running ? runningLabel : 'PAUSED'}`, running ? 'is-online' : 'is-stale');
 }
 
+function setPanelExpanded(panel, expanded) {
+  panel.expanded = expanded;
+  panel.section?.classList.toggle('is-collapsed', !expanded);
+  panel.section?.classList.toggle('is-expanded', expanded);
+  panel.toggle?.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+  if (panel.body) {
+    panel.body.hidden = !expanded;
+  }
+}
+
+function startUplinkPanel(kind) {
+  const panel = uplinkPanels[kind];
+  if (!panel || panel.expanded) return;
+  setPanelExpanded(panel, true);
+  loadUplinkPanel(kind);
+  panel.timer = window.setInterval(() => loadUplinkPanel(kind), HOST_REFRESH_MS);
+}
+
+function stopUplinkPanel(kind) {
+  const panel = uplinkPanels[kind];
+  if (!panel) return;
+  setPanelExpanded(panel, false);
+  if (panel.timer) {
+    window.clearInterval(panel.timer);
+    panel.timer = 0;
+  }
+  if (kind === 'containers') {
+    clearContainerArms();
+  }
+}
+
+function renderUplinkMessage(panel, text, danger = false) {
+  if (!panel?.body || !panel.expanded) return;
+  clearNode(panel.body);
+  const row = document.createElement('div');
+  row.className = danger ? 'uplink-host-row is-exposed' : 'uplink-host-row list-empty';
+  const label = document.createElement('span');
+  label.textContent = text;
+  row.append(label);
+  panel.body.appendChild(row);
+}
+
+function clearContainerArms() {
+  const panel = uplinkPanels.containers;
+  for (const timer of panel.armed.values()) {
+    window.clearTimeout(timer);
+  }
+  panel.armed.clear();
+}
+
+function disarmContainerStop(row, button, name) {
+  const panel = uplinkPanels.containers;
+  const timer = panel.armed.get(name);
+  if (timer) {
+    window.clearTimeout(timer);
+  }
+  panel.armed.delete(name);
+  button.dataset.armed = '';
+  button.disabled = false;
+  button.textContent = '\u00d7';
+  row.classList.remove('is-armed');
+}
+
+async function stopContainerFromRow(row, button, status, name) {
+  const panel = uplinkPanels.containers;
+  const timer = panel.armed.get(name);
+  if (timer) {
+    window.clearTimeout(timer);
+  }
+  panel.armed.delete(name);
+  button.dataset.armed = '';
+  button.disabled = true;
+  row.classList.remove('is-armed');
+  row.classList.add('is-stopping');
+  status.textContent = 'STOPPING\u2026';
+  try {
+    const response = await fetch(`/api/host/containers/${encodeURIComponent(name)}/stop`, {
+      method: 'POST',
+      credentials: 'same-origin'
+    });
+    if (!response.ok) {
+      throw new Error(`STOP FAILED ${response.status}`);
+    }
+    await loadUplinkPanel('containers', { force: true });
+  } catch (error) {
+    status.textContent = error?.message || 'STOP FAILED';
+    row.classList.remove('is-stopping');
+    row.classList.add('is-exposed');
+    button.disabled = false;
+    button.textContent = '\u00d7';
+  }
+}
+
+function handleContainerStop(row, button, status, name) {
+  if (button.dataset.armed === 'true') {
+    stopContainerFromRow(row, button, status, name);
+    return;
+  }
+  row.classList.add('is-armed');
+  button.dataset.armed = 'true';
+  button.textContent = 'CONFIRM';
+  const timer = window.setTimeout(() => disarmContainerStop(row, button, name), 3000);
+  uplinkPanels.containers.armed.set(name, timer);
+}
+
+function renderContainerRow(container) {
+  const name = String(container?.name || '').trim();
+  if (!name) return null;
+  const row = document.createElement('div');
+  row.className = 'uplink-host-row';
+
+  const main = document.createElement('span');
+  main.className = 'uplink-host-main';
+  const title = document.createElement('span');
+  title.className = 'uplink-host-name';
+  title.textContent = name;
+  const separator = document.createElement('span');
+  separator.className = 'uplink-host-dot';
+  separator.textContent = DOT;
+  const status = document.createElement('span');
+  status.className = 'uplink-host-status';
+  status.textContent = String(container?.status || 'UNKNOWN');
+  main.append(title, separator, status);
+
+  const button = document.createElement('button');
+  button.className = 'uplink-stop-button';
+  button.type = 'button';
+  button.setAttribute('aria-label', `Stop ${name}`);
+  button.textContent = '\u00d7';
+  button.addEventListener('click', () => handleContainerStop(row, button, status, name));
+
+  row.append(main, button);
+  return row;
+}
+
+function renderContainers(payload) {
+  const panel = uplinkPanels.containers;
+  if (!panel.body || !panel.expanded) return;
+  clearContainerArms();
+  clearNode(panel.body);
+  if (!payload?.runtime) {
+    renderUplinkMessage(panel, 'NO CONTAINER RUNTIME');
+    return;
+  }
+  const rows = Array.isArray(payload?.containers) ? payload.containers : [];
+  if (!rows.length) {
+    renderUplinkMessage(panel, 'NO ACTIVE CONTAINERS');
+    return;
+  }
+  for (const container of rows) {
+    const row = renderContainerRow(container);
+    if (row) {
+      panel.body.appendChild(row);
+    }
+  }
+}
+
+function renderPortRow(port) {
+  const portNumber = Number(port?.port) || 0;
+  const pid = port?.pid ?? 'no pid';
+  const processName = `${String(port.process || 'unknown')} (${pid})`;
+  const row = document.createElement('div');
+  row.className = 'uplink-host-row';
+
+  const meta = document.createElement('span');
+  meta.className = 'uplink-host-main';
+  meta.textContent = `:${portNumber} ${DOT} ${processName}`;
+  row.append(meta);
+
+  if (!port.loopback) {
+    row.classList.add('is-exposed');
+    const badge = document.createElement('span');
+    badge.className = 'uplink-badge is-danger';
+    badge.textContent = 'EXPOSED';
+    row.append(badge);
+  }
+  return row;
+}
+
+function renderPorts(payload) {
+  const panel = uplinkPanels.ports;
+  if (!panel.body || !panel.expanded) return;
+  clearNode(panel.body);
+  if (payload?.available === false) {
+    renderUplinkMessage(panel, 'PORT SCAN UNAVAILABLE');
+    return;
+  }
+  const rows = Array.isArray(payload?.ports) ? payload.ports : [];
+  if (!rows.length) {
+    renderUplinkMessage(panel, 'NO LISTENING PORTS');
+    return;
+  }
+  for (const port of rows) {
+    panel.body.appendChild(renderPortRow(port));
+  }
+}
+
+async function loadUplinkPanel(kind, options = {}) {
+  const panel = uplinkPanels[kind];
+  if (!panel || !panel.expanded) return;
+  if (panel.loading && !options.force) return;
+  panel.loading = true;
+  try {
+    if (kind === 'containers') {
+      const response = await fetch('/api/host/containers', { credentials: 'same-origin' });
+      if (!response.ok) {
+        throw new Error(`CONTAINERS ${response.status}`);
+      }
+      const payload = await response.json();
+      if (panel.expanded) {
+        renderContainers(payload);
+      }
+      return;
+    }
+    const response = await fetch('/api/host/ports', { credentials: 'same-origin' });
+    if (!response.ok) {
+      throw new Error(`PORTS ${response.status}`);
+    }
+    const payload = await response.json();
+    if (panel.expanded) {
+      renderPorts(payload);
+    }
+  } catch (error) {
+    renderUplinkMessage(panel, error?.message || 'HOST LINK FAILED', true);
+  } finally {
+    panel.loading = false;
+  }
+}
+
+function initUplinkPanels() {
+  for (const kind of Object.keys(uplinkPanels)) {
+    const panel = uplinkPanels[kind];
+    panel.toggle?.addEventListener('click', () => {
+      if (panel.expanded) {
+        stopUplinkPanel(kind);
+      } else {
+        startUplinkPanel(kind);
+      }
+    });
+  }
+}
+
 function renderProviders(providers) {
-  if (!refs.uplinksList) return;
-  clearNode(refs.uplinksList);
+  const container = refs.uplinksProviders || refs.uplinksList;
+  if (!container) return;
+  clearNode(container);
   const rows = Array.isArray(providers) ? providers : [];
   if (!rows.length) {
     const row = document.createElement('div');
     row.className = 'audio-row list-empty';
     row.textContent = 'NO LINKED PROVIDERS';
-    refs.uplinksList.appendChild(row);
+    container.appendChild(row);
     return;
   }
   for (const provider of rows) {
@@ -512,7 +783,7 @@ function renderProviders(providers) {
       ? `LINKED · ${relativeTime(provider.last_refresh)}`
       : 'LINKED';
     row.append(name, status);
-    refs.uplinksList.appendChild(row);
+    container.appendChild(row);
   }
 }
 
@@ -583,6 +854,7 @@ subscribe('sse', addReadout);
 subscribe('state-error', () => updateLink('down'));
 
 initCoreGlue();
+initUplinkPanels();
 renderAiWire();
 renderSystem(null);
 updateRunnerPill();

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=S.N.T.N.L
+Comment=SNTNL HUD launcher. To install locally: cp deploy/sntnl.desktop ~/.local/share/applications/
+Exec=%h/ai-workspace/10-Projects/sntnl/scripts/sntnl-up
+Terminal=false
+Categories=Utility;

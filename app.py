@@ -737,6 +737,9 @@ app.include_router(setup_shell_routes())
 from routes.monitoring_routes import setup_monitoring_routes
 app.include_router(setup_monitoring_routes())
 
+from routes.host_routes import setup_host_routes
+app.include_router(setup_host_routes())
+
 # Cookbook (model download/serve/cache, cookbook state sync)
 from routes.cookbook_routes import setup_cookbook_routes
 app.include_router(setup_cookbook_routes())

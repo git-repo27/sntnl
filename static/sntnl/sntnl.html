@@ -254,7 +254,25 @@
             <h2 id="uplinks-title">UPLINKS</h2>
             <span class="section-tag">OAUTH.SUBLOGIN</span>
           </header>
-          <div id="uplinks-list" class="uplinks-list"></div>
+          <div id="uplinks-list" class="uplinks-list">
+            <div id="uplinks-providers" class="uplinks-providers"></div>
+            <section id="uplinks-containers" class="uplink-subsection is-collapsed" aria-labelledby="uplinks-containers-title">
+              <button id="uplinks-containers-toggle" class="uplink-subsection-toggle" type="button"
+                      aria-expanded="false" aria-controls="uplinks-containers-body" data-uplink-kind="containers">
+                <span class="uplink-chevron" aria-hidden="true">&#9656;</span>
+                <span id="uplinks-containers-title">CONTAINERS</span>
+              </button>
+              <div id="uplinks-containers-body" class="uplink-subsection-body" hidden></div>
+            </section>
+            <section id="uplinks-ports" class="uplink-subsection is-collapsed" aria-labelledby="uplinks-ports-title">
+              <button id="uplinks-ports-toggle" class="uplink-subsection-toggle" type="button"
+                      aria-expanded="false" aria-controls="uplinks-ports-body" data-uplink-kind="ports">
+                <span class="uplink-chevron" aria-hidden="true">&#9656;</span>
+                <span id="uplinks-ports-title">PORTS</span>
+              </button>
+              <div id="uplinks-ports-body" class="uplink-subsection-body" hidden></div>
+            </section>
+          </div>
         </section>
       </aside>
     </main>
