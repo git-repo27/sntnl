@@ -93,6 +93,15 @@ one button, one voice command.
   run + open dock; vitals.js quote-polling for the card retired.
 - Brief dock: glass panel (transcript-dock pattern) rendering latest brief;
   compact watchlist strip w/ deltas in dock header.
+- **Terminal chart pane (operator 2026-07-07):** the terminal dock grows a
+  second, dedicated MARKET pane (tab/section beside the shell — the shell
+  stays interactive while you watch): renders GET
+  /api/market/chart/{symbol}/terminal (Unicode chart, render_chart in
+  services/market/terminal_chart.py), symbol switcher fed by the watchlist,
+  auto-refresh ~45s while visible. Opened by a per-symbol "chart →
+  terminal" button on the brief dock's watchlist strip and the MARKET
+  BRIEF card. (Classic modal keeps its own canvas chart — the terminal
+  pane is a HUD feature; /classic is a separate page.)
 - Voice 'market brief' → runs new pipeline, ack spoken; brief dock opens.
 - Claude polish pass after Codex structure (UI-work rule).
 - Gate: full pytest + harness screenshot pass.

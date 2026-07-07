@@ -5260,6 +5260,7 @@ body.bg-pattern-sparkles {
       #doclib-modal,
       #compare-model-overlay,
       #research-overlay,
+      #market-modal,
       #theme-modal,
       #settings-modal,
       #email-lib-modal {
@@ -5291,6 +5292,7 @@ body.bg-pattern-sparkles {
     .preset-modal-content,
     #cookbook-modal .modal-content,
     #theme-popup,
+    .market-modal-content,
     .doclib-modal-content,
     .gallery-modal-content {
       container-type: inline-size;
@@ -5458,6 +5460,297 @@ body.bg-pattern-sparkles {
     .modal-dock-close:hover { color:var(--red); opacity:1; }
     .modal-body { flex:1; overflow-y:auto; }
     .modal-body button { margin-top:6px; }
+
+    #market-modal .modal-header {
+      background: var(--bg);
+    }
+    .market-modal-content {
+      max-height: 92vh;
+      overflow: hidden;
+    }
+    .market-body {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-height: 0;
+      overflow-y: auto;
+      padding-right: 2px;
+    }
+    .market-section {
+      border: 1px solid var(--border);
+      background: color-mix(in srgb, var(--panel) 68%, transparent);
+      border-radius: 8px;
+      padding: 10px;
+      min-width: 0;
+    }
+    .market-section-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 8px;
+    }
+    .market-section-head h5 {
+      margin: 0;
+      color: var(--red);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0;
+    }
+    .market-section-head h5 span {
+      color: var(--fg);
+      font-weight: 600;
+      margin-left: 6px;
+    }
+    .market-status {
+      color: var(--muted);
+      font-size: 11px;
+      line-height: 1.3;
+      text-align: right;
+    }
+    .market-status[data-state="error"] {
+      color: var(--red);
+    }
+    .market-glance-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .market-tile,
+    .market-row-main {
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--fg);
+      border-radius: 6px;
+      cursor: pointer;
+      text-align: left;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+    .market-tile {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      min-height: 92px;
+      padding: 9px;
+    }
+    .market-tile:hover,
+    .market-row-main:hover {
+      border-color: color-mix(in srgb, var(--fg) 42%, var(--border));
+      background: color-mix(in srgb, var(--fg) 4%, var(--bg));
+    }
+    .market-tile-top,
+    .market-row-main {
+      display: grid;
+      align-items: center;
+      gap: 8px;
+    }
+    .market-tile-top {
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+    .market-price {
+      font-size: 18px;
+      font-weight: 700;
+      min-height: 23px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .market-delta {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .market-tile.up .market-delta,
+    .market-row.up .market-delta {
+      color: var(--green, #4ade80);
+    }
+    .market-tile.down .market-delta,
+    .market-row.down .market-delta {
+      color: var(--red);
+    }
+    .market-sparkline {
+      display: block;
+      width: 100%;
+      height: 28px;
+    }
+    .market-main-grid {
+      display: grid;
+      grid-template-columns: minmax(250px, 0.85fr) minmax(360px, 1.65fr);
+      gap: 10px;
+      min-height: 330px;
+    }
+    .market-add-form {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .market-add-form input,
+    .market-brief-toolbar select,
+    .market-config textarea {
+      width: 100%;
+      box-sizing: border-box;
+      background: var(--bg);
+      color: var(--fg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font: inherit;
+    }
+    .market-add-form input {
+      height: 32px;
+      padding: 0 9px;
+      text-transform: uppercase;
+    }
+    .market-add-form button,
+    .market-brief-toolbar button,
+    .market-config-actions button {
+      border: 1px solid var(--fg);
+      background: var(--bg);
+      color: var(--fg);
+      border-radius: 6px;
+      padding: 0 12px;
+      height: 32px;
+      cursor: pointer;
+      font-weight: 700;
+    }
+    .market-add-form button:hover,
+    .market-brief-toolbar button:hover,
+    .market-config-actions button:hover {
+      background: var(--fg);
+      color: var(--bg);
+    }
+    .market-brief-toolbar button:disabled {
+      opacity: 0.55;
+      cursor: wait;
+    }
+    .market-watchlist-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 262px;
+      overflow-y: auto;
+    }
+    .market-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 28px;
+      gap: 6px;
+      align-items: stretch;
+    }
+    .market-row-main {
+      grid-template-columns: minmax(58px, 0.6fr) minmax(68px, 0.7fr) minmax(58px, auto) minmax(64px, 0.75fr);
+      min-height: 38px;
+      padding: 6px 8px;
+      margin-top: 0 !important;
+    }
+    .market-row-price {
+      font-weight: 650;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .market-remove {
+      width: 28px;
+      min-width: 28px;
+      height: 38px;
+      margin-top: 0 !important;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--muted);
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    .market-remove:hover {
+      color: var(--red);
+      border-color: var(--red);
+    }
+    .market-chart-section {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+    }
+    .market-chart-canvas {
+      width: 100%;
+      height: 280px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--bg);
+    }
+    .market-brief-toolbar {
+      display: grid;
+      grid-template-columns: auto minmax(160px, 260px) minmax(0, 1fr);
+      gap: 8px;
+      align-items: center;
+      margin-bottom: 8px;
+    }
+    .market-brief-toolbar select {
+      height: 32px;
+      padding: 0 8px;
+    }
+    .market-brief-created {
+      color: var(--muted);
+      font-size: 11px;
+      text-align: right;
+    }
+    .market-brief-body {
+      min-height: 130px;
+      max-height: 290px;
+      overflow-y: auto;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 10px;
+      background: var(--bg);
+      font-size: 13px;
+      line-height: 1.45;
+    }
+    .market-brief-body :first-child {
+      margin-top: 0;
+    }
+    .market-config {
+      margin-top: 8px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px;
+      background: color-mix(in srgb, var(--bg) 76%, transparent);
+    }
+    .market-config summary {
+      cursor: pointer;
+      color: var(--red);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0;
+    }
+    .market-config textarea {
+      display: block;
+      min-height: 220px;
+      margin-top: 8px;
+      padding: 9px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      resize: vertical;
+    }
+    .market-config-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 8px;
+    }
+    @media (max-width: 900px) {
+      .market-glance-grid,
+      .market-main-grid,
+      .market-brief-toolbar {
+        grid-template-columns: 1fr;
+      }
+      .market-brief-created {
+        text-align: left;
+      }
+      .market-row-main {
+        grid-template-columns: minmax(48px, 0.7fr) minmax(60px, 0.8fr) minmax(52px, auto);
+      }
+      .market-row-main .market-sparkline {
+        display: none;
+      }
+    }
     /* Styled confirm dialog — keeps backdrop */
     #styled-confirm-overlay {
       background:rgba(0,0,0,0.5);

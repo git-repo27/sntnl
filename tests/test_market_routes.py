@@ -82,6 +82,71 @@ async def test_quotes_returns_latest_and_partial_failures(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_quotes_symbols_param_overrides_watchlist(monkeypatch):
+    quotes_route = _find_route("GET", "/quotes")
+    calls = []
+
+    async def fake_fetch(symbol, range_="60d", interval="1d", client=None):
+        calls.append((symbol, range_, interval))
+        return {
+            "symbol": symbol,
+            "bars": [
+                {"t": 1700000000, "o": 100.0, "h": 101.0, "l": 99.0, "c": 100.0, "v": 10.0},
+                {"t": 1700003600, "o": 100.0, "h": 103.0, "l": 100.0, "c": 102.0, "v": 12.0},
+            ],
+        }
+
+    monkeypatch.setattr(routes, "get_watchlist", lambda: ["SHOULDNOTFETCH"])
+    monkeypatch.setattr(routes, "fetch", fake_fetch)
+
+    result = await quotes_route(request=_request(), symbols="spy,QQQ,^VIX,GC=F,BTC-USD")
+
+    assert [quote["symbol"] for quote in result["quotes"]] == ["SPY", "QQQ", "^VIX", "GC=F", "BTC-USD"]
+    assert calls == [
+        ("SPY", "60d", "1d"),
+        ("QQQ", "60d", "1d"),
+        ("^VIX", "60d", "1d"),
+        ("GC=F", "60d", "1d"),
+        ("BTC-USD", "60d", "1d"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_quotes_symbols_param_rejects_bad_symbol(monkeypatch):
+    quotes_route = _find_route("GET", "/quotes")
+
+    monkeypatch.setattr(routes, "get_watchlist", lambda: ["SPY"])
+
+    async def fake_fetch(symbol, range_="60d", interval="1d", client=None):
+        raise AssertionError("bad symbols must fail before provider fetch")
+
+    monkeypatch.setattr(routes, "fetch", fake_fetch)
+
+    with pytest.raises(HTTPException) as exc:
+        await quotes_route(request=_request(), symbols="SPY,BAD!")
+
+    assert exc.value.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_quotes_symbols_param_rejects_more_than_twelve_symbols(monkeypatch):
+    quotes_route = _find_route("GET", "/quotes")
+    symbols = ",".join(f"S{i:02d}" for i in range(13))
+
+    monkeypatch.setattr(routes, "get_watchlist", lambda: ["SPY"])
+
+    async def fake_fetch(symbol, range_="60d", interval="1d", client=None):
+        raise AssertionError("too many symbols must fail before provider fetch")
+
+    monkeypatch.setattr(routes, "fetch", fake_fetch)
+
+    with pytest.raises(HTTPException) as exc:
+        await quotes_route(request=_request(), symbols=symbols)
+
+    assert exc.value.status_code == 400
+
+
+@pytest.mark.asyncio
 async def test_chart_proxies_range_and_interval_to_provider(monkeypatch):
     chart_route = _find_route("GET", "/chart/{symbol}")
     calls = []

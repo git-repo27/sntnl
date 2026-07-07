@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from datetime import datetime, timezone
 from typing import Any, Dict
 
@@ -12,6 +13,27 @@ from services.market.providers import MarketDataError, fetch
 from services.market.terminal_chart import render_chart
 from services.market.watchlist import get_watchlist, set_watchlist
 from src.auth_helpers import require_user, require_user_or_scope
+
+_QUOTE_SYMBOL_RE = re.compile(r"^[A-Za-z0-9.^=-]{1,12}$")
+_MAX_QUOTE_SYMBOLS = 12
+
+
+def _parse_quote_symbols(raw_symbols: str | None) -> list[str]:
+    if raw_symbols is None:
+        return get_watchlist()
+
+    symbols = [symbol.strip() for symbol in raw_symbols.split(",")]
+    if not symbols or any(not symbol for symbol in symbols):
+        raise HTTPException(status_code=400, detail="symbols must be a comma-separated list")
+    if len(symbols) > _MAX_QUOTE_SYMBOLS:
+        raise HTTPException(status_code=400, detail=f"Maximum of {_MAX_QUOTE_SYMBOLS} symbols allowed")
+
+    normalized = []
+    for symbol in symbols:
+        if not _QUOTE_SYMBOL_RE.fullmatch(symbol):
+            raise HTTPException(status_code=400, detail=f"Invalid symbol: {symbol!r}")
+        normalized.append(symbol.upper())
+    return normalized
 
 
 def _bars_to_rows(bars: Any) -> list:
@@ -109,9 +131,9 @@ def setup_market_routes():
         return {"symbols": symbols}
 
     @router.get("/quotes")
-    async def get_quotes(request: Request):
+    async def get_quotes(request: Request, symbols: str | None = None):
         require_user_or_scope(request, "sntnl:read")
-        symbols = get_watchlist()
+        symbols = _parse_quote_symbols(symbols)
 
         async def _entry(symbol: str):
             try:
