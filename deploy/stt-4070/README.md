@@ -85,3 +85,11 @@ Environment=LD_LIBRARY_PATH=%h/sntnl-stt/venv/lib/python3.12/site-packages/nvidi
 ```bash
 systemctl --user restart sntnl-stt.service
 ```
+
+## Port Convention
+
+S.N.T.N.L tunnel infrastructure allocates from the reserved range
+**17010-17019**. The operator's Cursor on the 4070 has
+`remote.portsAttributes` ignore rules for exactly this range (plus legacy
+7010), so IDE auto-port-forwarding can never steal these binds. Any future
+tunnel-published service must pick its ports from this range.
