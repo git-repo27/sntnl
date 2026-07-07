@@ -1,6 +1,6 @@
 # S.N.T.N.L — HANDOFF
 
-Last updated: 2026-07-07 ~04:30 (cookbook-hardening session)
+Last updated: 2026-07-07 ~08:00 (cookbook + market/briefing session)
 
 ## Where things stand
 
@@ -21,6 +21,14 @@ Last updated: 2026-07-07 ~04:30 (cookbook-hardening session)
   black-holes the WS upgrade (socket stuck CONNECTING). Fix 8c243d9 fails
   fast (1.5s) + logs reasons on console (`window.sntnlVoiceStream`) and in
   the stream proxy (one line per utterance in journalctl).
+
+## Market + Briefing arc (same session, COMPLETE)
+
+RSS briefing engine lives in services/briefing (relevance gate + map-reduce
+on the 4070 qwen, local-only), Market tab in /classic (rail button),
+MARKET BRIEF card + brief dock + terminal MARKET chart pane in the HUD.
+Live-verified end to end. Voice 'market brief' runs it. Everything
+operator-tunable via the Market tab config editor.
 
 ## Single next step
 

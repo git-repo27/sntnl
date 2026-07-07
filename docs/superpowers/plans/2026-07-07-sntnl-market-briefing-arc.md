@@ -55,7 +55,12 @@ one button, one voice command.
 
 ## Chunks
 
-### Chunk 1: briefing service + quality engine (server)
+### Chunk 1: briefing service + quality engine (server) — ✅ DONE @ 3274524
+Gate 4871/4/0. LIVE RUN VERIFIED (rig): 237 fetched → 13 past the gate →
+7 categories → note published in 3m23s, article-ID citations throughout.
+Seed = operator's tuned categories, 28 live-verified feeds (7/17 old were
+dead). Codex + Claude seed swap.
+
 - `services/briefing/`: port v11's fetch/extract/store pipeline (keep every
   hardening measure; sqlite at DATA_DIR/briefing.db 0600; feeds config
   seeded to DATA_DIR/briefing-feeds.json on first run — categories markets/
@@ -78,7 +83,10 @@ one button, one voice command.
   (LLM mocked), map-reduce prompt construction, route auth + single-run.
 - Gate: full pytest green.
 
-### Chunk 2: Market tab (classic UI)
+### Chunk 2: Market tab (classic UI) — ✅ DONE @ b79caab
+Gate 4877/4/0. Glance row, watchlist mgr (provider-probed adds), canvas
+chart, briefing panel + config editor; quotes symbols= param.
+
 - New top-level tab "Market": watchlist manager (add/remove, validates
   symbol via provider fetch), quotes grid (price/delta/sparkline, existing
   /api/market/quotes), symbol detail w/ chart (/api/market/chart/{symbol}),
@@ -88,7 +96,11 @@ one button, one voice command.
 - Tests: route contract pins for any new endpoints; JS contract pins.
 - Gate: full pytest green.
 
-### Chunk 3: HUD surfaces
+### Chunk 3: HUD surfaces — ✅ DONE @ 7e1256a (+43d9a34 run-button rate limit)
+Gate 4883/4/0, all surfaces harness-screenshot verified. Polish fixes:
+colon-form symbols (KRAKEN:XBTUSD) un-blanked the watchlist strip;
+**bold**/_em_ as DOM nodes.
+
 - `#vital-market` card → MARKET BRIEF card: last-run age + status, click =
   run + open dock; vitals.js quote-polling for the card retired.
 - Brief dock: glass panel (transcript-dock pattern) rendering latest brief;
@@ -106,7 +118,16 @@ one button, one voice command.
 - Claude polish pass after Codex structure (UI-work rule).
 - Gate: full pytest + harness screenshot pass.
 
-### Chunk 4: arc close
+### Chunk 4: arc close — ✅ DONE @ b3dbccc + docs
+QA sweep: P0 none, P1 none open (symbol regex + invented-dates found and
+fixed in-arc: reduce prompt now carries published= attrs, cite-only-these
+instruction; store verified all-fresh — the leak was model-invented dates,
+NOT the lookback filter). P2 logged: threshold 6 strictness (operator
+knob), confirm dated bullets on next real run, QA checklist file still
+missing, 56KB brief length cosmetic. Skipped (explicit): full-line reads
+of store/extractor/market.js beyond greps+contract tests; no fresh live
+run post-date-fix (next operator run verifies).
+
 - QA sweep over combined diff; docs sync (TODO/HANDOFF/plan; ARCHITECTURE
   briefing+market section); memory update.
 

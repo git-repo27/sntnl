@@ -1,10 +1,24 @@
 # S.N.T.N.L — TODO
 
-Last updated: 2026-07-07 ~04:30 — cookbook hardening chunks 1-3 ALL
+Last updated: 2026-07-07 ~08:00 — cookbook hardening chunks 1-3 ALL
 shipped (main == hud-shell == 9d7fdf7 + docs), voice streaming fix
 shipped, 4070 converse stack installed by operator (ollama 0.31.1 pinned
 qwen2.5:7b-instruct, tunnel 17012 live, digest verified 3 ways); next =
 arc-close QA sweep + operator jobs-4070 install + endpoint row.
+
+## Market + Briefing arc (2026-07-07) — COMPLETE
+
+Plan: `docs/superpowers/plans/2026-07-07-sntnl-market-briefing-arc.md`
+All 4 chunks shipped (3274524, b79caab, 7e1256a, b3dbccc, 43d9a34);
+QA-swept; service live. Also shipped same morning: terminal ANSI-dark +
+glass bg (a588abf), hardcoded self-intro say-command (d9b439a), dictate
+into any editable (e0c8f43).
+
+- [ ] Read the next real MARKET BRIEF run: bullets must cite true
+      published dates (post-fix verification) and judge threshold 6
+      strictness (config knob in the Market tab editor).
+- [ ] OWNER: tune feeds/watchlists in the Market tab config editor as
+      desired; defaults = your old config, live-verified feeds only.
 
 ## Cookbook hardening arc (2026-07-07)
 
