@@ -9,13 +9,23 @@ DEFAULT_CLIP = Path(__file__).resolve().parent / "jfk.wav"
 
 
 def _detect_device() -> str:
+    # ctranslate2 ships with faster-whisper and reports CUDA devices without
+    # torch — this venv deliberately has no torch, so probe ctranslate2 first.
+    try:
+        import ctranslate2
+
+        if ctranslate2.get_cuda_device_count() > 0:
+            return "cuda"
+    except Exception:
+        pass
     try:
         import torch
 
-        use_cuda = torch.cuda.is_available()
+        if torch.cuda.is_available():
+            return "cuda"
     except Exception:
-        use_cuda = False
-    return "cuda" if use_cuda else "cpu"
+        pass
+    return "cpu"
 
 
 def _load_model(model_size: str, device: str, compute_type: str):

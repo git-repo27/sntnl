@@ -61,3 +61,27 @@ Run the benchmark on the 4070 with a roughly four-second clip:
 
 Use the largest model with p50 inference below 500 ms on a roughly four-second
 clip. Set it for the service with `SNTNL_STT_MODEL`; the default is `small`.
+
+## If /health Reports device "cpu" On The 4070
+
+GPU inference needs CUDA 12 cuBLAS + cuDNN 9 libraries visible to ctranslate2.
+If they are not already on the system, install them into the venv and point the
+service at them:
+
+```bash
+~/sntnl-stt/venv/bin/pip install nvidia-cublas-cu12 nvidia-cudnn-cu12
+systemctl --user edit sntnl-stt.service
+```
+
+Add in the drop-in:
+
+```ini
+[Service]
+Environment=LD_LIBRARY_PATH=%h/sntnl-stt/venv/lib/python3.12/site-packages/nvidia/cublas/lib:%h/sntnl-stt/venv/lib/python3.12/site-packages/nvidia/cudnn/lib
+```
+
+(adjust the python3.X segment to the venv's version), then:
+
+```bash
+systemctl --user restart sntnl-stt.service
+```
