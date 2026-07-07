@@ -6,6 +6,7 @@ const MARKET_QUOTES_URL = '/api/market/quotes';
 
 const STATUS_POLL_MS = 1600;
 const AGE_REFRESH_MS = 60000;
+const RUN_CLICK_COOLDOWN_MS = 2500;
 
 const refs = {
   card: document.getElementById('vital-market'),
@@ -25,6 +26,7 @@ const state = {
   latest: null,
   hasBrief: false,
   running: false,
+  lastRunClickAt: 0,
   statusTimer: 0,
   ageTimer: 0,
   watchlist: []
@@ -348,6 +350,11 @@ async function pollBriefingStatus() {
 }
 
 async function runBriefing() {
+  // Rate limit (operator 2026-07-07): local-model runs must not multiclick —
+  // one in-flight run, and a cooldown between click-triggered starts.
+  const now = Date.now();
+  if (state.running || now - state.lastRunClickAt < RUN_CLICK_COOLDOWN_MS) return;
+  state.lastRunClickAt = now;
   state.running = true;
   refs.card?.setAttribute('aria-busy', 'true');
   setText(refs.state, 'STARTING');
