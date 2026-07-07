@@ -24,6 +24,7 @@ const VAD_CHUNK_MS = 400;
 const STREAM_FINAL_TIMEOUT_MS = 4000;
 const TAP_SILENT_PROBES_TO_STOP = 3;
 const TAP_FALLBACK_MAX_MS = 8000;
+const DEFAULT_VOICE_HOTKEY = 'Space';
 const COMMAND_ACKS = new Map([
   ['open code', 'code open'],
   ['close code', 'code closed'],
@@ -42,6 +43,7 @@ const refs = {
   tag: document.getElementById('audio-tag'),
   waveform: document.getElementById('audio-waveform'),
   voiceStatus: document.getElementById('voice-status'),
+  hotkeyHint: document.getElementById('voice-hotkey-hint'),
   result: document.getElementById('voice-result'),
   resultText: document.getElementById('voice-result-text'),
   resultAction: document.getElementById('voice-result-action'),
@@ -83,6 +85,35 @@ const state = {
   ttsAvailable: false,
   ttsChecked: false
 };
+
+const voicePrefs = {
+  hotkey: DEFAULT_VOICE_HOTKEY,
+  toggle: false,
+  deviceId: ''
+};
+
+function formatVoiceHotkey(code) {
+  if (code === 'Space') return 'SPACE';
+  if (code.startsWith('Key') && code.length === 4) return code.slice(3).toUpperCase();
+  if (code.startsWith('Digit') && code.length === 6) return code.slice(5);
+  return code.replace(/([a-z])([A-Z])/g, '$1 $2').toUpperCase();
+}
+
+function updateVoiceHotkeyHint() {
+  if (!refs.hotkeyHint) return;
+  const hotkeyLabel = formatVoiceHotkey(voicePrefs.hotkey);
+  refs.hotkeyHint.textContent = voicePrefs.toggle
+    ? `${hotkeyLabel} TO TOGGLE`
+    : `HOLD ${hotkeyLabel} TO TALK`;
+}
+
+export function applyVoicePrefs({ hotkey, toggle, deviceId } = {}) {
+  const normalizedHotkey = String(hotkey || '').trim();
+  voicePrefs.hotkey = normalizedHotkey || DEFAULT_VOICE_HOTKEY;
+  voicePrefs.toggle = Boolean(toggle);
+  voicePrefs.deviceId = String(deviceId || '');
+  updateVoiceHotkeyHint();
+}
 
 function setVoiceStatus(text) {
   if (refs.voiceStatus) refs.voiceStatus.textContent = text;
@@ -532,6 +563,20 @@ function handleCommandRunResult(commandResult, voiceCommand) {
     });
 }
 
+function voiceAudioConstraints() {
+  if (!voicePrefs.deviceId) return { audio: true };
+  return { audio: { deviceId: { exact: voicePrefs.deviceId } } };
+}
+
+async function getVoiceMediaStream() {
+  try {
+    return await navigator.mediaDevices.getUserMedia(voiceAudioConstraints());
+  } catch (error) {
+    if (!voicePrefs.deviceId) throw error;
+    return navigator.mediaDevices.getUserMedia({ audio: true });
+  }
+}
+
 function stopTracks() {
   stopMicWatch();
   if (state.stream) {
@@ -562,7 +607,11 @@ async function startRecording() {
   state.tapFallback = false;
   state.vadProbeChain = Promise.resolve();
   try {
-    state.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (voicePrefs.deviceId) {
+      state.stream = await getVoiceMediaStream();
+    } else {
+      state.stream = await navigator.mediaDevices.getUserMedia(voiceAudioConstraints());
+    }
   } catch (_) {
     state.pendingTapMode = false;
     state.spaceHeld = false;
@@ -672,6 +721,7 @@ async function onRecorderStop() {
   const blob = new Blob(state.chunks, { type: state.recorder?.mimeType || 'audio/webm' });
   state.recorder = null;
   state.chunks = [];
+  state.spaceHeld = false;
   state.recordingMode = 'hold';
   state.tapListening = false;
   state.pendingTapMode = false;
@@ -762,6 +812,10 @@ function keyTargetIsTypable(target) {
   return false;
 }
 
+function isConfiguredVoiceHotkey(event) {
+  return event.code === voicePrefs.hotkey;
+}
+
 function onKeyDown(event) {
   if (
     event.code === 'Enter' && state.matchedButton && !refs.result?.hidden
@@ -782,8 +836,25 @@ function onKeyDown(event) {
     }
     return;
   }
-  if (event.code !== 'Space' || event.repeat) return;
+  if (!isConfiguredVoiceHotkey(event) || event.repeat) return;
   if (keyTargetIsTypable(event.target)) return;
+  if (voicePrefs.toggle) {
+    if (!state.available) {
+      setVoiceStatus('OFFLINE');
+      return;
+    }
+    event.preventDefault();
+    state.spacePressedAt = performance.now();
+    if (state.recorder) {
+      state.spaceHeld = false;
+      stopRecording(false);
+      return;
+    }
+    state.spaceHeld = true;
+    state.pendingTapMode = true;
+    startRecording();
+    return;
+  }
   if (state.tapListening && state.recorder) {
     event.preventDefault();
     state.spaceHeld = true;
@@ -802,7 +873,8 @@ function onKeyDown(event) {
 }
 
 function onKeyUp(event) {
-  if (event.code !== 'Space') return;
+  if (!isConfiguredVoiceHotkey(event)) return;
+  if (voicePrefs.toggle) return;
   if (!state.spaceHeld) return;
   const pressMs = performance.now() - state.spacePressedAt;
   state.spaceHeld = false;
@@ -840,6 +912,11 @@ async function initVoice() {
     const stats = response.ok ? await response.json() : {};
     state.available = Boolean(stats.available);
     state.streamingAvailable = Boolean(stats.streaming);
+    applyVoicePrefs({
+      hotkey: stats.voice_hotkey,
+      toggle: stats.voice_hotkey_toggle,
+      deviceId: stats.voice_input_device
+    });
   } catch (_) {
     state.available = false;
     state.streamingAvailable = false;

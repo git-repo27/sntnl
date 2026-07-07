@@ -200,11 +200,12 @@
         <section id="audio-panel" class="hud-section audio-panel" aria-labelledby="audio-title">
           <header class="section-header">
             <h2 id="audio-title">AUDIO I/O</h2>
+            <button id="audio-voice-settings" class="hud-mini-button" type="button">VOICE</button>
             <span id="audio-tag" class="section-tag">VOICE.STANDBY</span>
           </header>
           <div id="audio-waveform" class="waveform-placeholder" aria-hidden="true"></div>
           <div class="audio-row"><span>VOICE LINK</span><span id="voice-status" aria-live="polite">STANDBY</span></div>
-          <div class="audio-row"><span>HOLD SPACE TO TALK</span><span>ESC TO STOP</span></div>
+          <div class="audio-row"><span id="voice-hotkey-hint">HOLD SPACE TO TALK</span><span>ESC TO STOP</span></div>
           <div id="voice-result" class="voice-result" hidden>
             <p id="voice-result-text"></p>
             <button id="voice-result-action" class="hud-mini-button" type="button"></button>
@@ -238,6 +239,7 @@
       <h2>CODE <span class="section-tag">WORKSPACE.G</span></h2>
       <select id="code-root" aria-label="Workspace root"></select>
       <span id="code-status" class="term-view-status">IDLE</span>
+      <button id="code-voice-settings" class="hud-mini-button" type="button">VOICE</button>
       <button id="code-close" class="hud-mini-button" type="button" aria-label="Close code workspace">CLOSE</button>
     </header>
     <div class="code-main">
@@ -303,6 +305,7 @@
   <script type="module" src="/static/sntnl/js/deck.js"></script>
   <script type="module" src="/static/sntnl/js/voiceCommands.js"></script>
   <script type="module" src="/static/sntnl/js/voice.js"></script>
+  <script type="module" src="/static/sntnl/js/voiceSettings.js"></script>
   <script type="module" src="/static/sntnl/js/code.js"></script>
   <script type="module" src="/static/sntnl/js/term.js"></script>
 </body>
