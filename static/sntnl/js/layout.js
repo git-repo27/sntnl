@@ -70,7 +70,25 @@ function initModeToggle() {
   });
 }
 
+// Publish the TRUE viewport height as a CSS variable, corrected for the
+// auto-fit body zoom. Firefox resolves vh/dvh inside a zoomed body against
+// a viewport that comes up short (scales with screen — read as "the page
+// shifted up two squares" with a black band below); measuring reality and
+// dividing by the live zoom sidesteps the unit semantics entirely.
+function initFitHeight() {
+  const apply = () => {
+    const zoom = Number.parseFloat(getComputedStyle(document.body).zoom) || 1;
+    document.documentElement.style.setProperty(
+      '--fit-height',
+      `${window.innerHeight / zoom}px`
+    );
+  };
+  window.addEventListener('resize', apply);
+  apply();
+}
+
 initResultCardControls();
 initTerminalDock();
 initIntentPulse();
 initModeToggle();
+initFitHeight();

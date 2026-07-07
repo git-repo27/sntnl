@@ -98,6 +98,9 @@ html {
 body {
   min-height: 100vh;
   min-height: 100dvh;
+  /* True zoom-corrected viewport height, published by layout.js — vh/dvh
+     resolve short inside the zoomed body and left a black band below. */
+  min-height: var(--fit-height, 100dvh);
   margin: 0;
   color: var(--text);
   background:
@@ -135,6 +138,7 @@ button:focus-visible {
   gap: var(--rail-gap);
   min-height: 100vh;
   min-height: 100dvh;
+  min-height: var(--fit-height, 100dvh);
   padding: 18px;
   isolation: isolate;
 }
@@ -640,6 +644,9 @@ a.trail-row:hover span:not(.trail-kind) {
      body resolved short and pushed the page up two grid squares. */
   margin-top: calc(-1 * var(--topbar-height));
   height: calc(100% + var(--topbar-height) - 54px);
+  /* The canvas dissolves at both window edges instead of cutting mid-line —
+     rounded off top and bottom (operator 2026-07-06). */
+  mask-image: linear-gradient(180deg, transparent 0, #000 44px, #000 calc(100% - 44px), transparent 100%);
   border-radius: var(--panel-radius);
   overflow: hidden;
   background:
