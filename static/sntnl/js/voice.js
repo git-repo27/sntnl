@@ -733,9 +733,10 @@ async function onRecorderStop() {
   stopTracks();
   setWaveLive(false);
   setTag(state.available ? 'VOICE.READY' : 'VOICE.STANDBY');
-  setCoreState('idle');
 
   if (state.cancelled || durationMs < MIN_CAPTURE_MS || blob.size === 0) {
+    // Nothing to transcribe — only now does the orb relax home.
+    setCoreState('idle');
     resetStreamSession();
     setVoiceStatus(state.available ? 'READY' : 'OFFLINE');
     return;
@@ -744,6 +745,8 @@ async function onRecorderStop() {
   const streamFinalPromise = sendStreamEnd();
   state.busy = true;
   setVoiceStatus('TRANSCRIBING');
+  // Straight listening→thinking: an idle blip here made the orb start its
+  // slow exhale and snap back in ("bounces in then out") on every release.
   setCoreState('thinking');
   try {
     const transcribeStartedAt = performance.now();
