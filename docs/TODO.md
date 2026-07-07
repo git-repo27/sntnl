@@ -1,10 +1,23 @@
 # S.N.T.N.L — TODO
 
-Last updated: 2026-07-07 ~08:00 — cookbook hardening chunks 1-3 ALL
+Last updated: 2026-07-07 ~11:30 — cookbook hardening chunks 1-3 ALL
 shipped (main == hud-shell == 9d7fdf7 + docs), voice streaming fix
 shipped, 4070 converse stack installed by operator (ollama 0.31.1 pinned
 qwen2.5:7b-instruct, tunnel 17012 live, digest verified 3 ways); next =
 arc-close QA sweep + operator jobs-4070 install + endpoint row.
+
+## Classic integration arc (2026-07-07) — COMPLETE
+
+Plan: `docs/superpowers/plans/2026-07-07-sntnl-classic-integration.md`
+Chunks A+B (be3dbc9), watchlist EDIT (648288c), resize (3a35108), D
+(fe17912), E (7e8f688), C voice-everywhere (257782b), UX minimize+Tools
+(5b7b521). QA-swept (P0/P1 none). Cleanup same day: Rss-Briefing archived
+(652KB keepers), vault media → _assets/, codex/scratch pruned 319→20.
+
+- [ ] OWNER: one live /classic voice session (hold Space, Ctrl+Space into
+      the chat box) = acceptance for the classic voice pill.
+- [ ] OWNER: hard-refresh /classic if any tile ever looks empty (stats
+      verified complete server+UI 2026-07-07).
 
 ## Market + Briefing arc (2026-07-07) — COMPLETE
 
@@ -44,7 +57,7 @@ Plan: `docs/superpowers/plans/2026-07-07-sntnl-model-cookbook-hardening.md`
 - [x] Streaming partials "silently fail" — root-caused (operator-side hop
       black-holes the WS upgrade; app code verified healthy end-to-end) +
       1.5s connect watchdog fix — 8c243d9, gate 4820/4/0.
-- [ ] OWNER: 4070 converse step — ollama pull qwen2.5:7b-instruct + tunnel
+- [x] OWNER: 4070 converse step — DONE 2026-07-07 (George live; verified
       drop-in `-R 17012:127.0.0.1:11434` + ThinkPad Model-Endpoint row
       `http://127.0.0.1:17012` ("4070 LOCAL") → converse loop live.
 - [ ] OWNER: next voice use in your own Firefox — check the browser console

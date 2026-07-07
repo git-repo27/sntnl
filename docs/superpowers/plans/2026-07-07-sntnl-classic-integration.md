@@ -46,7 +46,11 @@ self-intro) working on classic pages — not just the HUD.
   chips to the HUD (/) surfaces. Mirrors "easy to access apps" feel.
 - Tests: markup pins + launcher action contract.
 
-### Chunk C: voice in classic
+### Chunk C: voice in classic — ✅ DONE @ 257782b(+8aa2d30,a1be097)
+Gate 4937/4/0; HUD live-verified on the refactored core (streaming
+partials pre-release, sntnlVoiceStream seam intact). voiceCore.js shared
+engine + HUD adapter + classic pill/toast/commands (aiTTSManager reused).
+
 - Extract page-agnostic voice core (recorder + stream/POST STT + command
   match + converse + TTS ack + dictation insert) into a shared module
   consumable by classic; classic gets a minimal voice indicator (status
@@ -55,7 +59,10 @@ self-intro) working on classic pages — not just the HUD.
   search…) + converse + self-intro + dictation into any editable.
 - Big chunk; own gate + harness verification.
 
-### Chunk D: uplinks live-host panel + one-command launcher (operator 2026-07-07)
+### Chunk D: uplinks + launcher — ✅ DONE @ fe17912 (operator 2026-07-07)
+Gate 4914/4/0, security-reviewed, launcher live-verified (found+started
+chromadb; boot-race retry added). sntnl-up symlinked by operator.
+
 - HUD UPLINKS section grows two live subsections:
   - ACTIVE CONTAINERS: rows from the resolved container runtime
     (resolve_container_runtime from chunk-2 hardening; `<runtime> ps`
@@ -75,7 +82,10 @@ self-intro) working on classic pages — not just the HUD.
   .desktop entry (deploy/sntnl.desktop) invoking it — the app-icon path.
   No sudo anywhere; everything user-scoped.
 
-### Chunk E: system monitor overhaul (operator 2026-07-07)
+### Chunk E: system monitor overhaul — ✅ DONE @ 7e8f688 (operator 2026-07-07)
+Gate 4931/4/0; kill-surface line-reviewed (snapshot-membership + pid-1/
+self guards). 4070 leg dark until jobs bundle install.
+
 - Investigate first: operator reports the SYSTEM vitals card "doesn't seem
   to be working well" — ground what /api/monitoring/snapshot actually
   returns vs what vitals.js shows before redesigning.
@@ -107,3 +117,12 @@ self-intro) working on classic pages — not just the HUD.
 ## Deferred
 - Voice on /login (no session = no STT anyway).
 - Orb/core visuals in classic (HUD identity stays HUD).
+
+## Arc close — 2026-07-07 (same-day additions rolled in)
+UX fixes @ 5b7b521: terminal collapse = minimize (END is the only session
+kill), Market/Features in the Tools sidebar; ticker-stats report verified
+already-complete (probe 8/8 + screenshot). Resize @ 3a35108, watchlist
+EDIT @ 648288c, A+B @ be3dbc9. QA sweep: P0 none, P1 none (password-
+exclusion candidate raised+withdrawn after full read), P2s: classic voice
+pill needs one live operator session as acceptance; features/uplinks at
+grep depth. Gate at close: 4939/4/0.

@@ -1,6 +1,6 @@
 # S.N.T.N.L — HANDOFF
 
-Last updated: 2026-07-07 ~08:00 (cookbook + market/briefing session)
+Last updated: 2026-07-07 ~11:30 (marathon session: cookbook + market/briefing + classic-integration arcs)
 
 ## Where things stand
 
@@ -29,6 +29,14 @@ on the 4070 qwen, local-only), Market tab in /classic (rail button),
 MARKET BRIEF card + brief dock + terminal MARKET chart pane in the HUD.
 Live-verified end to end. Voice 'market brief' runs it. Everything
 operator-tunable via the Market tab config editor.
+
+## Classic integration arc (same day, COMPLETE)
+
+Voice everywhere (shared static/shared/voiceCore.js; HUD adapter + classic
+pill), Market/Features/terminal-charts in classic + Tools sidebar, UPLINKS
+containers/ports, SYSTEM monitor overhaul (temps/top-5/kill/host dropdown),
+drag-resizable terminal dock w/ minimize-not-kill semantics, sntnl-up
+launcher (+ .desktop). main == hud-shell == 5b7b521, service live.
 
 ## Single next step
 
