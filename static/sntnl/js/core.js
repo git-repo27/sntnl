@@ -121,6 +121,19 @@ vec3 displace(vec3 pos, float seed, vec4 w) {
   float stir = 0.085 * (0.7 + 0.5 * w.z + 0.6 * uAudio + 0.4 * uAudioMid);
   displaced += liquidFlow(pos, timeScale) * stir;
 
+  // Differential circulation (GIF frame study 2026-07-06): the reference's
+  // material TRAVELS — inner latitudes slide past outer ones, so filaments
+  // shear and clumps migrate instead of swaying in place. Density waves stay
+  // in unrotated space, so material visibly flows through them.
+  float circ = uTime * (0.04 + 0.10 * (1.0 - abs(dir.y))) * (1.0 + 0.8 * uAudio);
+  float cs = cos(circ);
+  float sn = sin(circ);
+  displaced = vec3(
+    displaced.x * cs - displaced.z * sn,
+    displaced.y,
+    displaced.x * sn + displaced.z * cs
+  );
+
   vec3 executeTarget = dir * 0.65 * listeningPulse;
   return mix(displaced, executeTarget, convergence);
 }
