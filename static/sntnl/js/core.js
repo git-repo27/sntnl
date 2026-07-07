@@ -20,9 +20,9 @@ const STATES = Object.freeze({
 });
 
 const TRANSITION_MS = 800;
-// Coming home is an exhale, not a snap (operator: "relax out"): releases
-// back to idle take three times as long as the crisp gather-in.
-const RELAX_MS = 2400;
+// Coming home is an exhale, not a snap (operator: "relax out", then
+// "slower by 50%"): releases back to idle take 4.5× the crisp gather-in.
+const RELAX_MS = 3600;
 const EXECUTE_FLASH_MS = 600;
 const BASE_PARTICLES = 5400;
 const MIN_PARTICLES = 3000;
