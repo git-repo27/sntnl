@@ -328,6 +328,9 @@ class STTService:
         runs = len(self._latency_runs)
         last_latency_ms = self._latency_runs[-1]["ms"] if runs else None
         avg_latency_ms = round(sum(run["ms"] for run in self._latency_runs) / runs, 1) if runs else None
+        streaming = False
+        if stt_enabled and provider == "local" and settings.get("stt_remote_enabled", True):
+            streaming = self._remote_ready()
 
         stats = {
             "available": self.available and stt_enabled,
@@ -335,6 +338,7 @@ class STTService:
             "model": settings["stt_model"],
             "language": settings.get("stt_language", ""),
             "engine": self.last_engine,
+            "streaming": bool(streaming),
             "remote_available": bool(
                 settings.get("stt_remote_enabled", True)
                 and self._read_remote_token()

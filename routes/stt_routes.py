@@ -1,13 +1,72 @@
 # routes/stt_routes.py
 """STT API routes — multi-provider (local Whisper, API endpoint, browser)."""
 
-from fastapi import APIRouter, HTTPException, Request, UploadFile, File
+import asyncio
+import json
 import logging
+from urllib.parse import urlparse, urlunparse
+
+import websockets
+from fastapi import APIRouter, HTTPException, Request, UploadFile, File, WebSocket
+from starlette.websockets import WebSocketDisconnect
 
 from src.upload_limits import read_upload_limited, STT_MAX_AUDIO_BYTES
 from src.auth_helpers import require_user_or_scope
+from routes.auth_routes import SESSION_COOKIE
 
 logger = logging.getLogger(__name__)
+
+
+def _reject_cross_site(request: Request):
+    if request.headers.get("sec-fetch-site") == "cross-site":
+        raise HTTPException(403, "Cross-site request rejected")
+
+
+def _authenticate_stream_websocket(websocket: WebSocket) -> None:
+    auth_manager = getattr(websocket.app.state, "auth_manager", None)
+    if auth_manager:
+        token = websocket.cookies.get(SESSION_COOKIE)
+        if not auth_manager.validate_token(token):
+            raise HTTPException(403, "Not authenticated")
+        websocket.state.current_user = auth_manager.get_username_for_token(token)
+        websocket.state.api_token = False
+
+    _reject_cross_site(websocket)
+
+
+def _remote_stream_url(remote_url: str) -> str:
+    parsed = urlparse(remote_url.rstrip("/") + "/stream")
+    scheme = "wss" if parsed.scheme == "https" else "ws"
+    return urlunparse(parsed._replace(scheme=scheme))
+
+
+async def _close_websocket(websocket: WebSocket, code: int) -> None:
+    try:
+        await websocket.close(code=code)
+    except RuntimeError:
+        pass
+
+
+async def _pump_client_to_remote(client_ws: WebSocket, remote_ws) -> None:
+    while True:
+        message = await client_ws.receive()
+        if message.get("type") == "websocket.disconnect":
+            return
+        data = message.get("bytes")
+        if data is not None:
+            await remote_ws.send(data)
+            continue
+        text = message.get("text")
+        if text is not None:
+            await remote_ws.send(text)
+
+
+async def _pump_remote_to_client(client_ws: WebSocket, remote_ws) -> None:
+    async for message in remote_ws:
+        if isinstance(message, bytes):
+            await client_ws.send_bytes(message)
+        else:
+            await client_ws.send_text(str(message))
 
 
 def setup_stt_routes(stt_service, vad_probe=None):
@@ -91,5 +150,60 @@ def setup_stt_routes(stt_service, vad_probe=None):
                 status_code=500,
                 detail={"message": f"VAD probe failed: {str(e)}"}
             )
+
+    @router.websocket("/stream")
+    async def stream_audio(websocket: WebSocket):
+        try:
+            _authenticate_stream_websocket(websocket)
+        except HTTPException:
+            await websocket.close(code=1008)
+            return
+
+        await websocket.accept()
+
+        if not stt_service._remote_ready():
+            await websocket.close(code=1013)
+            return
+
+        token = stt_service._read_remote_token()
+        if not token:
+            await websocket.close(code=1013)
+            return
+
+        remote_ws = None
+        try:
+            async with websockets.connect(_remote_stream_url(stt_service._remote_url())) as remote_ws:
+                await remote_ws.send(json.dumps({"type": "auth", "token": token}))
+
+                client_task = asyncio.create_task(_pump_client_to_remote(websocket, remote_ws))
+                remote_task = asyncio.create_task(_pump_remote_to_client(websocket, remote_ws))
+                done, pending = await asyncio.wait(
+                    {client_task, remote_task},
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+
+                for task in done:
+                    try:
+                        task.result()
+                    except (WebSocketDisconnect, websockets.exceptions.ConnectionClosed):
+                        pass
+
+                for task in pending:
+                    task.cancel()
+                await asyncio.gather(*pending, return_exceptions=True)
+        except (WebSocketDisconnect, websockets.exceptions.ConnectionClosed):
+            pass
+        except Exception:
+            logger.warning("STT stream proxy failed", exc_info=True)
+            await _close_websocket(websocket, 1013)
+            return
+        finally:
+            if remote_ws is not None:
+                try:
+                    await remote_ws.close()
+                except Exception:
+                    pass
+
+        await _close_websocket(websocket, 1000)
 
     return router

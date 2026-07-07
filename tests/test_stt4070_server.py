@@ -4,6 +4,7 @@ import uuid
 from pathlib import Path
 
 import pytest
+from starlette.websockets import WebSocketDisconnect
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,6 +27,16 @@ class StubTranscriber:
             "duration_s": 4.0,
             "inference_ms": 123.4,
         }
+
+
+class RecordingTranscriber(StubTranscriber):
+    def __init__(self):
+        super().__init__()
+        self.calls = []
+
+    def transcribe(self, audio: bytes):
+        self.calls.append(audio)
+        return super().transcribe(audio)
 
 
 def _load_server(monkeypatch, token_path: Path, token: str = "test-token"):
@@ -104,6 +115,53 @@ def test_transcribe_returns_stub_transcription_shape(monkeypatch, tmp_path):
         "inference_ms": 123.4,
     }
     assert stub.seen_audio == b"webm-bytes"
+
+
+@pytest.mark.parametrize(
+    "first_message",
+    [
+        ("bytes", b"audio-without-auth"),
+        ("text", '{"type":"auth","token":"wrong-token"}'),
+    ],
+)
+def test_stream_rejects_missing_or_wrong_auth_message(monkeypatch, tmp_path, first_message):
+    server = _load_server(monkeypatch, tmp_path / "token", token="secret")
+    client = _client_for(server, RecordingTranscriber())
+
+    with client.websocket_connect("/stream") as ws:
+        kind, payload = first_message
+        if kind == "bytes":
+            ws.send_bytes(payload)
+        else:
+            ws.send_text(payload)
+
+        with pytest.raises(WebSocketDisconnect) as exc:
+            ws.receive_json()
+
+    assert exc.value.code == 1008
+
+
+def test_stream_sends_partial_after_threshold_and_final_on_end(monkeypatch, tmp_path):
+    server = _load_server(monkeypatch, tmp_path / "token", token="secret")
+    stub = RecordingTranscriber()
+    client = _client_for(server, stub)
+
+    with client.websocket_connect("/stream") as ws:
+        ws.send_text('{"type":"auth","token":"secret"}')
+        ws.send_bytes(b"a" * 10000)
+        ws.send_bytes(b"b" * 5000)
+
+        partial = ws.receive_json()
+        assert partial == {"type": "partial", "text": "hello sentinel"}
+        assert stub.calls[-1] == (b"a" * 10000) + (b"b" * 5000)
+
+        ws.send_text('{"type":"end"}')
+        final = ws.receive_json()
+
+    assert final["type"] == "final"
+    assert final["text"] == "hello sentinel"
+    assert "inference_ms" in final
+    assert stub.calls[-1] == (b"a" * 10000) + (b"b" * 5000)
 
 
 def test_server_source_pins_loopback_port_and_no_transcript_logging():

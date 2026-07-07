@@ -1,4 +1,5 @@
 import logging
+import json
 import os
 import secrets
 import tempfile
@@ -6,11 +7,12 @@ import time
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi import FastAPI, Header, HTTPException, Request, WebSocket
 
 
 TOKEN_PATH = Path(os.environ.get("SNTNL_STT_TOKEN_PATH", "~/.config/sntnl/stt-token")).expanduser()
 MODEL_SIZE = os.environ.get("SNTNL_STT_MODEL", "small")
+STREAM_PARTIAL_BYTES = 15000
 
 logger = logging.getLogger("sntnl.stt4070")
 
@@ -105,11 +107,30 @@ def create_app(transcriber=None) -> FastAPI:
     app = FastAPI()
     app.state.transcriber = transcriber
 
-    def _check_token(authorization: str | None):
+    def _token_matches(supplied: str | None) -> bool:
         expected = TOKEN_PATH.read_text(encoding="utf-8").strip() if TOKEN_PATH.exists() else ""
+        return bool(expected and supplied and secrets.compare_digest(expected, supplied))
+
+    def _check_token(authorization: str | None):
         supplied = (authorization or "").removeprefix("Bearer ").strip()
-        if not expected or not supplied or not secrets.compare_digest(expected, supplied):
+        if not _token_matches(supplied):
             raise HTTPException(401, "bad token")
+
+    async def _stream_auth_ok(websocket: WebSocket) -> bool:
+        message = await websocket.receive()
+        if message.get("type") == "websocket.disconnect":
+            return False
+        text = message.get("text")
+        if not isinstance(text, str):
+            return False
+        try:
+            payload = json.loads(text)
+        except json.JSONDecodeError:
+            return False
+        if not isinstance(payload, dict) or payload.get("type") != "auth":
+            return False
+        token = payload.get("token")
+        return isinstance(token, str) and _token_matches(token)
 
     @app.get("/health")
     def health(authorization: str | None = Header(default=None)):
@@ -128,6 +149,60 @@ def create_app(transcriber=None) -> FastAPI:
         total_ms = round((time.monotonic() - started) * 1000, 1)
         logger.info("STT request_ms=%.1f", total_ms)
         return result
+
+    @app.websocket("/stream")
+    async def stream(websocket: WebSocket):
+        await websocket.accept()
+        if not await _stream_auth_ok(websocket):
+            await websocket.close(code=1008)
+            return
+
+        audio = bytearray()
+        last_pass_bytes = 0
+
+        while True:
+            message = await websocket.receive()
+            if message.get("type") == "websocket.disconnect":
+                return
+
+            chunk = message.get("bytes")
+            if chunk is not None:
+                audio.extend(chunk)
+                if len(audio) - last_pass_bytes >= STREAM_PARTIAL_BYTES:
+                    started = time.monotonic()
+                    result = _get_transcriber(app).transcribe(bytes(audio))
+                    elapsed_ms = round((time.monotonic() - started) * 1000, 1)
+                    last_pass_bytes = len(audio)
+                    logger.info("STT stream_partial_ms=%.1f bytes=%d", elapsed_ms, len(audio))
+                    await websocket.send_json({"type": "partial", "text": str(result.get("text", ""))})
+                continue
+
+            text = message.get("text")
+            if not isinstance(text, str):
+                await websocket.close(code=1008)
+                return
+            try:
+                payload = json.loads(text)
+            except json.JSONDecodeError:
+                await websocket.close(code=1008)
+                return
+            if not isinstance(payload, dict) or payload.get("type") != "end":
+                await websocket.close(code=1008)
+                return
+
+            started = time.monotonic()
+            result = _get_transcriber(app).transcribe(bytes(audio))
+            elapsed_ms = round((time.monotonic() - started) * 1000, 1)
+            logger.info("STT stream_final_ms=%.1f bytes=%d", elapsed_ms, len(audio))
+            await websocket.send_json(
+                {
+                    "type": "final",
+                    "text": str(result.get("text", "")),
+                    "inference_ms": result.get("inference_ms"),
+                }
+            )
+            await websocket.close()
+            return
 
     return app
 

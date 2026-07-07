@@ -222,6 +222,59 @@ def test_voice_js_tap_mode_has_distinct_status_and_unavailable_countdown_fallbac
     assert ".innerHTML" not in src
 
 
+def test_voice_js_streaming_uses_same_origin_stt_websocket_literal():
+    src = _src(_VOICE_JS)
+    assert "new WebSocket('/api/stt/stream')" in src
+    assert "state.streamingAvailable = Boolean(stats.streaming);" in src
+    assert "state.streamSocket.send(event.data);" in src
+
+
+def test_voice_js_streaming_partials_render_as_text_content():
+    src = _src(_VOICE_JS)
+    assert "function showStreamingPartial(partialText)" in src
+    partial_idx = src.index("if (payload.type === 'partial')")
+    final_idx = src.index("if (payload.type === 'final')")
+    partial_block = src[partial_idx:final_idx]
+    assert "showStreamingPartial(payload.text);" in partial_block
+    assert "refs.resultText.textContent = `“${partial}”`;" in src
+    assert ".innerHTML" not in src
+
+
+def test_voice_js_streaming_sends_end_message_on_stop_and_skips_post_for_final():
+    src = _src(_VOICE_JS)
+    assert "state.streamSocket.send(JSON.stringify({ type: 'end' }));" in src
+    stream_idx = src.index("const streamPayload = await Promise.race([")
+    fetch_idx = src.index("const response = await fetch(TRANSCRIBE_URL")
+    stream_block = src[stream_idx:fetch_idx]
+    assert "await handleTranscriptionPayload(streamPayload, transcribeStartedAt, latencyMs);" in stream_block
+    assert "return;" in stream_block
+    assert "engine: '4070'" in src
+
+
+def test_voice_js_streaming_falls_back_to_buffered_post_before_final():
+    src = _src(_VOICE_JS)
+    assert "function markStreamFailed()" in src
+    assert "if (!state.streamFinalPayload) markStreamFailed();" in src
+    stream_idx = src.index("const streamPayload = await Promise.race([")
+    fetch_idx = src.index("const response = await fetch(TRANSCRIBE_URL")
+    stream_block = src[stream_idx:fetch_idx]
+    assert "if (streamPayload) {" in stream_block
+    assert "form.append('file', blob, 'voice.webm');" in stream_block
+
+
+def test_voice_js_streaming_final_await_has_watchdog_timeout():
+    # A black-holed tunnel emits neither final nor close; the await must not
+    # hang the utterance — timeout resolves null and the buffered POST runs.
+    src = _src(_VOICE_JS)
+    assert "const STREAM_FINAL_TIMEOUT_MS = 4000;" in src
+    stream_idx = src.index("const streamPayload = await Promise.race([")
+    fetch_idx = src.index("const response = await fetch(TRANSCRIBE_URL")
+    stream_block = src[stream_idx:fetch_idx]
+    assert "streamFinalPromise," in stream_block
+    assert "window.setTimeout(() => resolve(null), STREAM_FINAL_TIMEOUT_MS)" in stream_block
+    assert "if (!streamPayload) markStreamFailed();" in stream_block
+
+
 def test_voice_command_module_does_not_call_chat_or_llm_paths():
     # Amended with the "market brief" command (feature 2): commands stay off
     # every chat/LLM path, but exactly one deterministic loopback POST — the

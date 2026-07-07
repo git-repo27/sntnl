@@ -21,6 +21,7 @@ const MIN_CAPTURE_MS = 300;
 const RESULT_RESET_MS = 2600;
 const TAP_TOGGLE_MAX_MS = 250;
 const VAD_CHUNK_MS = 400;
+const STREAM_FINAL_TIMEOUT_MS = 4000;
 const TAP_SILENT_PROBES_TO_STOP = 3;
 const TAP_FALLBACK_MAX_MS = 8000;
 const COMMAND_ACKS = new Map([
@@ -51,6 +52,13 @@ const state = {
   available: false,
   recorder: null,
   stream: null,
+  streamingAvailable: false,
+  streamSocket: null,
+  streamPendingFrames: [],
+  streamFinalPromise: null,
+  streamFinalResolve: null,
+  streamFinalPayload: null,
+  streamFailed: false,
   chunks: [],
   recordingStartedAt: 0,
   spaceHeld: false,
@@ -68,6 +76,7 @@ const state = {
   tapFallback: false,
   tapFallbackStartedAt: 0,
   tapChunkTimer: 0,
+  holdChunkTimer: 0,
   tapFallbackStopTimer: 0,
   tapFallbackCountdownTimer: 0,
   vadProbeChain: Promise.resolve(),
@@ -160,6 +169,13 @@ function clearTapTimers() {
   }
 }
 
+function clearHoldChunkTimer() {
+  if (state.holdChunkTimer) {
+    window.clearInterval(state.holdChunkTimer);
+    state.holdChunkTimer = 0;
+  }
+}
+
 function requestTapChunk() {
   if (!state.recorder || state.recorder.state !== 'recording') return;
   try {
@@ -191,6 +207,7 @@ function activateTapFallback() {
 function activateTapMode() {
   if (!state.recorder || state.tapListening) return;
   clearTapTimers();
+  clearHoldChunkTimer();
   state.recordingMode = 'tap';
   state.tapListening = true;
   state.pendingTapMode = false;
@@ -252,6 +269,130 @@ function resetSoon() {
 function hideResult() {
   if (refs.result) refs.result.hidden = true;
   state.matchedButton = null;
+}
+
+function showStreamingPartial(partialText) {
+  if (!refs.result || !refs.resultText || !refs.resultAction) return;
+  const partial = String(partialText || '').trim();
+  if (!partial) return;
+  clearResetTimer();
+  refs.resultText.textContent = `“${partial}”`;
+  state.matchedButton = null;
+  refs.resultAction.textContent = '';
+  refs.resultAction.hidden = true;
+  refs.resultAction.disabled = true;
+  refs.result.hidden = false;
+}
+
+function closeStreamSocket() {
+  const socket = state.streamSocket;
+  state.streamSocket = null;
+  if (!socket) return;
+  try {
+    if (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING) {
+      socket.close();
+    }
+  } catch (_) {}
+}
+
+function resetStreamSession() {
+  closeStreamSocket();
+  state.streamPendingFrames = [];
+  state.streamFinalPromise = null;
+  state.streamFinalResolve = null;
+  state.streamFinalPayload = null;
+  state.streamFailed = false;
+}
+
+function markStreamFailed() {
+  if (state.streamFinalPayload || state.streamFailed) return;
+  state.streamFailed = true;
+  const resolve = state.streamFinalResolve;
+  state.streamFinalResolve = null;
+  if (resolve) resolve(null);
+}
+
+function resolveStreamFinal(payload) {
+  if (state.streamFailed || state.streamFinalPayload) return;
+  const finalPayload = {
+    text: String(payload.text || ''),
+    engine: '4070'
+  };
+  state.streamFinalPayload = finalPayload;
+  const resolve = state.streamFinalResolve;
+  state.streamFinalResolve = null;
+  if (resolve) resolve(finalPayload);
+}
+
+function flushStreamPendingFrames() {
+  if (!state.streamSocket || state.streamSocket.readyState !== WebSocket.OPEN || state.streamFailed) return;
+  const frames = state.streamPendingFrames.splice(0);
+  for (const frame of frames) {
+    try {
+      state.streamSocket.send(frame);
+    } catch (_) {
+      markStreamFailed();
+      return;
+    }
+  }
+}
+
+function openStreamSocket() {
+  if (!state.streamingAvailable || typeof WebSocket === 'undefined') return;
+  resetStreamSession();
+  state.streamFinalPromise = new Promise((resolve) => {
+    state.streamFinalResolve = resolve;
+  });
+  try {
+    const socket = new WebSocket('/api/stt/stream');
+    state.streamSocket = socket;
+    socket.addEventListener('open', () => {
+      if (state.streamSocket === socket) flushStreamPendingFrames();
+    });
+    socket.addEventListener('message', (event) => {
+      if (state.streamSocket !== socket) return;
+      let payload = null;
+      try {
+        payload = JSON.parse(event.data);
+      } catch (_) {
+        return;
+      }
+      if (!payload || typeof payload !== 'object') return;
+      if (payload.type === 'partial') {
+        showStreamingPartial(payload.text);
+      }
+      if (payload.type === 'final') {
+        resolveStreamFinal(payload);
+      }
+    });
+    socket.addEventListener('error', () => {
+      if (state.streamSocket === socket) markStreamFailed();
+    });
+    socket.addEventListener('close', () => {
+      if (state.streamSocket === socket) {
+        if (!state.streamFinalPayload) markStreamFailed();
+      }
+    });
+  } catch (_) {
+    markStreamFailed();
+  }
+}
+
+function sendStreamEnd() {
+  if (!state.streamSocket || state.streamFailed || !state.streamFinalPromise) return null;
+  const endFrame = JSON.stringify({ type: 'end' });
+  try {
+    if (state.streamSocket.readyState === WebSocket.OPEN) {
+      state.streamSocket.send(JSON.stringify({ type: 'end' }));
+    } else if (state.streamSocket.readyState === WebSocket.CONNECTING) {
+      state.streamPendingFrames.push(endFrame);
+    } else {
+      markStreamFailed();
+    }
+  } catch (_) {
+    markStreamFailed();
+  }
+  return state.streamFinalPromise;
 }
 
 function showResult(transcript, matchedButton) {
@@ -392,6 +533,8 @@ async function startRecording() {
   hideResult();
   clearResetTimer();
   clearTapTimers();
+  clearHoldChunkTimer();
+  resetStreamSession();
   state.cancelled = false;
   state.recordingMode = 'hold';
   state.tapListening = false;
@@ -419,10 +562,24 @@ async function startRecording() {
   state.recorder.addEventListener('dataavailable', (event) => {
     if (event.data && event.data.size > 0) {
       state.chunks.push(event.data);
+      if (state.streamSocket && !state.streamFailed) {
+        try {
+          if (state.streamSocket.readyState === WebSocket.OPEN) {
+            state.streamSocket.send(event.data);
+          } else if (state.streamSocket.readyState === WebSocket.CONNECTING) {
+            state.streamPendingFrames.push(event.data);
+          } else {
+            markStreamFailed();
+          }
+        } catch (_) {
+          markStreamFailed();
+        }
+      }
       if (state.recordingMode === 'tap') queueVadProbe(event.data);
     }
   });
   state.recorder.addEventListener('stop', onRecorderStop);
+  openStreamSocket();
   state.recorder.start();
   state.recordingStartedAt = performance.now();
   setTag('VOICE.LIVE');
@@ -432,6 +589,10 @@ async function startRecording() {
     activateTapMode();
   } else {
     setVoiceStatus('LISTENING');
+    if (state.streamFinalPromise) {
+      requestTapChunk();
+      state.holdChunkTimer = window.setInterval(requestTapChunk, VAD_CHUNK_MS);
+    }
   }
 }
 
@@ -440,6 +601,7 @@ function stopRecording(cancelled) {
   state.tapStopping = true;
   state.pendingTapMode = false;
   clearTapTimers();
+  clearHoldChunkTimer();
   if (state.recorder && state.recorder.state !== 'inactive') {
     state.recorder.stop();
   } else {
@@ -447,8 +609,43 @@ function stopRecording(cancelled) {
   }
 }
 
+async function handleTranscriptionPayload(payload, transcribeStartedAt, latencyMs) {
+  const transcript = String(payload.text || '').trim();
+  if (!transcript) {
+    setVoiceStatus('NOTHING HEARD');
+    resetSoon();
+    return;
+  }
+  const dictatedNote = parseDictatedNote(transcript);
+  if (dictatedNote) {
+    const captured = await captureDictatedNote(dictatedNote);
+    if (captured) {
+      setVoiceStatusWithLatency('CAPTURED', performance.now() - transcribeStartedAt, payload.engine);
+      flashCoreExecuting();
+      showDictationResult();
+      speakAck('captured');
+    } else {
+      setVoiceStatus('CAPTURE FAILED');
+      resetSoon();
+    }
+    return;
+  }
+  const voiceCommand = matchVoiceCommand(transcript);
+  if (voiceCommand) {
+    executeVoiceCommand(voiceCommand);
+    setVoiceStatusWithLatency('COMMAND', latencyMs, payload.engine);
+    flashCoreExecuting();
+    showCommandResult(voiceCommand);
+    speakAck(ackPhraseForCommand(voiceCommand));
+    return;
+  }
+  setVoiceStatusWithLatency('HEARD', latencyMs, payload.engine);
+  showResult(transcript, matchIntent(transcript));
+}
+
 async function onRecorderStop() {
   clearTapTimers();
+  clearHoldChunkTimer();
   const durationMs = performance.now() - state.recordingStartedAt;
   const blob = new Blob(state.chunks, { type: state.recorder?.mimeType || 'audio/webm' });
   state.recorder = null;
@@ -467,17 +664,34 @@ async function onRecorderStop() {
   setCoreState('idle');
 
   if (state.cancelled || durationMs < MIN_CAPTURE_MS || blob.size === 0) {
+    resetStreamSession();
     setVoiceStatus(state.available ? 'READY' : 'OFFLINE');
     return;
   }
 
+  const streamFinalPromise = sendStreamEnd();
   state.busy = true;
   setVoiceStatus('TRANSCRIBING');
   setCoreState('thinking');
   try {
+    const transcribeStartedAt = performance.now();
+    if (streamFinalPromise) {
+      // Watchdog: a black-holed tunnel emits neither final nor close — never
+      // hang the utterance on it; time out and use the buffered POST path.
+      const streamPayload = await Promise.race([
+        streamFinalPromise,
+        new Promise((resolve) => window.setTimeout(() => resolve(null), STREAM_FINAL_TIMEOUT_MS))
+      ]);
+      if (!streamPayload) markStreamFailed();
+      if (streamPayload) {
+        const latencyMs = performance.now() - transcribeStartedAt;
+        await handleTranscriptionPayload(streamPayload, transcribeStartedAt, latencyMs);
+        return;
+      }
+    }
+
     const form = new FormData();
     form.append('file', blob, 'voice.webm');
-    const transcribeStartedAt = performance.now();
     const response = await fetch(TRANSCRIBE_URL, {
       method: 'POST',
       credentials: 'same-origin',
@@ -490,41 +704,12 @@ async function onRecorderStop() {
       return;
     }
     const payload = await response.json();
-    const transcript = String(payload.text || '').trim();
-    if (!transcript) {
-      setVoiceStatus('NOTHING HEARD');
-      resetSoon();
-      return;
-    }
-    const dictatedNote = parseDictatedNote(transcript);
-    if (dictatedNote) {
-      const captured = await captureDictatedNote(dictatedNote);
-      if (captured) {
-        setVoiceStatusWithLatency('CAPTURED', performance.now() - transcribeStartedAt, payload.engine);
-        flashCoreExecuting();
-        showDictationResult();
-        speakAck('captured');
-      } else {
-        setVoiceStatus('CAPTURE FAILED');
-        resetSoon();
-      }
-      return;
-    }
-    const voiceCommand = matchVoiceCommand(transcript);
-    if (voiceCommand) {
-      executeVoiceCommand(voiceCommand);
-      setVoiceStatusWithLatency('COMMAND', latencyMs, payload.engine);
-      flashCoreExecuting();
-      showCommandResult(voiceCommand);
-      speakAck(ackPhraseForCommand(voiceCommand));
-      return;
-    }
-    setVoiceStatusWithLatency('HEARD', latencyMs, payload.engine);
-    showResult(transcript, matchIntent(transcript));
+    await handleTranscriptionPayload(payload, transcribeStartedAt, latencyMs);
   } catch (_) {
     setVoiceStatus('STT ERROR');
     resetSoon();
   } finally {
+    resetStreamSession();
     state.busy = false;
     // 'executing' flashes above settle back on their own; anything else
     // (plain transcript, errors) returns the orb to idle here.
@@ -632,8 +817,10 @@ async function initVoice() {
     const response = await fetch(STATS_URL, { credentials: 'same-origin' });
     const stats = response.ok ? await response.json() : {};
     state.available = Boolean(stats.available);
+    state.streamingAvailable = Boolean(stats.streaming);
   } catch (_) {
     state.available = false;
+    state.streamingAvailable = false;
   }
   setVoiceStatus(state.available ? 'READY' : 'OFFLINE');
   setTag(state.available ? 'VOICE.READY' : 'VOICE.STANDBY');
