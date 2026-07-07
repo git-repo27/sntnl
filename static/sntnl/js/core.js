@@ -120,18 +120,26 @@ vec3 displace(vec3 pos, float seed, vec4 w) {
   float radial = length(pos) * tighten * breathe * audioSwell * mix(1.0, listeningPulse, w.y);
   vec3 displaced = dir * (radial + ripple);
 
-  // The liquid slosh: coherent, unhurried, a little faster while thinking;
-  // speech energy stirs it harder.
-  float stir = 0.10 * (0.85 + 0.5 * w.z + 0.6 * uAudio + 0.4 * uAudioMid);
-  displaced += liquidFlow(pos, timeScale) * stir;
+  // Two-material design (operator vision 2026-07-06): the INTERIOR is the
+  // GIF's liquid — it sloshes and shears hard; the SHELL is the Jarvis2
+  // crystal — near-rigid, so the constellation lattice keeps its shape.
+  float interiorness = 1.0 - smoothstep(0.80, 0.92, length(pos));
 
-  // Differential circulation (GIF frame study 2026-07-06): the reference's
-  // material TRAVELS — inner latitudes slide past outer ones, so filaments
-  // shear and clumps migrate instead of swaying in place. Density waves stay
-  // in unrotated space, so material visibly flows through them.
-  float circ = uTime * (0.04 + 0.10 * (1.0 - abs(dir.y))) * (1.0 + 0.8 * uAudio);
-  float cs = cos(circ);
-  float sn = sin(circ);
+  // The liquid slosh: coherent, unhurried, a little faster while thinking;
+  // speech energy stirs it harder. Liquid inside, crystal outside.
+  float stir = 0.10 * (0.85 + 0.5 * w.z + 0.6 * uAudio + 0.4 * uAudioMid);
+  displaced += liquidFlow(pos, timeScale) * stir * mix(0.45, 1.6, interiorness);
+
+  // Differential shear, BOUNDED: an earlier accumulating version wound the
+  // lattice links around the sphere until the web smeared into streaks.
+  // Oscillating shear gives the same inner-slides-past-outer liquid reading
+  // but always returns home; net rotation stays rigid (points.rotation.y).
+  float shear = (0.55 + 0.9 * uAudio)
+    * sin(uTime * 0.22 + length(pos) * 2.0)
+    * (1.0 - abs(dir.y))
+    * mix(0.15, 1.0, interiorness);
+  float cs = cos(shear);
+  float sn = sin(shear);
   displaced = vec3(
     displaced.x * cs - displaced.z * sn,
     displaced.y,
@@ -256,7 +264,8 @@ void main() {
   // The neural web: the defining layer (+10% operator pass 2026-07-06) —
   // clearly present at rest, luminous when spoken to, pulsing with the
   // liquid density waves like signal running down the pathways.
-  float alpha = (0.21 + 0.09 * wListening) * shimmer * (1.0 + 2.0 * uAudioHigh + 0.9 * uAudio);
+  // Idle now carries voice-mode presence (operator: Jarvis2 at rest too).
+  float alpha = (0.30 + 0.06 * wListening) * shimmer * (1.0 + 1.6 * uAudioHigh + 0.7 * uAudio);
   alpha *= (0.65 + 0.55 * vWave);
   vec3 color = mix(uAccent, vec3(1.0), 0.12 + 0.25 * uAudioHigh);
   gl_FragColor = vec4(color, clamp(alpha, 0.0, 0.6));
