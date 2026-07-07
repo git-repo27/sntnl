@@ -21,6 +21,7 @@ const refs = {
   marketSymbols: document.getElementById('term-market-symbols'),
   marketChart: document.getElementById('term-market-chart'),
   status: document.getElementById('term-socket-status'),
+  sessionEnd: document.getElementById('term-session-end'),
   readoutButton: document.getElementById('term-view-readout'),
   terminalButton: document.getElementById('term-view-terminal'),
   marketButton: document.getElementById('term-view-market'),
@@ -559,9 +560,19 @@ function initTerminalDock() {
       if (isDockOpen()) {
         setView(state.view === 'market' ? 'market' : 'terminal');
       } else {
-        closeSocket();
+        // Minimize, not close (operator 2026-07-07): the shell session and
+        // socket stay alive while the dock is collapsed — reopening resumes
+        // exactly where you left it. END (#term-session-end) is the only
+        // control that terminates the session.
+        stopMarketRefresh();
       }
     });
+  });
+
+  refs.sessionEnd?.addEventListener('click', () => {
+    closeSocket();
+    if (state.terminal) state.terminal.writeln('\r\n[session ended]');
+    setStatus('ENDED', 'is-disconnected');
   });
 
   const themeObserver = new MutationObserver(applyTheme);

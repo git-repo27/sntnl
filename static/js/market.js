@@ -694,6 +694,8 @@ function toggleMarket() {
 
 function wireEvents() {
   refs.railMarket?.addEventListener('click', toggleMarket);
+  // Tools sidebar entry (operator 2026-07-07): same open path as the rail.
+  document.getElementById('tool-market-btn')?.addEventListener('click', openMarket);
   refs.closeMarketModal?.addEventListener('click', closeMarket);
   refs.marketChartViewCanvas?.addEventListener('click', () => setMarketChartView('canvas'));
   refs.marketChartViewTerminal?.addEventListener('click', () => setMarketChartView('terminal'));

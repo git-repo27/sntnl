@@ -81,6 +81,8 @@ async function runFeatureAction(action, button) {
 
 function wireEvents() {
   refs.rail?.addEventListener('click', toggleFeatures);
+  // Tools sidebar entry (operator 2026-07-07): same open path as the rail.
+  document.getElementById('tool-features-btn')?.addEventListener('click', toggleFeatures);
   refs.close?.addEventListener('click', closeFeatures);
   refs.entries.forEach((entry) => {
     entry.addEventListener('click', () => {

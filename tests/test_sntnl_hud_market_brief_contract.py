@@ -126,3 +126,18 @@ def test_term_dock_is_resizable_with_persisted_height():
 
     css = (_REPO / "static" / "sntnl" / "sntnl.css").read_text(encoding="utf-8")
     assert "var(--term-dock-height, clamp(196px, 34vh, 360px))" in css
+
+
+def test_term_dock_collapse_minimizes_and_end_kills_session():
+    # Operator 2026-07-07: collapsing the dock must NOT end the shell —
+    # only the explicit END control closes the socket.
+    html = _src(_HTML)
+    assert 'id="term-session-end"' in html
+
+    src = _src(_TERM_JS)
+    toggle_idx = src.index("refs.toggle.addEventListener('click'")
+    end_idx = src.index("refs.sessionEnd?.addEventListener('click'")
+    toggle_block = src[toggle_idx:end_idx]
+    assert "closeSocket()" not in toggle_block
+    end_block = src[end_idx:end_idx + 300]
+    assert "closeSocket();" in end_block

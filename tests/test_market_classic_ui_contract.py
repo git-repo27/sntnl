@@ -123,3 +123,13 @@ def test_features_hub_reuses_existing_module_actions():
     assert "window.location.assign('/')" in src
     assert "fetch(" not in src
     assert "/api/briefing/run" not in src
+
+
+def test_new_features_have_tools_sidebar_entries():
+    html = (_REPO / "static" / "index.html").read_text(encoding="utf-8")
+    assert 'id="tool-market-btn"' in html
+    assert 'id="tool-features-btn"' in html
+    market_js = (_REPO / "static" / "js" / "market.js").read_text(encoding="utf-8")
+    assert "document.getElementById('tool-market-btn')?.addEventListener('click', openMarket);" in market_js
+    features_js = (_REPO / "static" / "js" / "features.js").read_text(encoding="utf-8")
+    assert "document.getElementById('tool-features-btn')?.addEventListener('click', toggleFeatures);" in features_js

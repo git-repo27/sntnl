@@ -2200,3 +2200,7 @@ body.is-dock-resizing { user-select: none; cursor: ns-resize; }
 .brief-watch-input::placeholder { color: var(--text-dim, #746a55); }
 .is-watch-editing .brief-watch-symbol { border-color: var(--danger, #ff6d57); }
 .is-watch-editing .brief-watch-symbol::before { content: '× '; color: var(--danger, #ff6d57); }
+
+/* Session END control (operator 2026-07-07): collapse = minimize; END kills */
+.term-session-end { margin-left: 8px; }
+.term-session-end:hover { border-color: var(--danger, #ff6d57); color: var(--danger, #ff6d57); }
