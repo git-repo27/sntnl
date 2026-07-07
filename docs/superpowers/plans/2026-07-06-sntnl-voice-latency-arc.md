@@ -372,6 +372,20 @@ ports — the 4070 server binds **17011** (never appears on the ThinkPad, so
 never mirrored), the tunnel publishes it as **17010** on the ThinkPad
 (`-R 17010:127.0.0.1:17011`); app default stt_remote_url stays 17010.
 Cursor may mirror ThinkPad:17010 freely — nothing on the 4070 uses it.
+EPILOGUE: asymmetric ports alone did NOT suffice — Cursor's hybrid
+auto-forward source scans terminal output for `127.0.0.1:<port>` strings, so
+it forwarded 17011 minutes after it first appeared in session output. Final
+resolution: operator added `remote.portsAttributes` onAutoForward:ignore
+rules for 7010 + **17010-17019 (now the reserved sntnl tunnel range, see
+deploy/stt-4070/README.md)** and quit/reopened Cursor to release the live
+forwards. Auto-forwarding itself stays ON for the operator's other work.
+
+**LIVE END-TO-END VERIFIED 2026-07-06 (from the ThinkPad, through the
+tunnel): health `{"model":"large-v3","device":"cuda","loaded":true}`; real
+transcription of the 11 s jfk clip = 771 ms wall / 696.5 ms GPU inference.**
+(Baseline being replaced: ~7 s for a 4 s clip on ThinkPad CPU.) Remaining
+operator taste checks: HUD utterance showing `· 4070` + streaming partials,
+then tunnel-stop → `· local` fallback proof.
 
 ## Self-review notes
 
