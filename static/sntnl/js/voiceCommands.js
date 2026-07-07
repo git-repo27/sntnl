@@ -1,3 +1,5 @@
+import { runVoiceSearch } from './brainSearch.js';
+
 function normalize(text) {
   return String(text || '')
     .toLowerCase()
@@ -61,11 +63,34 @@ function themeClassic() {
 }
 
 const BRIEF_URL = '/api/sntnl/brief/run';
+const RESEARCH_URL = '/api/research/start';
 
 function runMarketBrief() {
   // Deterministic server-side brief → note in the Second Brain trail.
   // Fire-and-forget: the trail refresh shows the result on its next poll.
   fetch(BRIEF_URL, { method: 'POST', credentials: 'same-origin' }).catch(() => {});
+}
+
+export async function runDeepResearch(topic) {
+  const query = String(topic || '').trim();
+  try {
+    const response = await fetch(RESEARCH_URL, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query })
+    });
+    if (response.ok) {
+      return { ok: true, label: 'DEEP RESEARCH', ack: 'research started' };
+    }
+  } catch (_) {}
+  return { ok: false, label: 'NO MODEL CONNECTED', ack: 'no model connected' };
+}
+
+export async function runBrainVoiceSearch(capture) {
+  const query = String(capture || '').trim();
+  runVoiceSearch(query);
+  return { ok: true, label: 'SEARCH BRAIN', ack: 'searching' };
 }
 
 export const COMMANDS = [
@@ -79,6 +104,11 @@ export const COMMANDS = [
   { phrase: 'market brief', label: 'MARKET BRIEF', run: runMarketBrief }
 ];
 
+export const PREFIX_COMMANDS = [
+  { prefix: 'deep research', label: 'DEEP RESEARCH', run: runDeepResearch },
+  { prefix: 'search brain', label: 'SEARCH BRAIN', run: runBrainVoiceSearch }
+];
+
 export function matchVoiceCommand(transcript) {
   const spoken = normalize(transcript);
   if (!spoken) return null;
@@ -90,9 +120,17 @@ export function matchVoiceCommand(transcript) {
       best = command;
     }
   }
-  return best;
+  if (best) return { command: best, capture: null };
+  for (const command of [...PREFIX_COMMANDS].sort((a, b) => b.prefix.length - a.prefix.length)) {
+    if (spoken.startsWith(command.prefix + ' ')) {
+      const capture = spoken.slice(command.prefix.length + 1).trim();
+      if (capture) return { command, capture };
+    }
+  }
+  return null;
 }
 
-export function executeVoiceCommand(command) {
-  if (command?.run) command.run();
+export function executeVoiceCommand(match) {
+  if (!match?.command?.run) return null;
+  return match.command.run(match.capture);
 }

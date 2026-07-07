@@ -61,6 +61,14 @@ async function runSearch(query) {
   }
 }
 
+export function runVoiceSearch(query) {
+  const clean = String(query || '').trim();
+  if (refs.input) refs.input.value = clean;
+  window.clearTimeout(debounceTimer);
+  debounceTimer = null;
+  return runSearch(clean);
+}
+
 function restoreTrail() {
   activeQuery = '';
   renderVaultTrail();

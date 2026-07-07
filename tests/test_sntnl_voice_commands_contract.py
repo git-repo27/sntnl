@@ -73,7 +73,7 @@ def test_voice_js_consults_command_matcher_before_intent_match():
     assert command_idx < intent_idx
     command_block = src[command_idx:intent_idx]
     assert "executeVoiceCommand(voiceCommand);" in command_block
-    assert "showCommandResult(voiceCommand);" in command_block
+    assert "showCommandResult(voiceCommand.command, voiceCommand.capture);" in command_block
     assert re.search(r"if \(voiceCommand\) \{[\s\S]+return;[\s\S]+\}", command_block)
 
 
@@ -164,7 +164,7 @@ def test_voice_js_fetches_and_plays_short_tts_acks_after_command_and_dictation()
     assert "speakAck('captured');" in dictation_block
 
     command_block = src[src.index("const voiceCommand = matchVoiceCommand"):]
-    assert "speakAck(ackPhraseForCommand(voiceCommand));" in command_block
+    assert "speakAck(ackPhraseForCommand(voiceCommand.command));" in command_block
 
 
 def test_voice_js_renders_transcription_latency_from_client_fetch_timing():
@@ -277,11 +277,13 @@ def test_voice_js_streaming_final_await_has_watchdog_timeout():
 
 def test_voice_command_module_does_not_call_chat_or_llm_paths():
     # Amended with the "market brief" command (feature 2): commands stay off
-    # every chat/LLM path, but exactly one deterministic loopback POST — the
-    # brief route — is sanctioned. Any second fetch target must fail here.
+    # every chat/LLM path, but deterministic loopback POSTs for the brief and
+    # research routes are sanctioned. Any other fetch target must fail here.
     src = _src(_VOICE_COMMANDS_JS)
-    assert src.count("fetch(") == 1
+    assert src.count("fetch(") == 2
     assert src.count("fetch(BRIEF_URL") == 1
+    assert src.count("fetch(RESEARCH_URL") == 1
+    assert "const RESEARCH_URL = '/api/research/start';" in src
     assert "/api/chat" not in src
     assert "/api/chat_stream" not in src
     assert "llm" not in src.lower()

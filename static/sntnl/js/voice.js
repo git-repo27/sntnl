@@ -414,10 +414,11 @@ function showResult(transcript, matchedButton) {
   if (!matchedButton) resetSoon();
 }
 
-function showCommandResult(command) {
+function showCommandResult(command, capture = null) {
   if (!refs.result || !refs.resultText || !refs.resultAction) return;
   clearResetTimer();
-  refs.resultText.textContent = `⌁ ${command.label}`;
+  const suffix = capture ? ` · ${capture}` : '';
+  refs.resultText.textContent = `⌁ ${command.label}${suffix}`;
   state.matchedButton = null;
   refs.resultAction.textContent = '';
   refs.resultAction.hidden = true;
@@ -512,6 +513,23 @@ function confirmMatched() {
   setVoiceStatus('DISPATCHED');
   resetSoon();
   button.click();
+}
+
+function handleCommandRunResult(commandResult, voiceCommand) {
+  if (!voiceCommand.capture) return;
+  Promise.resolve(commandResult)
+    .then((result) => {
+      if (result?.ok === false && result.label) {
+        setVoiceStatus(result.label);
+        showCommandResult({ label: result.label });
+      }
+      if (result?.ack) speakAck(result.ack);
+    })
+    .catch(() => {
+      setVoiceStatus('NO MODEL CONNECTED');
+      showCommandResult({ label: 'NO MODEL CONNECTED' });
+      speakAck('no model connected');
+    });
 }
 
 function stopTracks() {
@@ -632,11 +650,15 @@ async function handleTranscriptionPayload(payload, transcribeStartedAt, latencyM
   }
   const voiceCommand = matchVoiceCommand(transcript);
   if (voiceCommand) {
-    executeVoiceCommand(voiceCommand);
+    const commandResult = executeVoiceCommand(voiceCommand);
     setVoiceStatusWithLatency('COMMAND', latencyMs, payload.engine);
     flashCoreExecuting();
-    showCommandResult(voiceCommand);
-    speakAck(ackPhraseForCommand(voiceCommand));
+    showCommandResult(voiceCommand.command, voiceCommand.capture);
+    if (voiceCommand.capture) {
+      handleCommandRunResult(commandResult, voiceCommand);
+    } else {
+      speakAck(ackPhraseForCommand(voiceCommand.command));
+    }
     return;
   }
   setVoiceStatusWithLatency('HEARD', latencyMs, payload.engine);
