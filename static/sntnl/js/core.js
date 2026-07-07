@@ -20,6 +20,9 @@ const STATES = Object.freeze({
 });
 
 const TRANSITION_MS = 800;
+// Coming home is an exhale, not a snap (operator: "relax out"): releases
+// back to idle take three times as long as the crisp gather-in.
+const RELAX_MS = 2400;
 const EXECUTE_FLASH_MS = 600;
 const BASE_PARTICLES = 5400;
 const MIN_PARTICLES = 3000;
@@ -702,7 +705,8 @@ function createCore(canvas) {
     transition = {
       from: currentState,
       to: target,
-      start: performance.now()
+      start: performance.now(),
+      duration: target === STATES.idle ? RELAX_MS : TRANSITION_MS
     };
     handle.transitionMeta = transition;
     currentState = target;
@@ -808,7 +812,7 @@ function createCore(canvas) {
 
   const updateStateUniforms = (time) => {
     if (transition) {
-      const delta = (time - transition.start) / TRANSITION_MS;
+      const delta = (time - transition.start) / (transition.duration || TRANSITION_MS);
       const eased = Math.pow(clampTo01(delta), 2.0) * (3.0 - 2.0 * clampTo01(delta));
       material.uniforms.uState.value = transition.from + (transition.to - transition.from) * eased;
       material.uniforms.uStateBlend.value = eased;
@@ -834,6 +838,9 @@ function createCore(canvas) {
     currentBlend = 1;
   };
 
+  let rotAngle = 0;
+  let lastTickTime = null;
+
   const updateCore = (time) => {
     material.uniforms.uTime.value = time * 0.001;
     updateStateUniforms(time);
@@ -850,7 +857,13 @@ function createCore(canvas) {
     smooth(material.uniforms.uAudioMid, audioTargets.mid, 0.55, 0.14);
     smooth(material.uniforms.uAudioHigh, audioTargets.high, 0.65, 0.18);
 
-    points.rotation.y = time * 0.00006 * (1.0 + (material.uniforms.uState.value / 2));
+    // Incremental rotation: the angle only ever advances by speed×dt, so a
+    // state change glides the speed instead of unwinding the absolute angle
+    // (the old time×speed formula corkscrewed on every transition).
+    const dt = lastTickTime === null ? 16 : Math.min(time - lastTickTime, 100);
+    lastTickTime = time;
+    rotAngle += dt * 0.00006 * (1.0 + (material.uniforms.uState.value / 2));
+    points.rotation.y = rotAngle;
     points.rotation.x = Math.sin(time * 0.00003) * 0.2;
 
     material.uniforms.uPulse.value *= 0.9999;
