@@ -954,20 +954,70 @@ function isConfiguredVoiceHotkey(event) {
 // Dictate-into-surface (operator 2026-07-07): Ctrl+hotkey works even where
 // the plain hotkey is locked out (terminal, CODE editor) and routes the raw
 // transcript into the focused surface instead of the command pipeline.
+// Generalized same date: any focused editable (chat boxes, panel inputs,
+// contenteditables) is a dictation target — xterm and CodeMirror keep their
+// dedicated seams because raw insertion would corrupt their internal state.
+const _DICTATION_INPUT_SELECTOR =
+  'input:not([type]), input[type="text"], input[type="search"], ' +
+  'input[type="url"], input[type="email"], input[type="tel"], textarea';
+
+function resolveDictationField(target) {
+  if (!(target instanceof Element)) return null;
+  const field = target.closest(`${_DICTATION_INPUT_SELECTOR}, [contenteditable="true"]`);
+  if (!field) return null;
+  if (field.matches('input, textarea') && (field.disabled || field.readOnly)) return null;
+  return field;
+}
+
 function resolveDictationTarget(target) {
   if (target instanceof Element && target.closest('.term-xterm')) return 'term';
+  if (target instanceof Element && target.closest('.CodeMirror')) return 'code';
+  const field = resolveDictationField(target);
+  if (field) return { kind: 'field', el: field };
   const codePanel = document.getElementById('code-panel');
   if (codePanel && !codePanel.hidden) return 'code';
   if (window.sntnlTerminalDock?.isOpen?.()) return 'term';
   return null;
 }
 
+function insertIntoEditable(el, text) {
+  if (!(el instanceof Element) || !document.contains(el)) return false;
+  if (el.matches('input, textarea')) {
+    if (el.disabled || el.readOnly) return false;
+    el.focus();
+    const start = el.selectionStart ?? el.value.length;
+    const end = el.selectionEnd ?? el.value.length;
+    el.setRangeText(text, start, end, 'end');
+    // Frameworks and listeners key off input events, not value writes.
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    return true;
+  }
+  const host = el.closest('[contenteditable="true"]');
+  if (host) {
+    host.focus();
+    // execCommand preserves the caret and native undo; append is the fallback.
+    if (document.execCommand('insertText', false, text)) return true;
+    host.append(document.createTextNode(text));
+    host.dispatchEvent(new Event('input', { bubbles: true }));
+    return true;
+  }
+  return false;
+}
+
 function deliverDictation(target, transcript) {
-  const delivered = target === 'code'
-    ? Boolean(window.sntnlCode?.insertDictation?.(transcript))
-    : Boolean(window.sntnlTerminalDock?.paste?.(transcript));
+  let delivered = false;
+  let label = '⌁ INSERTED';
+  if (target && target.kind === 'field') {
+    delivered = insertIntoEditable(target.el, transcript);
+  } else if (target === 'code') {
+    delivered = Boolean(window.sntnlCode?.insertDictation?.(transcript));
+    label = '⌁ INSERTED · CODE';
+  } else {
+    delivered = Boolean(window.sntnlTerminalDock?.paste?.(transcript));
+    label = '⌁ INSERTED · TERM';
+  }
   if (delivered) {
-    setVoiceStatus(target === 'code' ? '⌁ INSERTED · CODE' : '⌁ INSERTED · TERM');
+    setVoiceStatus(label);
     flashCoreExecuting();
   } else {
     setVoiceStatus('TARGET UNAVAILABLE');

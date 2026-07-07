@@ -292,6 +292,28 @@ def test_voice_js_stream_connect_watchdog_fails_fast():
     assert "clearStreamConnectTimer();" in open_block
 
 
+def test_dictation_targets_any_focused_editable_with_safe_precedence():
+    # Ctrl+hotkey dictates into whatever editable has focus (chat boxes,
+    # panel inputs, contenteditables). xterm and CodeMirror must keep their
+    # dedicated seams — raw insertion corrupts their internal state — so
+    # their checks come BEFORE the generic field resolution.
+    src = _src(_VOICE_JS)
+    resolve_idx = src.index("function resolveDictationTarget(target)")
+    resolve_block = src[resolve_idx:src.index("function insertIntoEditable")]
+    term_idx = resolve_block.index(".term-xterm")
+    cm_idx = resolve_block.index(".CodeMirror")
+    field_idx = resolve_block.index("resolveDictationField(target)")
+    assert term_idx < cm_idx < field_idx
+    # password fields are never dictation targets
+    assert 'input[type="password"]' not in src
+    assert "input:not([type])" in src
+    # inserted text must fire an input event so listeners react
+    insert_idx = src.index("function insertIntoEditable")
+    insert_block = src[insert_idx:src.index("function deliverDictation")]
+    assert "el.setRangeText(text, start, end, 'end');" in insert_block
+    assert "new Event('input', { bubbles: true })" in insert_block
+
+
 def test_hardcoded_say_commands_skip_the_converse_path():
     # "tell me about yourself" answers from a canned line: no model call, no
     # THINKING state — the reply is shown and spoken straight off the match.
