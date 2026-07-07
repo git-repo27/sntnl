@@ -1071,6 +1071,46 @@ a.trail-row:hover span:not(.trail-kind) {
   white-space: pre;
 }
 
+.term-market-chart .ansi-black { color: #111111; }
+.term-market-chart .ansi-red { color: #d73737; }
+.term-market-chart .ansi-green { color: #00d255; }
+.term-market-chart .ansi-yellow { color: #ffd700; }
+.term-market-chart .ansi-blue { color: #6aa7ff; }
+.term-market-chart .ansi-magenta { color: #d787ff; }
+.term-market-chart .ansi-cyan { color: #67e8f9; }
+.term-market-chart .ansi-white { color: #b9c3b9; }
+.term-market-chart .ansi-bright-black,
+.term-market-chart .ansi-gray { color: #555f55; }
+.term-market-chart .ansi-bright-red,
+.term-market-chart .ansi-rose { color: #ff6969; }
+.term-market-chart .ansi-bright-green,
+.term-market-chart .ansi-lime { color: #82ff82; }
+.term-market-chart .ansi-bright-yellow { color: #ffe66d; }
+.term-market-chart .ansi-bright-blue { color: #93c5fd; }
+.term-market-chart .ansi-bright-magenta { color: #f0abfc; }
+.term-market-chart .ansi-bright-cyan { color: #a5f3fc; }
+.term-market-chart .ansi-bright-white,
+.term-market-chart .ansi-lgray { color: #879187; }
+.term-market-chart .ansi-bg-dark { background: #242824; }
+.term-market-chart .ansi-bg-black { background: #111111; }
+.term-market-chart .ansi-bg-red { background: #5a1f1f; }
+.term-market-chart .ansi-bg-green { background: #114025; }
+.term-market-chart .ansi-bg-yellow { background: #4d4112; }
+.term-market-chart .ansi-bg-blue { background: #17365f; }
+.term-market-chart .ansi-bg-magenta { background: #43204f; }
+.term-market-chart .ansi-bg-cyan { background: #164550; }
+.term-market-chart .ansi-bg-white { background: #d0d5d0; }
+.term-market-chart .ansi-bg-bright-black { background: #333933; }
+.term-market-chart .ansi-bg-bright-red { background: #7a2727; }
+.term-market-chart .ansi-bg-bright-green { background: #166534; }
+.term-market-chart .ansi-bg-bright-yellow { background: #735f16; }
+.term-market-chart .ansi-bg-bright-blue { background: #1d4f8f; }
+.term-market-chart .ansi-bg-bright-magenta { background: #6b277d; }
+.term-market-chart .ansi-bg-bright-cyan { background: #176b78; }
+.term-market-chart .ansi-bg-bright-white { background: #eef2ee; }
+.term-market-chart .ansi-bold { font-weight: 800; }
+.term-market-chart .ansi-dim { opacity: 0.65; }
+
 .brief-dock {
   position: absolute;
   inset: 92px 18px auto;
@@ -1752,3 +1792,20 @@ a.trail-row:hover span:not(.trail-kind) {
 @media (max-height: 900px) {
   body { zoom: 0.7; }
 }
+
+/* Brief-dock watchlist editing (operator 2026-07-07): add input + remove mode */
+.brief-watch-input {
+  width: 132px;
+  height: 24px;
+  padding: 0 8px;
+  font: 10px var(--font-mono, monospace);
+  letter-spacing: 0.08em;
+  color: var(--text, #e9dcc0);
+  background: rgba(0, 0, 0, 0.4);
+  border: 1px solid var(--border, rgba(233, 220, 192, 0.18));
+  border-radius: 4px;
+  text-transform: uppercase;
+}
+.brief-watch-input::placeholder { color: var(--text-dim, #746a55); }
+.is-watch-editing .brief-watch-symbol { border-color: var(--danger, #ff6d57); }
+.is-watch-editing .brief-watch-symbol::before { content: '× '; color: var(--danger, #ff6d57); }

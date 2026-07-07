@@ -19,6 +19,8 @@ const refs = {
   close: document.getElementById('brief-dock-close'),
   created: document.getElementById('brief-dock-created'),
   watchlist: document.getElementById('brief-dock-watchlist'),
+  watchInput: document.getElementById('brief-watch-input'),
+  watchEdit: document.getElementById('brief-watch-edit'),
   body: document.getElementById('brief-dock-body')
 };
 
@@ -27,6 +29,7 @@ const state = {
   hasBrief: false,
   running: false,
   lastRunClickAt: 0,
+  watchEditing: false,
   statusTimer: 0,
   ageTimer: 0,
   watchlist: []
@@ -291,7 +294,13 @@ function renderWatchlistStrip(quotes) {
     chart.textContent = 'chart';
 
     button.append(sym, price, delta, chart);
-    button.addEventListener('click', () => openSymbolChart(symbol));
+    button.addEventListener('click', () => {
+      if (state.watchEditing) {
+        removeWatchSymbol(symbol);
+      } else {
+        openSymbolChart(symbol);
+      }
+    });
     fragment.appendChild(button);
   });
   if (!fragment.childNodes.length) {
@@ -441,10 +450,88 @@ window.sntnlBriefDock = {
   refresh: refreshBrief
 };
 
+// At-a-glance watchlist management (operator 2026-07-07): EDIT toggles an
+// add-symbol input and turns strip chips into one-click removals. Adds are
+// probed against the quotes provider before the list is saved.
+const WATCH_SYMBOL_RE = /^[A-Za-z0-9.^=:-]{1,20}$/;
+
+function setWatchEditing(on) {
+  state.watchEditing = Boolean(on);
+  if (refs.watchInput) {
+    refs.watchInput.hidden = !state.watchEditing;
+    if (state.watchEditing) refs.watchInput.focus();
+    else refs.watchInput.value = '';
+  }
+  if (refs.watchEdit) refs.watchEdit.textContent = state.watchEditing ? 'DONE' : 'EDIT';
+  refs.dock?.classList.toggle('is-watch-editing', state.watchEditing);
+}
+
+function watchNotice(message) {
+  if (!refs.watchInput) return;
+  refs.watchInput.value = '';
+  const previous = refs.watchInput.placeholder;
+  refs.watchInput.placeholder = message;
+  window.setTimeout(() => { refs.watchInput.placeholder = previous; }, 2200);
+}
+
+async function saveWatchlist(symbols) {
+  const response = await fetch(WATCHLIST_URL, {
+    method: 'PUT',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ symbols })
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  await refreshWatchlistStrip();
+}
+
+async function addWatchSymbol(raw) {
+  const symbol = String(raw || '').trim().toUpperCase();
+  if (!symbol) return;
+  if (!WATCH_SYMBOL_RE.test(symbol)) {
+    watchNotice('INVALID SYMBOL');
+    return;
+  }
+  if (state.watchlist.some((existing) => String(existing).toUpperCase() === symbol)) {
+    watchNotice('ALREADY LISTED');
+    return;
+  }
+  try {
+    const probe = await fetchJson(quotesUrlForSymbols([symbol]));
+    const quote = Array.isArray(probe.quotes) ? probe.quotes[0] : null;
+    if (!quote || quote.error) {
+      watchNotice('SYMBOL NOT FOUND');
+      return;
+    }
+    await saveWatchlist([...state.watchlist, symbol]);
+  } catch (_) {
+    watchNotice('ADD FAILED');
+  }
+}
+
+async function removeWatchSymbol(symbol) {
+  try {
+    await saveWatchlist(state.watchlist.filter(
+      (existing) => String(existing).toUpperCase() !== String(symbol).toUpperCase()
+    ));
+  } catch (_) {
+    watchNotice('REMOVE FAILED');
+  }
+}
+
 function initBrief() {
   if (!refs.card) return;
   refs.card.addEventListener('click', onCardClick);
   refs.close?.addEventListener('click', closeBriefDock);
+  refs.watchEdit?.addEventListener('click', () => setWatchEditing(!state.watchEditing));
+  refs.watchInput?.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      addWatchSymbol(refs.watchInput.value);
+    } else if (event.key === 'Escape') {
+      setWatchEditing(false);
+    }
+  });
   updateCardFromLatest();
   refreshBrief();
   startAgeRefresh();
