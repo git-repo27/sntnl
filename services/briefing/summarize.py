@@ -46,8 +46,9 @@ def build_reduce_prompt(
 ) -> str:
     rows = []
     for article in compressed_articles:
+        published = str(article.get("published", ""))[:10]
         rows.append(
-            f'<article id="{xml_escape(article.get("id", ""))}">\n'
+            f'<article id="{xml_escape(article.get("id", ""))}" published="{xml_escape(published)}">\n'
             f"  <summary>{xml_escape(scrub_prompt_injection(article.get('summary', '')))}</summary>\n"
             f"</article>"
         )
@@ -61,7 +62,9 @@ def build_reduce_prompt(
     return (
         f'You are synthesizing the "{category}" section for this intent: {intent}\n'
         "Use only the compressed articles inside <compressed_articles>; ground every claim in those articles.\n"
-        "Preserve dates, numbers, percentages, company names, people, and source disagreements.\n"
+        "Preserve numbers, percentages, company names, people, and source disagreements.\n"
+        "DATES: cite ONLY the published=\"YYYY-MM-DD\" attribute of the article a claim comes from. "
+        "Never use dates mentioned inside summary text and never invent dates.\n"
         "Write no more than 600 words.\n\n"
         "Required structure:\n"
         "KEY NARRATIVE (<=2 paragraphs)\n"
@@ -92,6 +95,7 @@ def _parse_map_output(raw: str, batch: list[dict[str, Any]], category: str) -> l
     fallback = [
         {
             "id": str(article.get("id", "")),
+            "published": str(article.get("published", "")),
             "summary": validate_output_summary_for_category(str(article.get("summary") or article.get("full_text") or "")[:800], category),
         }
         for article in batch
@@ -109,7 +113,11 @@ def _parse_map_output(raw: str, batch: list[dict[str, Any]], category: str) -> l
         text = summaries.get(aid)
         if not isinstance(text, str) or not text.strip():
             text = str(article.get("summary") or article.get("full_text") or "")[:800]
-        rows.append({"id": aid, "summary": validate_output_summary_for_category(text.strip(), category)})
+        rows.append({
+            "id": aid,
+            "published": str(article.get("published", "")),
+            "summary": validate_output_summary_for_category(text.strip(), category),
+        })
     return rows
 
 

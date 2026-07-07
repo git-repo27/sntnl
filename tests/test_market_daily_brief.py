@@ -38,7 +38,7 @@ def test_render_brief_is_deterministic_markdown():
     assert "**Top mover:** QQQ ▼ -2.50%" in text       # biggest absolute move
     assert "- **SPY** 106 · day ▲ +1.92% · 5d ▲ +6.00% · 100% of 5d range" in text
     assert "_Unreachable: KRAKEN:XBTUSD_" in text
-    assert "Deterministic brief" in text
+    assert "Deterministic market data" in text
 
 
 def test_build_daily_brief_survives_provider_failures(monkeypatch):

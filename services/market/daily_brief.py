@@ -83,7 +83,9 @@ def render_brief(rows: List[Dict[str, Any]], errors: List[str], now: Optional[da
         lines.append("")
         lines.append(f"_Unreachable: {', '.join(errors)}_")
     lines.append("")
-    lines.append("_Deterministic brief — run AM REPORT with a plugged model for narrative analysis._")
+    # Caption must read correctly both standalone and as the lead section of
+    # the composed RSS brief (where narrative sections follow it).
+    lines.append("_Deterministic market data — provider numbers, no model._")
     return "\n".join(lines)
 
 
