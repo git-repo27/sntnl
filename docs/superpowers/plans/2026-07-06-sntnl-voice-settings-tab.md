@@ -88,3 +88,25 @@ Files: `static/sntnl/sntnl.html`, new `static/sntnl/js/voiceSettings.js`,
 
 Execution: chunks A ∥ B (disjoint files, contract above is the interface).
 Codex implements; Claude reviews diffs, runs the gate, QA-sweeps, commits.
+
+## Status 2026-07-06 — SHIPPED (chunks A ∥ B by Codex + orb pass by Claude)
+
+- Chunk A @ 81029f7: Voice tab, mic test, device/hotkey/toggle controls.
+  Codex deviation verified TRUE: index.html had NO set-stt markup — the STT
+  settings JS was driving nonexistent elements; the tab resurrects it.
+  **P1 found in review, fixed pre-commit:** voice_* keys missing from
+  stt_service._load_settings whitelist → saved prefs never reached
+  /api/stt/stats; Codex's test had stubbed _load_settings itself and masked
+  it (test now patches the real src.settings.load_settings seam).
+- Chunk B @ <this commit>: VOICE buttons (Audio I/O + CODE headers), HUD
+  popover, applyVoicePrefs live-apply, configured hotkey, toggle mode
+  (VAD auto-stop + 8 s cap retained as runaway guards), deviceId-exact mic
+  with default fallback, hotkey hint line tracks the config.
+- Related, same sitting @ 1f22909: dynamic voice orb (constellation web,
+  luminous heart, 3-band audio; window.sntnlCore harness seam) — visually
+  verified against the operator's Jarvis references via the browser harness
+  (idle + speech screenshots; calibrated after a near-max overexposure pass).
+- QA sweep (combined): P0 none | P1 1 found+fixed (whitelist above) | P2:
+  deviceIds can rotate on permission reset (fallback path covers it);
+  window.sntnlCore is page-global by design (sntnlTheme precedent).
+- Gate: 4803 passed / 4 skipped / 0 failed.
