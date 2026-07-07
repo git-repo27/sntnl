@@ -1,9 +1,12 @@
 import markdownModule from './markdown.js';
 import uiModule from './ui.js';
+import { renderAnsiToDom } from './ansiDom.js';
 
 const MARKET_QUOTES_URL = '/api/market/quotes';
 const WATCHLIST_URL = '/api/market/watchlist';
 const MARKET_CHART_URL = '/api/market/chart';
+const MARKET_TERMINAL_CHART_WIDTH = 120;
+const MARKET_TERMINAL_CHART_HEIGHT = 24;
 const BRIEF_RUN_URL = '/api/briefing/run';
 const BRIEF_STATUS_URL = '/api/briefing/status';
 const BRIEF_LATEST_URL = '/api/briefing/latest';
@@ -19,6 +22,7 @@ const state = {
   openedOnce: false,
   watchlist: [],
   selectedSymbol: '',
+  chartView: 'canvas',
   chartPayload: null,
   pollTimer: 0,
 };
@@ -27,6 +31,10 @@ const refs = {};
 
 function quotesUrlForSymbols(symbols) {
   return `${MARKET_QUOTES_URL}?symbols=${encodeURIComponent(symbols.join(','))}`;
+}
+
+function terminalChartUrlForSymbol(symbol) {
+  return `${MARKET_CHART_URL}/${encodeURIComponent(symbol)}/terminal?range=6mo&interval=1d&width=${MARKET_TERMINAL_CHART_WIDTH}&height=${MARKET_TERMINAL_CHART_HEIGHT}&color=true`;
 }
 
 function bindRefs() {
@@ -42,7 +50,10 @@ function bindRefs() {
     'market-symbol-input',
     'market-chart-title',
     'market-chart-status',
+    'market-chart-view-canvas',
+    'market-chart-view-terminal',
     'market-chart-canvas',
+    'market-terminal-chart',
     'market-brief-run',
     'market-brief-status',
     'market-brief-created',
@@ -61,6 +72,27 @@ function setStatus(el, message, kind = '') {
   el.textContent = message || '';
   if (kind) el.dataset.state = kind;
   else delete el.dataset.state;
+}
+
+function syncChartViewControls() {
+  const isTerminal = state.chartView === 'terminal';
+  refs.marketChartCanvas?.toggleAttribute('hidden', isTerminal);
+  refs.marketTerminalChart?.toggleAttribute('hidden', !isTerminal);
+  refs.marketChartViewCanvas?.classList.toggle('active', !isTerminal);
+  refs.marketChartViewTerminal?.classList.toggle('active', isTerminal);
+  refs.marketChartViewCanvas?.setAttribute('aria-selected', isTerminal ? 'false' : 'true');
+  refs.marketChartViewTerminal?.setAttribute('aria-selected', isTerminal ? 'true' : 'false');
+}
+
+export function setMarketChartView(view) {
+  state.chartView = view === 'terminal' ? 'terminal' : 'canvas';
+  syncChartViewControls();
+  if (state.chartView === 'canvas' && state.chartPayload) {
+    drawChart(state.chartPayload);
+  }
+  if (state.chartView === 'terminal' && state.selectedSymbol) {
+    loadTerminalChart(state.selectedSymbol);
+  }
 }
 
 function showToast(message) {
@@ -413,10 +445,11 @@ function drawChart(payload) {
 
   const candleW = Math.max(2, Math.min(9, plotW / Math.max(1, bars.length) * 0.52));
   if (bars.length <= 140) {
+    const MARKET_CANDLE_UP_COLOR = cssVar('--green', '#50fa7b');
+    const MARKET_CANDLE_DOWN_COLOR = cssVar('--red', '#e06c75');
     bars.forEach((bar, index) => {
       const xx = x(index);
-      const up = bar.c >= bar.o;
-      ctx.strokeStyle = up ? cssVar('--green', '#4ade80') : cssVar('--red', '#ef4444');
+      ctx.strokeStyle = bar.c >= bar.o ? MARKET_CANDLE_UP_COLOR : MARKET_CANDLE_DOWN_COLOR;
       ctx.fillStyle = ctx.strokeStyle;
       ctx.beginPath();
       ctx.moveTo(xx, y(bar.h));
@@ -450,6 +483,22 @@ function drawChart(payload) {
   }
 }
 
+async function loadTerminalChart(symbol) {
+  if (!symbol || !refs.marketTerminalChart) return;
+  refs.marketTerminalChart.textContent = `LOADING ${symbol}`;
+  try {
+    const payload = await fetchJson(terminalChartUrlForSymbol(symbol));
+    const text = typeof payload === 'string'
+      ? payload
+      : typeof payload?.text === 'string'
+        ? payload.text
+        : 'NO CHART DATA';
+    renderAnsiToDom(refs.marketTerminalChart, text);
+  } catch (err) {
+    refs.marketTerminalChart.textContent = err.message || 'Failed to load terminal chart';
+  }
+}
+
 async function loadChart(symbol) {
   if (!symbol) return;
   state.selectedSymbol = symbol;
@@ -460,6 +509,7 @@ async function loadChart(symbol) {
     const payload = await fetchJson(`${MARKET_CHART_URL}/${encodeURIComponent(symbol)}?range=6mo&interval=1d`);
     state.chartPayload = payload;
     drawChart(payload);
+    if (state.chartView === 'terminal') loadTerminalChart(state.selectedSymbol);
     setStatus(refs.marketChartStatus, '');
   } catch (err) {
     setStatus(refs.marketChartStatus, err.message || 'Failed to load chart', 'error');
@@ -591,7 +641,7 @@ async function pollBriefingStatus() {
   }
 }
 
-async function runBriefing() {
+export async function runBriefing() {
   if (refs.marketBriefRun) refs.marketBriefRun.disabled = true;
   setStatus(refs.marketBriefStatus, 'Starting...');
   try {
@@ -618,7 +668,7 @@ async function refreshBriefing() {
   } catch (_) {}
 }
 
-function openMarket() {
+export function openMarket() {
   if (!refs.marketModal) return;
   refs.marketModal.classList.remove('hidden');
   refs.railMarket?.classList.add('active');
@@ -645,6 +695,8 @@ function toggleMarket() {
 function wireEvents() {
   refs.railMarket?.addEventListener('click', toggleMarket);
   refs.closeMarketModal?.addEventListener('click', closeMarket);
+  refs.marketChartViewCanvas?.addEventListener('click', () => setMarketChartView('canvas'));
+  refs.marketChartViewTerminal?.addEventListener('click', () => setMarketChartView('terminal'));
   refs.marketAddForm?.addEventListener('submit', addSymbol);
   refs.marketConfigSave?.addEventListener('click', saveConfig);
   refs.marketBriefRun?.addEventListener('click', runBriefing);
@@ -664,6 +716,7 @@ function init() {
   bindRefs();
   if (!refs.marketModal || !refs.railMarket) return;
   state.initialized = true;
+  syncChartViewControls();
   wireEvents();
 }
 
@@ -673,5 +726,7 @@ else init();
 window.sntnlMarket = {
   open: openMarket,
   close: closeMarket,
+  runBriefing,
+  setChartView: setMarketChartView,
   refresh: () => Promise.all([refreshMarketData(), refreshBriefing()]),
 };

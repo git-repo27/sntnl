@@ -1,5 +1,6 @@
 import { Terminal } from '../../lib/xterm/xterm.mjs';
 import { FitAddon } from '../../lib/xterm/addon-fit.mjs';
+import { renderAnsiToDom } from './ansiDom.js';
 
 const INITIAL_RECONNECT_MS = 1000;
 const MAX_RECONNECT_MS = 8000;
@@ -350,7 +351,7 @@ function normalizeMarketSymbol(symbol) {
 
 function chartUrlForSymbol(symbol) {
   const encoded = encodeURIComponent(normalizeMarketSymbol(symbol));
-  return `${MARKET_CHART_BASE_URL}/${encoded}/terminal?range=6mo&interval=1d&width=120&height=24&color=false`;
+  return `${MARKET_CHART_BASE_URL}/${encoded}/terminal?range=6mo&interval=1d&width=120&height=24&color=true`;
 }
 
 function stopMarketRefresh() {
@@ -423,7 +424,7 @@ async function loadMarketChart() {
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const payload = await response.json();
     const text = typeof payload.text === 'string' ? payload.text : 'NO CHART DATA';
-    refs.marketChart.textContent = text;
+    renderAnsiToDom(refs.marketChart, text);
   } catch (error) {
     refs.marketChart.textContent = `MARKET CHART UNAVAILABLE: ${error.message || 'ERROR'}`;
   }

@@ -690,6 +690,7 @@
     <button class="icon-rail-btn" id="rail-cookbook" title="Cookbook"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" style="opacity:0.7"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></svg></button>
     <button class="icon-rail-btn" id="rail-research" title="Deep Research"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg></button>
     <button class="icon-rail-btn" id="rail-email" title="Email"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg></button>
+    <button class="icon-rail-btn" id="rail-features" title="Features"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg></button>
     <button class="icon-rail-btn" id="rail-gallery" title="Gallery"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg></button>
     <button class="icon-rail-btn" id="rail-archive" title="Library"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><path d="M9 7h6M9 11h4"/></svg></button>
     <button class="icon-rail-btn" id="rail-market" title="Market"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-7"/><path d="M17 7h2v2"/></svg></button>
@@ -1330,6 +1331,45 @@
     </div>
   </div>
 
+  <!-- Features Modal -->
+  <div id="features-modal" class="modal hidden">
+    <div class="modal-content features-modal-content" role="dialog" aria-label="Features" style="width: min(720px, 92vw); background: var(--bg);">
+      <div class="modal-header">
+        <h4 style="margin:0;margin-right:auto"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:6px"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>Features</h4>
+        <button class="close-btn" id="close-features-modal" aria-label="Close features">✖</button>
+      </div>
+      <div class="modal-body features-body">
+        <div class="features-grid" aria-label="Feature launchers">
+          <button type="button" class="features-entry" data-feature-action="market">
+            <span class="features-glyph" aria-hidden="true">MKT</span>
+            <span class="features-copy"><strong>MARKET</strong><span>Open quotes, watchlist, charts, and briefings.</span></span>
+          </button>
+          <button type="button" class="features-entry" data-feature-action="brief">
+            <span class="features-glyph" aria-hidden="true">BRF</span>
+            <span class="features-copy"><strong>RUN MARKET BRIEF</strong><span>Start the existing market briefing flow.</span></span>
+          </button>
+          <button type="button" class="features-entry" data-feature-action="cookbook">
+            <span class="features-glyph" aria-hidden="true">CBK</span>
+            <span class="features-copy"><strong>COOKBOOK</strong><span>Launch model recipes, downloads, and serve tasks.</span></span>
+          </button>
+          <button type="button" class="features-entry" data-feature-action="voice-settings">
+            <span class="features-glyph" aria-hidden="true">VOX</span>
+            <span class="features-copy"><strong>VOICE SETTINGS</strong><span>Open the voice input and STT settings tab.</span></span>
+          </button>
+          <button type="button" class="features-entry" data-feature-action="hud">
+            <span class="features-glyph" aria-hidden="true">HUD</span>
+            <span class="features-copy"><strong>S.N.T.N.L HUD</strong><span>Go to the HUD surface.</span></span>
+          </button>
+          <button type="button" class="features-entry" data-feature-action="terminal-charts">
+            <span class="features-glyph" aria-hidden="true">TUI</span>
+            <span class="features-copy"><strong>TERMINAL CHARTS</strong><span>Open Market with the terminal chart view selected.</span></span>
+          </button>
+        </div>
+        <div class="features-status" id="features-status" role="status" aria-live="polite"></div>
+      </div>
+    </div>
+  </div>
+
 
   <!-- Cookbook Modal -->
   <div id="cookbook-modal" class="modal hidden">
@@ -1374,9 +1414,18 @@
           <section class="market-section market-chart-section">
             <div class="market-section-head">
               <h5>CHART <span id="market-chart-title">Select a symbol</span></h5>
-              <span class="market-status" id="market-chart-status"></span>
+              <div class="market-chart-head-actions">
+                <div class="market-chart-toggle" role="tablist" aria-label="Chart view">
+                  <button type="button" id="market-chart-view-canvas" class="active" data-market-chart-view="canvas" aria-selected="true">CANVAS</button>
+                  <button type="button" id="market-chart-view-terminal" data-market-chart-view="terminal" aria-selected="false">TERMINAL</button>
+                </div>
+                <span class="market-status" id="market-chart-status"></span>
+              </div>
             </div>
-            <canvas id="market-chart-canvas" class="market-chart-canvas" width="720" height="280"></canvas>
+            <div class="market-chart-frame">
+              <canvas id="market-chart-canvas" class="market-chart-canvas" width="720" height="280"></canvas>
+              <pre id="market-terminal-chart" class="market-term-chart" hidden></pre>
+            </div>
           </section>
         </div>
 
@@ -2650,6 +2699,7 @@
 <script type="module" src="/static/js/sntnlCorner.js"></script>
 <script type="module" src="/static/js/censor.js"></script>
 <script type="module" src="/static/js/settings.js"></script>
+<script type="module" src="/static/js/features.js"></script>
 <script type="module" src="/static/js/admin.js"></script>
 <script type="module" src="/static/js/assistant.js"></script>
 <script type="module" src="/static/app.js?v=20260630mdfontsize"></script>  <!-- app.js must be LAST -->

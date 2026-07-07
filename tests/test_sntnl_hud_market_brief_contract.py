@@ -90,9 +90,10 @@ def test_brief_module_renders_untrusted_markdown_without_raw_html():
     assert "window.sntnlMarketPane?.show?.(symbol)" in src
 
 
-def test_term_js_market_view_text_chart_and_timer_contract():
+def test_term_js_market_view_colored_chart_and_timer_contract():
     src = _src(_TERM_JS)
 
+    assert "import { renderAnsiToDom } from './ansiDom.js';" in src
     assert "marketButton: document.getElementById('term-view-market')" in src
     assert "marketPane: document.getElementById('term-market')" in src
     assert "marketChart: document.getElementById('term-market-chart')" in src
@@ -101,5 +102,6 @@ def test_term_js_market_view_text_chart_and_timer_contract():
     assert "refs.marketButton?.classList.toggle('is-active', state.view === 'market');" in src
     assert "window.clearInterval(state.marketRefreshTimer);" in src
     assert "fetch(chartUrlForSymbol(state.marketSymbol)" in src
-    assert "refs.marketChart.textContent = text;" in src
+    assert "color=true" in src
+    assert "renderAnsiToDom(refs.marketChart, text);" in src
     assert "window.sntnlMarketPane = { show: showMarketPane };" in src
