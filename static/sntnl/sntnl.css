@@ -816,8 +816,11 @@ a.trail-row:hover span:not(.trail-kind) {
   z-index: 5;
   border: 1px solid var(--border);
   border-radius: var(--panel-radius);
-  background: var(--shade-deep);
-  backdrop-filter: blur(10px);
+  /* Closed = glass: the orb shows through instead of a black slab floating
+     on the field (operator 2026-07-06). Opening restores the solid shade
+     for terminal readability. */
+  background: var(--shade-weak);
+  backdrop-filter: blur(4px);
   transition: border-color 180ms ease, background-color 180ms ease;
 }
 
