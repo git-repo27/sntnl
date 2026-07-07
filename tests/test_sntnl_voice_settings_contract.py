@@ -5,6 +5,7 @@ from pathlib import Path
 
 _REPO = Path(__file__).resolve().parent.parent
 _HTML = _REPO / "static" / "sntnl" / "sntnl.html"
+_VOICE_CORE_JS = _REPO / "static" / "shared" / "voiceCore.js"
 _VOICE_JS = _REPO / "static" / "sntnl" / "js" / "voice.js"
 _VOICE_SETTINGS_JS = _REPO / "static" / "sntnl" / "js" / "voiceSettings.js"
 
@@ -91,27 +92,29 @@ def test_voice_settings_buttons_call_voice_settings_open():
 
 
 def test_voice_js_exports_applies_defaults_and_consumes_stats_prefs():
-    src = _src(_VOICE_JS)
+    voice = _src(_VOICE_JS)
+    core = _src(_VOICE_CORE_JS)
 
-    assert "const DEFAULT_VOICE_HOTKEY = 'Space';" in src
-    assert "const voicePrefs = {" in src
-    assert "hotkey: DEFAULT_VOICE_HOTKEY" in src
-    assert "toggle: false" in src
-    assert "deviceId: ''" in src
-    assert "export function applyVoicePrefs({ hotkey, toggle, deviceId } = {})" in src
-    assert "voicePrefs.hotkey = normalizedHotkey || DEFAULT_VOICE_HOTKEY;" in src
-    assert "voicePrefs.toggle = Boolean(toggle);" in src
-    assert "voicePrefs.deviceId = String(deviceId || '');" in src
-    assert "applyVoicePrefs({" in src[src.index("const stats = response.ok ? await response.json() : {};") :]
-    assert "hotkey: stats.voice_hotkey" in src
-    assert "toggle: stats.voice_hotkey_toggle" in src
-    assert "deviceId: stats.voice_input_device" in src
+    assert "const DEFAULT_VOICE_HOTKEY = 'Space';" in core
+    assert "const voicePrefs = {" in core
+    assert "hotkey: DEFAULT_VOICE_HOTKEY" in core
+    assert "toggle: false" in core
+    assert "deviceId: ''" in core
+    assert "export function applyVoicePrefs({ hotkey, toggle, deviceId } = {})" in voice
+    assert "voiceCore?.applyVoicePrefs({ hotkey, toggle, deviceId });" in voice
+    assert "voicePrefs.hotkey = normalizedHotkey || DEFAULT_VOICE_HOTKEY;" in core
+    assert "voicePrefs.toggle = Boolean(toggle);" in core
+    assert "voicePrefs.deviceId = String(deviceId || '');" in core
+    assert "applyVoicePrefs({" in core[core.index("const stats = response.ok ? await response.json() : {};") :]
+    assert "hotkey: stats.voice_hotkey" in core
+    assert "toggle: stats.voice_hotkey_toggle" in core
+    assert "deviceId: stats.voice_input_device" in core
 
 
 def test_voice_js_uses_configured_hotkey_without_changing_default_hold_and_tap_flow():
-    src = _src(_VOICE_JS)
+    src = _src(_VOICE_CORE_JS)
     keydown = src[src.index("function onKeyDown(event)") : src.index("function onKeyUp(event)")]
-    keyup = src[src.index("function onKeyUp(event)") : src.index("async function initVoice()")]
+    keyup = src[src.index("function onKeyUp(event)") : src.index("function applyVoicePrefs(prefs = {})")]
 
     assert "function isConfiguredVoiceHotkey(event)" in src
     assert "event.code === voicePrefs.hotkey" in src
@@ -122,14 +125,14 @@ def test_voice_js_uses_configured_hotkey_without_changing_default_hold_and_tap_f
     assert "if (!isConfiguredVoiceHotkey(event) || event.repeat) return;" in keydown
     assert "if (!isConfiguredVoiceHotkey(event)) return;" in keyup
     assert "if (voicePrefs.toggle) return;" in keyup
-    assert "state.spaceHeld = true;\n  startRecording();" in keydown
+    assert re.search(r"state\.spaceHeld = true;\s+startRecording\(\);", keydown)
     assert "if (pressMs <= TAP_TOGGLE_MAX_MS)" in keyup
     assert "activateTapMode();" in keyup
     assert "stopRecording(false);" in keyup
 
 
 def test_voice_js_toggle_mode_uses_existing_tap_listening_and_stops_on_second_press():
-    src = _src(_VOICE_JS)
+    src = _src(_VOICE_CORE_JS)
     keydown = src[src.index("function onKeyDown(event)") : src.index("function onKeyUp(event)")]
 
     assert "if (voicePrefs.toggle) {" in keydown
@@ -138,11 +141,13 @@ def test_voice_js_toggle_mode_uses_existing_tap_listening_and_stops_on_second_pr
     assert "if (state.recorder) {" in keydown
     assert "stopRecording(false);" in keydown
     assert "activateTapMode();" in src
-    assert keydown.index("if (voicePrefs.toggle) {") < keydown.index("state.spaceHeld = true;\n  startRecording();")
+    hold_match = re.search(r"state\.spaceHeld = true;\s+startRecording\(\);", keydown)
+    assert hold_match
+    assert keydown.index("if (voicePrefs.toggle) {") < hold_match.start()
 
 
 def test_voice_js_uses_configured_device_with_exact_constraint_and_default_retry():
-    src = _src(_VOICE_JS)
+    src = _src(_VOICE_CORE_JS)
 
     assert "function voiceAudioConstraints()" in src
     assert "deviceId: { exact: voicePrefs.deviceId }" in src
