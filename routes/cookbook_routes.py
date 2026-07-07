@@ -1,6 +1,7 @@
 """Cookbook routes — model download, serve, cache scanning, and cookbook state sync."""
 
 import asyncio
+import fnmatch
 import json
 import logging
 import os
@@ -12,10 +13,13 @@ import sys
 import time
 import urllib.request
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
+import httpx
 from fastapi import APIRouter, HTTPException, Request, Depends
 
+from src import model_lock
 from src.auth_helpers import require_user
 from src.constants import COOKBOOK_STATE_FILE
 from pydantic import BaseModel
@@ -75,6 +79,230 @@ _OLLAMA_SIDECAR_CONTAINERS = {"ollama-test", "ollama-rocm"}
 _UNSAFE_DOCKER_EXEC_CHARS = frozenset(";&|<>$`\r\n")
 _SAFE_OLLAMA_MODEL_TOKEN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]*$")
 _SAFE_OLLAMA_FILE_TOKEN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+_SAFE_REVISION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_SHA256_RE = re.compile(r"^[A-Fa-f0-9]{64}$")
+_HF_SAFE_WEIGHT_SUFFIXES = {".gguf", ".safetensors"}
+_HF_PICKLE_WEIGHT_SUFFIXES = {".bin", ".pt", ".pth", ".pkl", ".ckpt"}
+_HF_SAFE_SIDECAR_SUFFIXES = {".json", ".txt", ".model"}
+_HF_SAFE_INCLUDE_PATTERNS = ("*.gguf", "*.safetensors", "*.json", "*.txt", "*.model")
+
+
+def _utc_pin_timestamp() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def _hf_path_suffix(path: str) -> str:
+    name = (path or "").rsplit("/", 1)[-1].lower()
+    return Path(name).suffix
+
+
+def _is_hf_safe_weight(path: str) -> bool:
+    return _hf_path_suffix(path) in _HF_SAFE_WEIGHT_SUFFIXES
+
+
+def _is_hf_pickle_weight(path: str) -> bool:
+    return _hf_path_suffix(path) in _HF_PICKLE_WEIGHT_SUFFIXES
+
+
+def _is_hf_safe_download_path(path: str) -> bool:
+    suffix = _hf_path_suffix(path)
+    return suffix in _HF_SAFE_WEIGHT_SUFFIXES or suffix in _HF_SAFE_SIDECAR_SUFFIXES
+
+
+def _matches_any_pattern(path: str, patterns: list[str] | tuple[str, ...] | None) -> bool:
+    if not patterns:
+        return True
+    name = path.rsplit("/", 1)[-1]
+    return any(fnmatch.fnmatch(path, pat) or fnmatch.fnmatch(name, pat) for pat in patterns)
+
+
+def _include_pattern_is_explicitly_safe(pattern: str | None) -> bool:
+    if not pattern:
+        return False
+    return any(pattern.lower().endswith(suffix) for suffix in (_HF_SAFE_WEIGHT_SUFFIXES | _HF_SAFE_SIDECAR_SUFFIXES))
+
+
+def _normalize_ollama_digest(digest: str | None) -> str:
+    value = (digest or "").strip()
+    if value.lower().startswith("sha256:"):
+        value = value.split(":", 1)[1]
+    return value.lower() if _SHA256_RE.fullmatch(value) else ""
+
+
+def _resolve_hf_model_info(repo_id: str, hf_token: str | None = None) -> tuple[str, list[dict]]:
+    try:
+        headers = {"Authorization": f"Bearer {hf_token}"} if hf_token else None
+        with httpx.Client(timeout=10.0, follow_redirects=True, headers=headers) as client:
+            model_url = f"https://huggingface.co/api/models/{repo_id}"
+            model_resp = client.get(model_url)
+            if getattr(model_resp, "status_code", 0) != 200:
+                raise HTTPException(
+                    502,
+                    f"Unable to resolve Hugging Face revision for {repo_id}: "
+                    f"API returned HTTP {getattr(model_resp, 'status_code', 'unknown')}",
+                )
+            model_payload = model_resp.json()
+            revision = str((model_payload or {}).get("sha") or "").strip()
+            if not _SAFE_REVISION_RE.fullmatch(revision):
+                raise HTTPException(502, f"Unable to resolve Hugging Face revision for {repo_id}: missing revision sha")
+
+            tree_url = f"https://huggingface.co/api/models/{repo_id}/tree/{revision}?recursive=true"
+            tree_resp = client.get(tree_url)
+            if getattr(tree_resp, "status_code", 0) != 200:
+                raise HTTPException(
+                    502,
+                    f"Unable to resolve Hugging Face file tree for {repo_id}@{revision}: "
+                    f"API returned HTTP {getattr(tree_resp, 'status_code', 'unknown')}",
+                )
+            tree_payload = tree_resp.json()
+            if not isinstance(tree_payload, list):
+                raise HTTPException(502, f"Unable to resolve Hugging Face file tree for {repo_id}@{revision}: invalid response")
+            return revision, [item for item in tree_payload if isinstance(item, dict)]
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(502, f"Unable to resolve Hugging Face pin for {repo_id}: {exc}") from exc
+
+
+def _hf_lfs_sha_map(tree: list[dict], include_patterns: list[str] | tuple[str, ...] | None) -> dict[str, str]:
+    files: dict[str, str] = {}
+    for item in tree:
+        path = str(item.get("path") or "")
+        if not path or not _is_hf_safe_download_path(path) or not _matches_any_pattern(path, include_patterns):
+            continue
+        lfs = item.get("lfs") if isinstance(item.get("lfs"), dict) else {}
+        oid = str((lfs or {}).get("oid") or "").strip().lower()
+        if _SHA256_RE.fullmatch(oid):
+            files[path] = oid
+    return files
+
+
+def _hf_policy_for_tree(repo_id: str, tree: list[dict], user_include: str | None) -> tuple[list[str], dict[str, str]]:
+    paths = [str(item.get("path") or "") for item in tree if item.get("path")]
+    safe_weights = [path for path in paths if _is_hf_safe_weight(path)]
+    pickle_weights = [path for path in paths if _is_hf_pickle_weight(path)]
+    if pickle_weights and not safe_weights:
+        examples = ", ".join(pickle_weights[:3])
+        raise HTTPException(
+            422,
+            f"{repo_id} contains only pickle-class weight files ({examples}). "
+            "Pickle weights can execute code when loaded; download a tensor-safe GGUF or safetensors build instead, "
+            "often published as a -GGUF repo.",
+        )
+
+    safe_paths = [path for path in paths if _is_hf_safe_download_path(path)]
+    include_patterns: list[str]
+    if user_include:
+        matching_safe_paths = [path for path in safe_paths if _matches_any_pattern(path, [user_include])]
+        if matching_safe_paths:
+            include_patterns = matching_safe_paths
+        elif _include_pattern_is_explicitly_safe(user_include):
+            include_patterns = [user_include]
+        else:
+            include_patterns = list(_HF_SAFE_INCLUDE_PATTERNS)
+    elif safe_weights or pickle_weights:
+        include_patterns = list(_HF_SAFE_INCLUDE_PATTERNS)
+    else:
+        include_patterns = []
+
+    return include_patterns, _hf_lfs_sha_map(tree, include_patterns)
+
+
+def _locked_hf_include_patterns(req_include: str | None, locked_files: dict[str, str]) -> list[str]:
+    if req_include:
+        matching_safe_paths = [
+            path for path in locked_files
+            if _is_hf_safe_download_path(path) and _matches_any_pattern(path, [req_include])
+        ]
+        if matching_safe_paths:
+            return matching_safe_paths
+        if _include_pattern_is_explicitly_safe(req_include):
+            return [req_include]
+    if locked_files:
+        return list(_HF_SAFE_INCLUDE_PATTERNS)
+    return [req_include] if req_include else []
+
+
+def _append_hf_verify_lines(lines: list[str], repo_id: str, files: dict[str, str]) -> None:
+    if not files:
+        return
+    repo_cache = "models--" + repo_id.replace("/", "--")
+    lines.append('if [ $_ec -eq 0 ]; then')
+    lines.append(f"  _odysseus_hf_repo_cache='{_bash_squote(repo_cache)}'")
+    lines.append('  _odysseus_hub="${HF_HUB_CACHE:-${HUGGINGFACE_HUB_CACHE:-${HF_HOME:-$HOME/.cache/huggingface}/hub}}"')
+    lines.append('  _odysseus_verify_count=0')
+    lines.append("  while IFS=$'\\t' read -r _odysseus_path _odysseus_sha; do")
+    lines.append('    [ -z "$_odysseus_path" ] && continue')
+    lines.append('    _odysseus_blob="${_odysseus_hub}/${_odysseus_hf_repo_cache}/blobs/${_odysseus_sha}"')
+    lines.append('    if [ ! -s "$_odysseus_blob" ]; then')
+    lines.append('      _odysseus_blob="$(find "$_odysseus_hub" -path "*/blobs/${_odysseus_sha}" -type f -size +0c -print -quit 2>/dev/null)"')
+    lines.append('    fi')
+    lines.append('    if [ -z "$_odysseus_blob" ] || [ ! -s "$_odysseus_blob" ]; then')
+    lines.append('      echo "VERIFY FAIL ${_odysseus_path}"')
+    lines.append('      _ec=1')
+    lines.append('      break')
+    lines.append('    fi')
+    # A blob named by the expected oid is not proof of content: recompute the
+    # hash so a tampered transfer cannot hide behind a well-named cache file.
+    lines.append('    _odysseus_actual="$(sha256sum "$_odysseus_blob" 2>/dev/null | awk \'{print tolower($1)}\')"')
+    lines.append('    if [ "$_odysseus_actual" != "$_odysseus_sha" ]; then')
+    lines.append('      echo "VERIFY FAIL ${_odysseus_path} sha256 mismatch"')
+    lines.append('      _ec=1')
+    lines.append('      break')
+    lines.append('    fi')
+    lines.append('    _odysseus_verify_count=$((_odysseus_verify_count+1))')
+    lines.append("  done <<'ODYSSEUS_HF_MANIFEST'")
+    for path, sha in sorted(files.items()):
+        lines.append(f"{path}\t{sha}")
+    lines.append("ODYSSEUS_HF_MANIFEST")
+    lines.append('  if [ $_ec -eq 0 ]; then echo "VERIFY OK ${_odysseus_verify_count} files"; fi')
+    lines.append("fi")
+
+
+def _append_ollama_digest_probe_lines(lines: list[str], model_id: str) -> None:
+    lines.append('if [ $_ec -eq 0 ]; then')
+    lines.append(f"  _odysseus_ollama_model='{_bash_squote(model_id)}'")
+    lines.append('  _odysseus_ollama_digest=""')
+    lines.append('  if command -v ollama >/dev/null 2>&1; then')
+    lines.append('    _odysseus_ollama_digest="$(ollama show "$_odysseus_ollama_model" 2>/dev/null | sed -n \'s/^[[:space:]]*[Dd]igest:[[:space:]]*//p\' | head -1)"')
+    lines.append('    if [ -z "$_odysseus_ollama_digest" ]; then')
+    lines.append('      _odysseus_ollama_digest="$(ollama list 2>/dev/null | awk -v m="$_odysseus_ollama_model" \'$1 == m { for (i=2; i<=NF; i++) if ($i ~ /^(sha256:)?[A-Fa-f0-9]{64}$/) { sub(/^sha256:/, "", $i); print $i; exit } }\')"')
+    lines.append('    fi')
+    lines.append('  elif [ -n "${ODYSSEUS_OLLAMA_CONTAINER:-}" ] && command -v docker >/dev/null 2>&1; then')
+    lines.append('    _odysseus_ollama_digest="$(docker exec "$ODYSSEUS_OLLAMA_CONTAINER" ollama show "$_odysseus_ollama_model" 2>/dev/null | sed -n \'s/^[[:space:]]*[Dd]igest:[[:space:]]*//p\' | head -1)"')
+    lines.append('    if [ -z "$_odysseus_ollama_digest" ]; then')
+    lines.append('      _odysseus_ollama_digest="$(docker exec "$ODYSSEUS_OLLAMA_CONTAINER" ollama list 2>/dev/null | awk -v m="$_odysseus_ollama_model" \'$1 == m { for (i=2; i<=NF; i++) if ($i ~ /^(sha256:)?[A-Fa-f0-9]{64}$/) { sub(/^sha256:/, "", $i); print $i; exit } }\')"')
+    lines.append('    fi')
+    lines.append('  fi')
+    lines.append('  _odysseus_ollama_digest="${_odysseus_ollama_digest#sha256:}"')
+    lines.append('  if printf "%s" "$_odysseus_ollama_digest" | grep -Eq "^[A-Fa-f0-9]{64}$"; then')
+    lines.append(f'    echo "OLLAMA_DIGEST {model_id} ${{_odysseus_ollama_digest}}"')
+    lines.append('  fi')
+    lines.append("fi")
+
+
+def _record_ollama_digest_from_output(expected_model: str, output: str, target_host: str, cache_root: str) -> None:
+    if not output:
+        return
+    for match in re.finditer(r"(?:^|\n)OLLAMA_DIGEST\s+(\S+)\s+(?:sha256:)?([A-Fa-f0-9]{64})\b", output):
+        model_id, digest = match.group(1), match.group(2).lower()
+        if expected_model and model_id != expected_model:
+            continue
+        if _SAFE_OLLAMA_MODEL_TOKEN_RE.fullmatch(model_id) is None:
+            continue
+        try:
+            model_lock.record({
+                "model_id": model_id,
+                "kind": "ollama",
+                "repo_id": model_id,
+                "digest": digest,
+                "files": {},
+                "pinned_at": _utc_pin_timestamp(),
+                "target_host": target_host or "local",
+                "cache_root": cache_root or "",
+            })
+        except Exception as exc:
+            logger.warning(f"Unable to record Ollama digest pin for {model_id}: {exc!r}")
 
 
 def _is_generated_ollama_docker_exec_cmd(cmd: str | None) -> bool:
@@ -720,15 +948,62 @@ def setup_cookbook_routes() -> APIRouter:
         # cache survives SSL ReadError mid-stream by reusing <sha>.incomplete,
         # local_dir does not. See issue #2722.
         _dl_hf_home_shell = _shell_path(req.local_dir.rstrip("/")) if req.local_dir else None
-        _dl_pyarg = ""  # snapshot_download honors the env vars too — no kwarg needed
+
+        hf_revision = ""
+        hf_include_patterns: list[str] = []
+        hf_verify_files: dict[str, str] = {}
+        ollama_pull_id = req.repo_id
+
+        if is_ollama_download:
+            locked = model_lock.get(req.repo_id) or {}
+            if locked.get("kind") == "ollama":
+                digest = _normalize_ollama_digest(str(locked.get("digest") or ""))
+                if digest:
+                    ollama_pull_id = f"{req.repo_id}@sha256:{digest}"
+        else:
+            locked = model_lock.get(req.repo_id) or {}
+            locked_revision = str(locked.get("revision") or "").strip() if locked.get("kind") == "hf" else ""
+            if locked_revision and _SAFE_REVISION_RE.fullmatch(locked_revision):
+                hf_revision = locked_revision
+                raw_files = locked.get("files") if isinstance(locked.get("files"), dict) else {}
+                hf_verify_files = {
+                    str(path): str(sha).lower()
+                    for path, sha in raw_files.items()
+                    if _is_hf_safe_download_path(str(path)) and _SHA256_RE.fullmatch(str(sha))
+                }
+                if req.include:
+                    hf_include_patterns = _locked_hf_include_patterns(req.include, hf_verify_files)
+                else:
+                    hf_include_patterns = _locked_hf_include_patterns(None, hf_verify_files)
+            else:
+                hf_revision, tree = await asyncio.to_thread(_resolve_hf_model_info, req.repo_id, req.hf_token)
+                hf_include_patterns, hf_verify_files = _hf_policy_for_tree(req.repo_id, tree, req.include)
+                model_lock.record({
+                    "model_id": req.repo_id,
+                    "kind": "hf",
+                    "repo_id": req.repo_id,
+                    "revision": hf_revision,
+                    "files": hf_verify_files,
+                    "pinned_at": _utc_pin_timestamp(),
+                    "target_host": req.remote_host or "local",
+                    "cache_root": req.local_dir or "",
+                })
+
+        _dl_pyarg = ""
+        if not is_ollama_download and hf_revision:
+            _dl_pyarg += f", revision={hf_revision!r}"
+        if not is_ollama_download and hf_include_patterns:
+            _dl_pyarg += f", allow_patterns={hf_include_patterns!r}"
 
         # Build the hf download command. Redirection to suppress the interactive
         # "update available? [Y/n]" prompt is added per-platform further down
         # (< /dev/null on bash, $null | on PowerShell).
-        hf_cmd = f"hf download {req.repo_id}"
-        if req.include:
-            hf_cmd += f" --include '{req.include}'"
-        ollama_cmd = f"ollama pull {shlex.quote(req.repo_id)}"
+        hf_cmd = f"hf download {shlex.quote(req.repo_id)}"
+        if hf_revision:
+            hf_cmd += f" --revision {shlex.quote(hf_revision)}"
+        for pattern in hf_include_patterns:
+            hf_cmd += f" --include {shlex.quote(pattern)}"
+        ollama_cmd = f"ollama pull {shlex.quote(ollama_pull_id)}"
 
         # Build the shell wrapper — runs hf download directly in tmux (which is a TTY)
         # No script/tee needed — we'll use tmux capture-pane to read output
@@ -806,7 +1081,7 @@ def setup_cookbook_routes() -> APIRouter:
                 ps_lines.append(_safe_env_prefix(req.env_prefix))
             if is_ollama_download:
                 ps_lines.append('if (-not (Get-Command ollama -ErrorAction SilentlyContinue)) { Write-Host "ERROR: Ollama not found. Install from https://ollama.com/download/windows"; exit 127 }')
-                ps_lines.append(f"$null | ollama pull '{_ps_squote(req.repo_id)}'")
+                ps_lines.append(f"$null | ollama pull '{_ps_squote(ollama_pull_id)}'")
                 ps_lines.append('if ($LASTEXITCODE -eq 0) { Write-Host ""; Write-Host "DOWNLOAD_OK" } else { Write-Host ""; Write-Host "DOWNLOAD_FAILED (exit $LASTEXITCODE)" }')
             else:
                 # Try hf CLI, fall back to Python huggingface_hub, then auto-install
@@ -938,6 +1213,10 @@ def setup_cookbook_routes() -> APIRouter:
             runner_lines.append('    sleep 30')
             runner_lines.append('  fi')
             runner_lines.append('done')
+            if is_ollama_download:
+                _append_ollama_digest_probe_lines(runner_lines, req.repo_id)
+            else:
+                _append_hf_verify_lines(runner_lines, req.repo_id, hf_verify_files)
             runner_lines.append('if [ $_ec -eq 0 ]; then echo ""; echo "DOWNLOAD_OK"; else echo ""; echo "DOWNLOAD_FAILED (exit $_ec after $_attempt attempts)"; fi')
             runner_lines.append(f"rm -f {remote_runner}")
             runner_lines.append('exec "${SHELL:-/bin/bash}"')
@@ -979,6 +1258,10 @@ def setup_cookbook_routes() -> APIRouter:
             lines.append('    sleep 30')
             lines.append('  fi')
             lines.append('done')
+            if is_ollama_download:
+                _append_ollama_digest_probe_lines(lines, req.repo_id)
+            else:
+                _append_hf_verify_lines(lines, req.repo_id, hf_verify_files)
             lines.append('if [ $_ec -eq 0 ]; then echo ""; echo "DOWNLOAD_OK"; else echo ""; echo "DOWNLOAD_FAILED (exit $_ec after $_attempt attempts)"; fi')
             if not IS_WINDOWS:
                 lines.append(f"rm -f '{wrapper_script}'")
@@ -3802,6 +4085,13 @@ def setup_cookbook_routes() -> APIRouter:
             if download_zero_files:
                 diagnosis = {"message": "No matching files were downloaded. The model repo or filename/quant pattern may be wrong (for example a ':Q4_K_M' tag that does not exist in the repo). Check the repo and the include/quant pattern."}
             output_tail = error_aware_output_tail(full_snapshot, status)
+            if task_type == "download" and full_snapshot:
+                _record_ollama_digest_from_output(
+                    model,
+                    full_snapshot,
+                    remote or "local",
+                    _payload.get("local_dir") or "",
+                )
 
             results.append({
                 "session_id": session_id,

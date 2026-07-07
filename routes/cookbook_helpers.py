@@ -33,6 +33,7 @@ _LOCAL_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 _OLLAMA_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,200}$")
 # Include pattern is a glob: allow typical safe glyphs only.
 _INCLUDE_RE = re.compile(r"^[A-Za-z0-9._\-*?/\[\]]+$")
+_PICKLE_INCLUDE_RE = re.compile(r"\.(?:bin|pt|pth|pkl|ckpt)(?:$|[*?\[\]/])", re.IGNORECASE)
 # HF tokens and API tokens are url-safe base64-like.
 _TOKEN_RE = re.compile(r"^[A-Za-z0-9._~+/=-]+$")
 # Session IDs we mint look like "cookbook-deadbeef" or "serve-deadbeef".
@@ -81,6 +82,8 @@ def _validate_include(v: str | None) -> str | None:
         return None
     if not _INCLUDE_RE.match(v):
         raise HTTPException(400, "Invalid include pattern")
+    if _PICKLE_INCLUDE_RE.search(v):
+        raise HTTPException(400, "Invalid include pattern — pickle-class weight formats are not allowed")
     return v
 
 
