@@ -27,6 +27,10 @@ const MAX_DPR = 2;
 // Reference aesthetic (Jarvis stills): a dense luminous heart inside the
 // shell, and a constellation web of fine lines between shell particles.
 const CORE_CLUSTER_PARTICLES = 340;
+// Interior liquid (operator 2026-07-06: "not seeing the water in the
+// sphere") — the reference GIF's fluid fills the volume; these particles
+// give the circulation and density waves material to carry inside the glass.
+const INTERIOR_PARTICLES = 1600;
 // Operator taste pass 2026-07-06: the web IS the aesthetic — denser lines,
 // smaller/crisper points that read as constellation nodes, not spheres.
 // Jarvis2 reference: a crystalline lattice — MANY SHORT links between close
@@ -118,7 +122,7 @@ vec3 displace(vec3 pos, float seed, vec4 w) {
 
   // The liquid slosh: coherent, unhurried, a little faster while thinking;
   // speech energy stirs it harder.
-  float stir = 0.085 * (0.7 + 0.5 * w.z + 0.6 * uAudio + 0.4 * uAudioMid);
+  float stir = 0.10 * (0.85 + 0.5 * w.z + 0.6 * uAudio + 0.4 * uAudioMid);
   displaced += liquidFlow(pos, timeScale) * stir;
 
   // Differential circulation (GIF frame study 2026-07-06): the reference's
@@ -213,9 +217,10 @@ void main() {
   float alpha = (base * edge * flicker * bright) + (0.15 * base * wListening);
   // Core points overlap heavily under additive blending — keep each faint.
   alpha *= mix(1.0, 0.40, vCore);
-  // Liquid density: luminosity clouds migrate through the shell (the heart
-  // stays steady — waves are a volume effect, not a soma effect).
-  alpha *= mix(0.55 + 0.75 * vWave, 1.0, vCore);
+  // Liquid density: luminosity clouds migrate through the volume (the heart
+  // stays steady — waves are a volume effect, not a soma effect). High
+  // contrast so pooling reads as water.
+  alpha *= mix(0.40 + 1.00 * vWave, 1.0, vCore);
   gl_FragColor = vec4(color * (0.8 + bright), clamp(alpha, 0.0, 1.0));
 }
 `;
@@ -332,24 +337,27 @@ function chooseParticleCount(devicePixelRatio) {
   return Math.max(MIN_PARTICLES, count);
 }
 
-function buildSphereCloud(shellCount, coreCount) {
-  const total = shellCount + coreCount;
+function buildSphereCloud(shellCount, interiorCount, coreCount) {
+  const total = shellCount + interiorCount + coreCount;
   const geometry = new BufferGeometry();
   const positions = new Float32Array(total * 3);
   const seeds = new Float32Array(total);
   const cores = new Float32Array(total);
 
   for (let i = 0; i < total; i += 1) {
-    const isCore = i >= shellCount;
+    const isInterior = i >= shellCount && i < shellCount + interiorCount;
+    const isCore = i >= shellCount + interiorCount;
     const u = Math.random();
     const v = Math.random();
     const theta = 2.0 * Math.PI * u;
     const phi = Math.acos((2.0 * v) - 1.0);
-    // Shell particles sit on the sphere; core-cluster particles crowd the
-    // center (bias toward the heart) to form the luminous interior.
+    // Shell particles sit on the sphere; interior particles fill the volume
+    // (the liquid); core-cluster particles crowd the center (the heart).
     const radius = isCore
       ? 0.04 + Math.pow(Math.random(), 1.6) * 0.30
-      : 1 + (Math.random() - 0.5) * 0.20;
+      : isInterior
+        ? 0.30 + Math.pow(Math.random(), 0.65) * 0.65
+        : 1 + (Math.random() - 0.5) * 0.20;
 
     const x = Math.sin(phi) * Math.cos(theta) * radius;
     const y = Math.sin(phi) * Math.sin(theta) * radius;
@@ -376,10 +384,11 @@ function buildSphereCloud(shellCount, coreCount) {
 // copy the exact position+seed of the particles they join, and the line
 // shader reuses the same displacement math — so the web tracks the moving
 // cloud precisely.
-function buildLineWeb(cloudGeometry, shellCount) {
+function buildLineWeb(cloudGeometry, shellCount, coreCount) {
   const cloudPositions = cloudGeometry.getAttribute('position').array;
   const cloudSeeds = cloudGeometry.getAttribute('aSeed').array;
   const totalCount = cloudSeeds.length;
+  const coreStart = totalCount - coreCount;
 
   const hubs = [];
   for (let i = 0; i < shellCount; i += WEB_HUB_STRIDE) {
@@ -412,9 +421,9 @@ function buildLineWeb(cloudGeometry, shellCount) {
   // pathway an organic curve through the volume.
   const dendriteVerts = [];
   const dendriteSeeds = [];
-  const dendriteCount = Math.min(DENDRITE_COUNT, totalCount - shellCount);
+  const dendriteCount = Math.min(DENDRITE_COUNT, coreCount);
   for (let d = 0; d < dendriteCount; d += 1) {
-    const somaIndex = shellCount + Math.floor(Math.random() * (totalCount - shellCount));
+    const somaIndex = coreStart + Math.floor(Math.random() * coreCount);
     const hubIndex = hubs[Math.floor(Math.random() * hubs.length)];
     const sx = cloudPositions[somaIndex * 3];
     const sy = cloudPositions[somaIndex * 3 + 1];
@@ -534,12 +543,12 @@ function createCore(canvas) {
   renderer.setSize(width, height, false);
 
   const particleCount = chooseParticleCount(devicePixelRatio);
-  const geometry = buildSphereCloud(particleCount, CORE_CLUSTER_PARTICLES);
+  const geometry = buildSphereCloud(particleCount, INTERIOR_PARTICLES, CORE_CLUSTER_PARTICLES);
   const accent = readAccentFromCSS();
   const material = createCoreMaterial(devicePixelRatio, accent);
   const points = new Points(geometry, material);
 
-  const lineGeometry = buildLineWeb(geometry, particleCount);
+  const lineGeometry = buildLineWeb(geometry, particleCount, CORE_CLUSTER_PARTICLES);
   const lineMaterial = createLineMaterial(material);
   const lines = new LineSegments(lineGeometry, lineMaterial);
   // Child of the points object: the web inherits the cloud's rotation.

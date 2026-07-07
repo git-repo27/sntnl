@@ -682,19 +682,17 @@ a.trail-row:hover span:not(.trail-kind) {
   pointer-events: none;
 }
 
-.core-reticle::before,
+/* Spherical framing (operator 2026-07-06): the dashed mid ring is gone; the
+   inner ring became a tilted equatorial band — an orthographic ellipse that
+   makes the circles read as a sphere, not a flat target. */
 .core-reticle::after {
   position: absolute;
-  inset: 14%;
-  border: 1px dashed var(--accent-line);
+  inset: -2%;
+  border: 1px solid var(--accent-line);
   border-radius: 50%;
   content: "";
-}
-
-.core-reticle::after {
-  inset: 34%;
-  border-style: solid;
-  background: radial-gradient(circle, var(--accent-glow), transparent 5%, transparent);
+  transform: rotateX(72deg) rotateZ(-6deg);
+  opacity: 0.55;
 }
 
 #result-cards {
