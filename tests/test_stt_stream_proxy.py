@@ -24,7 +24,7 @@ class FakeSttService:
     available = True
     last_engine = "4070"
 
-    def __init__(self, *, remote_ready=True, remote_url="http://127.0.0.1:7010", token="remote-token"):
+    def __init__(self, *, remote_ready=True, remote_url="http://127.0.0.1:17010", token="remote-token"):
         self.remote_ready = remote_ready
         self.remote_url = remote_url
         self.token = token

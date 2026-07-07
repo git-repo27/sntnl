@@ -75,7 +75,7 @@ the local engine gets.
 | `deploy/stt-4070/bench.py` (new) | model latency benchmark, prints adoption table |
 | `deploy/stt-4070/requirements.txt` (new) | pinned: fastapi, uvicorn[standard], faster-whisper |
 | `deploy/stt-4070/install.sh` (new) | venv + token gen + systemd user units, prints token-copy recipe |
-| `deploy/stt-4070/sntnl-stt.service`, `sntnl-stt-tunnel.service` (new) | server unit; `ssh -N -R 7010:127.0.0.1:7010 thinkpad` unit |
+| `deploy/stt-4070/sntnl-stt.service`, `sntnl-stt-tunnel.service` (new) | server unit; `ssh -N -R 17010:127.0.0.1:17010 thinkpad` unit |
 | `deploy/stt-4070/README.md` (new) | operator install/verify steps |
 | `services/stt/stt_service.py` (modify) | remote engine: health gate, 1.5 s budget, fallback, engine in ring/stats |
 | `routes/stt_routes.py` (modify) | `engine` in /transcribe response; `/api/stt/stream` WS proxy |
@@ -131,7 +131,7 @@ def create_app(transcriber=None) -> FastAPI:
 `WhisperTranscriber`: same load pattern as `stt_service._get_whisper` (CUDA
 detect, `compute_type="float16"` on cuda, `local_files_only=True` first,
 temp file deleted in `finally`). Logs timing only, never transcript content.
-`__main__` runs `uvicorn.run(app, host="127.0.0.1", port=7010)` — host is a
+`__main__` runs `uvicorn.run(app, host="127.0.0.1", port=17010)` — host is a
 constant, not configurable (loopback by construction).
 
 **bench.py**: for each of `tiny base small medium large-v3`: load, transcribe
@@ -142,7 +142,7 @@ largest model with p50 < 500 ms on a ~4 s clip.
 **Units**: `sntnl-stt.service` (`ExecStart=%h/sntnl-stt/venv/bin/python
 server.py`, `Restart=on-failure`); `sntnl-stt-tunnel.service`
 (`ExecStart=/usr/bin/ssh -N -o ExitOnForwardFailure=yes -o
-ServerAliveInterval=15 -o ServerAliveCountMax=3 -R 7010:127.0.0.1:7010
+ServerAliveInterval=15 -o ServerAliveCountMax=3 -R 17010:127.0.0.1:17010
 thinkpad`, `Restart=always`, `RestartSec=5`).
 
 **install.sh**: copies bundle to `~/sntnl-stt/`, python venv + pinned pip
@@ -167,7 +167,7 @@ thinkpad:~/.config/sntnl/stt-token` then `chmod 600` there) and verify steps.
 ### Chunk 1: remote engine routing in `stt_service` (+ engine label)
 
 Settings (read in `_load_settings`, same defaults pattern):
-`stt_remote_url` default `"http://127.0.0.1:7010"`, `stt_remote_enabled`
+`stt_remote_url` default `"http://127.0.0.1:17010"`, `stt_remote_enabled`
 default `True`, `stt_remote_token_path` default `"~/.config/sntnl/stt-token"`.
 
 ```python
@@ -234,7 +234,7 @@ App proxy `WS /api/stt/stream` in `routes/stt_routes.py`: authenticate like
 `_authenticate_term_websocket` (cookie session + cross-site reject — import
 or mirror that helper); refuse (code 1013) unless remote is ready
 (`stt_service._remote_ready()`); connect to
-`ws://127.0.0.1:7010/stream` via `websockets.connect`, send auth message with
+`ws://127.0.0.1:17010/stream` via `websockets.connect`, send auth message with
 the token, then pump frames both directions until either side closes.
 `/api/stt/stats` gains `"streaming": <remote ready>`.
 
@@ -322,7 +322,7 @@ call the internal debounced search immediately;
 - [ ] Operator runs `bench.py`; record the table IN THIS PLAN; set
   `SNTNL_STT_MODEL` per the adoption rule (largest p50 < 500 ms).
 - [ ] ThinkPad smoke: `curl -s -H "Authorization: Bearer $(cat
-  ~/.config/sntnl/stt-token)" http://127.0.0.1:7010/health` → 200; one real
+  ~/.config/sntnl/stt-token)" http://127.0.0.1:17010/health` → 200; one real
   spoken utterance in the HUD showing `· 4070` and sub-second latency; pull
   the tunnel down (`systemctl --user stop sntnl-stt-tunnel` on the 4070) →
   next utterance shows `· local` (fallback proven live).
@@ -355,6 +355,16 @@ call the internal debounced search immediately;
 
 Chunk 4 (operator, Mode B) remains: install on 4070, token copy, bench →
 model adoption, live tunnel smoke + fallback proof. Record numbers here.
+
+**Chunk 4 findings 2026-07-06:** bench on the real 4070 (device=cuda,
+float16): tiny 89.1 / base 120.2 / small 147.5 / medium 289.1 / large-v3
+478.1 ms p50 on the 4 s jfk clip — **large-v3 ADOPTED** (rule: largest
+< 500 ms). Install snags: (1) health curl during the first-boot model
+download window looks dead — expected, preload precedes bind; (2) **port
+7010 on the 4070 was held by Cursor (IDE dynamic port) → bind Errno 98
+crash loop** — canonical port moved to **17010** everywhere (server, tunnel
+unit, install/README, app default stt_remote_url, tests, spec) rather than
+killing the IDE's listener; fixed ports in IDE range are re-collision bait.
 
 ## Self-review notes
 

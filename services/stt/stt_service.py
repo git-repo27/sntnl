@@ -49,7 +49,7 @@ class STTService:
             "stt_provider": saved.get("stt_provider", "disabled"),
             "stt_model": saved.get("stt_model", "base"),
             "stt_language": saved.get("stt_language", ""),
-            "stt_remote_url": saved.get("stt_remote_url", "http://127.0.0.1:7010"),
+            "stt_remote_url": saved.get("stt_remote_url", "http://127.0.0.1:17010"),
             "stt_remote_enabled": saved.get("stt_remote_enabled", True),
             "stt_remote_token_path": saved.get("stt_remote_token_path", "~/.config/sntnl/stt-token"),
         }
@@ -155,7 +155,7 @@ class STTService:
 
     def _remote_url(self) -> str:
         settings = self._load_settings()
-        return str(settings.get("stt_remote_url") or "http://127.0.0.1:7010").rstrip("/")
+        return str(settings.get("stt_remote_url") or "http://127.0.0.1:17010").rstrip("/")
 
     def _read_remote_token(self) -> Optional[str]:
         settings = self._load_settings()

@@ -35,8 +35,8 @@ d. voice reaches every HUD surface, including AI-prompting actions.
 ```
 4070                                      ThinkPad
 ┌──────────────────────────┐              ┌─────────────────────────────┐
-│ stt-server (loopback     │   reverse    │ 127.0.0.1:7010  (tunnel end)│
-│ 127.0.0.1:7010,          │◄─SSH tunnel──│        ▲                    │
+│ stt-server (loopback     │   reverse    │ 127.0.0.1:17010  (tunnel end)│
+│ 127.0.0.1:17010,          │◄─SSH tunnel──│        ▲                    │
 │ faster-whisper CUDA,     │  (4070 dials │  stt_service router          │
 │ bearer token)            │   out — the  │   remote (health-gated)      │
 │ sntnl-stt-tunnel.service │   allowed    │   └─fallback→ local whisper  │
@@ -46,7 +46,7 @@ d. voice reaches every HUD surface, including AI-prompting actions.
 ```
 
 - The ThinkPad never initiates a connection to the 4070. The 4070's
-  systemd unit holds `ssh -N -R 7010:127.0.0.1:7010 thinkpad` (existing
+  systemd unit holds `ssh -N -R 17010:127.0.0.1:17010 thinkpad` (existing
   alias, sshd :2222, existing keys) with keepalives,
   `ExitOnForwardFailure=yes`, `Restart=always`.
 - Both listeners are loopback-only. No UFW, Tailscale, or bind changes on
@@ -94,7 +94,7 @@ d. voice reaches every HUD surface, including AI-prompting actions.
 ### 3. ThinkPad — `stt_service` engine router (stage 1)
 
 - New provider `remote` inside the existing `services/stt/stt_service.py`
-  seam. Settings: `stt_remote_url` (default `http://127.0.0.1:7010`),
+  seam. Settings: `stt_remote_url` (default `http://127.0.0.1:17010`),
   `stt_remote_enabled` (default true — presence is detected, not assumed).
 - Routing per request: if a health probe (200 ms timeout, result cached
   10 s) succeeds → remote with a **1.5 s hard budget**; any failure or

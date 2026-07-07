@@ -15,7 +15,7 @@ The installer copies the bundle to `~/sntnl-stt`, creates `~/sntnl-stt/venv`,
 installs pinned requirements, creates `~/.config/sntnl/stt-token` only if it is
 absent, installs both user systemd units, and enables them.
 
-The server always binds `127.0.0.1:7010`. Do not expose it on a public
+The server always binds `127.0.0.1:17010`. Do not expose it on a public
 interface.
 
 ## Token Copy
@@ -34,13 +34,13 @@ On the 4070:
 ```bash
 systemctl --user status sntnl-stt.service
 systemctl --user status sntnl-stt-tunnel.service
-curl -s -H "Authorization: Bearer $(cat ~/.config/sntnl/stt-token)" http://127.0.0.1:7010/health
+curl -s -H "Authorization: Bearer $(cat ~/.config/sntnl/stt-token)" http://127.0.0.1:17010/health
 ```
 
 On the ThinkPad, after the tunnel is up and the token has been copied:
 
 ```bash
-curl -s -H "Authorization: Bearer $(cat ~/.config/sntnl/stt-token)" http://127.0.0.1:7010/health
+curl -s -H "Authorization: Bearer $(cat ~/.config/sntnl/stt-token)" http://127.0.0.1:17010/health
 ```
 
 Expected health shape:

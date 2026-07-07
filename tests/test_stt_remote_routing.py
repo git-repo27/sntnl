@@ -28,7 +28,7 @@ class FakeResponse:
             raise RuntimeError(f"status {self.status_code}")
 
 
-def _settings(token_path, enabled=True, url="http://gpu-stt:7010"):
+def _settings(token_path, enabled=True, url="http://gpu-stt:17010"):
     return {
         "stt_enabled": True,
         "stt_provider": "local",
@@ -79,10 +79,10 @@ def test_healthy_remote_transcribes_records_remote_provider_and_stats(monkeypatc
     assert service.last_engine == "4070"
 
     assert health_calls == [
-        ("http://gpu-stt:7010/health", {"Authorization": "Bearer secret-token"}, pytest.approx(0.2))
+        ("http://gpu-stt:17010/health", {"Authorization": "Bearer secret-token"}, pytest.approx(0.2))
     ]
     assert post_calls == [
-        ("http://gpu-stt:7010/transcribe", {"Authorization": "Bearer secret-token"}, b"utterance bytes", pytest.approx(1.5))
+        ("http://gpu-stt:17010/transcribe", {"Authorization": "Bearer secret-token"}, b"utterance bytes", pytest.approx(1.5))
     ]
 
     run = list(service._latency_runs)[0]
@@ -170,7 +170,7 @@ def test_down_cooldown_skips_remote_health_until_window_expires(monkeypatch, tmp
     clock.advance(5.0)
     assert service.transcribe(b"two") == "local two"
 
-    assert health_calls == ["http://gpu-stt:7010/health"]
+    assert health_calls == ["http://gpu-stt:17010/health"]
     assert service.last_engine == "local"
 
 
@@ -205,7 +205,7 @@ def test_healthy_ttl_reuses_remote_health_verdict(monkeypatch, tmp_path):
     clock.advance(5.0)
     assert service.transcribe(b"two") == "remote 2"
 
-    assert health_calls == ["http://gpu-stt:7010/health"]
+    assert health_calls == ["http://gpu-stt:17010/health"]
     assert post_bodies == [b"one", b"two"]
     assert service.last_engine == "4070"
 
