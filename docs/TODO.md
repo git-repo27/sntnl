@@ -1,8 +1,10 @@
 # S.N.T.N.L — TODO
 
-Last updated: 2026-07-07 ~03:15 — cookbook hardening chunks 1+2 shipped,
-voice streaming connect-watchdog shipped, main == hud-shell == 0e6699b,
-service live; next = operator 4070 ollama step, then cookbook chunk 3.
+Last updated: 2026-07-07 ~04:30 — cookbook hardening chunks 1-3 ALL
+shipped (main == hud-shell == 9d7fdf7 + docs), voice streaming fix
+shipped, 4070 converse stack installed by operator (ollama 0.31.1 pinned
+qwen2.5:7b-instruct, tunnel 17012 live, digest verified 3 ways); next =
+arc-close QA sweep + operator jobs-4070 install + endpoint row.
 
 ## Cookbook hardening arc (2026-07-07)
 
@@ -10,11 +12,14 @@ Plan: `docs/superpowers/plans/2026-07-07-sntnl-model-cookbook-hardening.md`
 
 - [x] Chunk 1 — digest pins + tensor-safe policy — d71d1aa, gate 4819/4/0
 - [x] Chunk 2 — podman-first container runtime — 0e6699b, gate 4837/4/0
-- [ ] Chunk 3 — target picker UX. Design decided (4070-side pull via
-      tunnel job endpoint, one-way rule preserved). Needs: job-runner
-      contract design → Codex chunk → 4070 deploy bundle. OWNER: Mode B
-      install on the 4070 when the bundle exists.
-- [ ] QA sweep over the combined hardening diff at arc close (after chunk 3).
+- [x] Chunk 3 — 4070 target via tunnel job runner + pin-before-pull —
+      9d7fdf7, gate 4857/4/0. Ollama pinning is now resolve-BEFORE-pull
+      (no TOFU); `name@sha256:` pull syntax verified BROKEN on real
+      ollama 0.31.1 and replaced with manifest-hash verification.
+- [ ] OWNER: install deploy/jobs-4070 on the 4070 (Mode B; install.sh
+      prints the token scp recipe) — until then the 4070 download target
+      shows unavailable in the cookbook.
+- [ ] QA sweep over the combined hardening diff (chunks 1-3) at arc close.
 - [ ] Standard doc set completion: BLUEPRINT.md / TOOLCHAIN.md /
       QA-SWEEP-CHECKLIST.md don't exist yet for this project (TODO+HANDOFF
       created 2026-07-07); backfill them from real state at the arc-close

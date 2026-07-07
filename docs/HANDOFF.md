@@ -1,14 +1,22 @@
 # S.N.T.N.L — HANDOFF
 
-Last updated: 2026-07-07 ~03:15 (cookbook-hardening session)
+Last updated: 2026-07-07 ~04:30 (cookbook-hardening session)
 
 ## Where things stand
 
 - Branch: `hud-shell`; `main` fast-forwarded to it after every chunk.
-  HEAD = 0e6699b (chunk 2 podman-first runtime). Service (`sntnl.service`,
-  port 7000) restarted and healthy at HEAD.
-- Cookbook hardening chunks 1+2 shipped (see plan doc + docs/TODO.md).
-  Chunk 3 design decided, not started.
+  HEAD = 9d7fdf7 + docs (chunk 3: 4070 jobs runner + pin-before-pull).
+  Service (`sntnl.service`, port 7000) restarted and healthy at HEAD.
+- Cookbook hardening chunks 1-3 ALL shipped (plan doc has per-chunk
+  status + gate numbers). Standing rule (operator, memory
+  feedback-model-digest-pinning): model downloads are ALWAYS digest-pinned,
+  resolve-before-pull, never TOFU. `ollama pull name@sha256:` is BROKEN on
+  real ollama (0.31.1) — pin = pull tag + verify stored-manifest sha256.
+- 4070 converse stack INSTALLED by operator this session: ollama 0.31.1
+  (digest-verified tarball, user unit, loopback), qwen2.5:7b-instruct
+  pulled + digest-verified 3 independent ways (845dbda0…b697e, recorded in
+  data/models.lock.json target_host=4070), tunnel -R 17012:127.0.0.1:11434
+  live via sntnl-stt-tunnel drop-in.
 - Voice streaming: app-side proven healthy end-to-end; operator-side hop
   black-holes the WS upgrade (socket stuck CONNECTING). Fix 8c243d9 fails
   fast (1.5s) + logs reasons on console (`window.sntnlVoiceStream`) and in
@@ -16,10 +24,11 @@ Last updated: 2026-07-07 ~03:15 (cookbook-hardening session)
 
 ## Single next step
 
-Operator runs the 4070 converse step (ollama pull qwen2.5:7b-instruct,
-tunnel drop-in `-R 17012:127.0.0.1:11434`, endpoint row
-`http://127.0.0.1:17012`) — then speak an unmatched phrase in the HUD and
-George should answer from the 4070.
+Operator adds the Model Endpoint row (name "4070 LOCAL", base URL
+http://127.0.0.1:17012, model qwen2.5:7b-instruct, enabled — no /v1, no
+key) and speaks an unmatched phrase → George answers from the 4070.
+Then: operator installs deploy/jobs-4070 on the 4070 (Mode B) to light up
+the cookbook's 4070 download target; arc-close QA sweep after.
 
 ## Environment notes / lessons (this session)
 

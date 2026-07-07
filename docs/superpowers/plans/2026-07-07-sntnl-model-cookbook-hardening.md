@@ -71,14 +71,23 @@ generation/validation/probes/preflight, and the UI runtime seam.
 - Tests: command-construction pins (flags present, digest-pinned image
   refs, no :latest), runtime fallback order.
 
-### Chunk 3: target picker UX (cookbook UI) — DESIGN DECIDED 2026-07-07, not started
-Operator decision: **4070-side pull via tunnel** — a small job endpoint on
-the 4070 (published to the ThinkPad over the existing 4070-initiated
-reverse-tunnel pattern, like the STT server; port from the reserved
-17010-17019 range) executes pinned downloads on the 4070 itself. NO
-ThinkPad→4070 ssh exception; the one-way network rule stands. Needs a 4070
-deploy bundle + operator Mode B install — plan the job-runner contract
-before delegating.
+### Chunk 3: target picker UX (cookbook UI) — ✅ DONE 2026-07-07 @ 9d7fdf7
+Operator decision: **4070-side pull via tunnel** (no ThinkPad→4070 ssh;
+one-way rule stands). Shipped: deploy/jobs-4070 bundle (token-gated
+loopback job server, 4070 binds 17015 / tunnel publishes 17014, two job
+kinds only, 2h timeout, single-job lock), ThinkPad-side pin authority +
+job dispatch + status polling, System ThinkPad|4070 picker with per-target
+hwfit. Codex implementation + Claude amendment. Gate 4857/4/0.
+**Pin-before-pull (operator directive, same date):** every ollama download
+resolves the registry manifest digest over TLS and locks it BEFORE the
+first pull; locked digest wins (drift refused); pulls use the plain tag +
+post-pull stored-manifest hash verify — `name@sha256:` pull syntax is
+REJECTED by real ollama 0.31.1 (verified live; chunk 1's re-pull form was
+broken and is replaced). 4070 pull jobs require a digest; hf.co/… refs
+refused both ends.
+REMAINING (OWNER, Mode B): install deploy/jobs-4070 on the 4070
+(install.sh prints the token scp recipe) — until then the 4070 picker
+option shows unavailable. Then arc-close QA sweep over chunks 1-3.
 
 - "System" selector: ThinkPad (local) | 4070 (ssh target from cookbook ssh
   config) | custom; "Location" = cache_root per system with sane defaults;
