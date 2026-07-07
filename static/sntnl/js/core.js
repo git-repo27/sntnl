@@ -37,6 +37,9 @@ const INTERIOR_PARTICLES = 4800;
 // +10% density in a band where the old dotted ring used to sit (~0.72r) —
 // a subtle denser current in the liquid marking the same orbit.
 const LIQUID_BAND_PARTICLES = 480;
+// A smidge more fill between the ring and the heart (operator 2026-07-07):
+// the mid-interior (0.36–0.70r) reads fuller in the animation's early frame.
+const MID_FILL_PARTICLES = 520;
 // Operator taste pass 2026-07-06: the web IS the aesthetic — denser lines,
 // smaller/crisper points that read as constellation nodes, not spheres.
 // Jarvis2 reference: a crystalline lattice — MANY SHORT links between close
@@ -262,7 +265,7 @@ void main() {
   float flicker = 0.85 + 0.15 * sin((vSeed * 37.0) + (dist * 26.0));
 
   float pulseGlow = (1.0 - uStateBlend) * 0.55 + vPulse * 1.5;
-  float bright = 0.34 + (0.6 * wThinking) + (1.3 * wExecuting) + pulseGlow + (0.45 * uAudio) + (0.35 * uAudioLow);
+  float bright = 0.357 + (0.6 * wThinking) + (1.3 * wExecuting) + pulseGlow + (0.45 * uAudio) + (0.35 * uAudioLow);
   // The heart blazes with the voice's low end; synapse flares and the
   // heartbeat ride on top of everything.
   bright += vCore * (0.3 + 1.1 * uAudioLow) + vFlare;
@@ -332,7 +335,7 @@ void main() {
   float shimmer = 0.60 + 0.40 * sin(uTime * 1.7 + vSeed * 13.0);
   // The neural web: clearly present at rest (Jarvis2), luminous when spoken
   // to, pulsing with the liquid density waves.
-  float alpha = (0.30 + 0.06 * wListening) * shimmer * (1.0 + 1.6 * uAudioHigh + 0.7 * uAudio);
+  float alpha = (0.315 + 0.06 * wListening) * shimmer * (1.0 + 1.6 * uAudioHigh + 0.7 * uAudio);
   alpha *= (0.65 + 0.55 * vWave);
   // Dendrites read a step brighter (+10%, operator pass).
   alpha *= mix(1.0, 1.10, vDendrite);
@@ -455,15 +458,21 @@ function buildSphereCloud(shellCount, interiorCount, coreCount) {
     // (the liquid); core-cluster particles crowd the center (the heart).
     // Interior liquid fills the ball to the glass (0.25→0.97), biased toward
     // the outer edges so the sphere reads full, not hollow-rimmed. The first
-    // slice of interior particles forms the dotted-ring band at ~0.72r.
-    const isBand = isInterior && i - shellCount < LIQUID_BAND_PARTICLES;
+    // slice of interior particles forms the dotted-ring band at ~0.72r; the
+    // second fills the mid-interior between the ring and the heart.
+    const interiorIndex = i - shellCount;
+    const isBand = isInterior && interiorIndex < LIQUID_BAND_PARTICLES;
+    const isMidFill = isInterior && !isBand
+      && interiorIndex < LIQUID_BAND_PARTICLES + MID_FILL_PARTICLES;
     const radius = isCore
       ? 0.04 + Math.pow(Math.random(), 1.6) * 0.30
       : isBand
         ? 0.70 + Math.random() * 0.08
-        : isInterior
-          ? 0.25 + Math.pow(Math.random(), 0.75) * 0.72
-          : 1 + (Math.random() - 0.5) * 0.20;
+        : isMidFill
+          ? 0.36 + Math.random() * 0.34
+          : isInterior
+            ? 0.25 + Math.pow(Math.random(), 0.75) * 0.72
+            : 1 + (Math.random() - 0.5) * 0.20;
 
     const x = Math.sin(phi) * Math.cos(theta) * radius;
     const y = Math.sin(phi) * Math.sin(theta) * radius;
@@ -682,7 +691,7 @@ function createCore(canvas) {
   const particleCount = chooseParticleCount(devicePixelRatio);
   const geometry = buildSphereCloud(
     particleCount,
-    INTERIOR_PARTICLES + LIQUID_BAND_PARTICLES,
+    INTERIOR_PARTICLES + LIQUID_BAND_PARTICLES + MID_FILL_PARTICLES,
     CORE_CLUSTER_PARTICLES
   );
   const accent = readAccentFromCSS();
