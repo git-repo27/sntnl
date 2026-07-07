@@ -329,6 +329,33 @@ call the internal debounced search immediately;
 - [ ] Record measured numbers here; docs pass: SNTNL.md settings table +
   ARCHITECTURE.md voice section (already flagged stale pre-addenda).
 
+## Status 2026-07-06 — chunks 0-3 SHIPPED (Codex ×4, reviewed+gated by Claude)
+
+- Chunk 1 remote routing: 255b105 (gate 4758/4/0)
+- Chunk 0 server bundle: 395e756 (worktree gate 4757/4/0; + Claude fix:
+  startup model preload — lazy first-load always blew the 1.5 s budget)
+- Chunk 2 streaming: 18227c0 (gate 4781/4/0; + Claude fix: 4 s watchdog on
+  the final await — black-holed tunnel must fall back, not hang)
+- Chunk 3 voice AI actions: ffb9ec3 (gate 4788/4/0)
+- Codex "3 skipped" reports were concurrency artifacts; every Claude-run
+  gate showed the canonical 4 skips.
+
+**QA sweep (combined diff 14c9ecf..ffb9ec3): P0: none | P1: none | P2:**
+1. server.py /stream: unbounded per-connection audio buffer (authenticated
+   loopback only; client bounds utterances) — add a max-buffer cutoff.
+2. Sync httpx in async routes (0.2 s health probe, 1.5 s remote POST)
+   blocks the event loop — same class as the pre-existing local-whisper
+   blocking, not a regression; consider an asyncio.to_thread pass.
+3. voice.js handleCommandRunResult catch labels every prefix-run rejection
+   NO MODEL CONNECTED — wrong label for "search brain" (practically
+   unreachable: runSearch swallows network errors).
+4. voice.js reads stats.streaming once at init — a 4070 that comes up
+   later isn't used for streaming until HUD reload (fast POST path still
+   engages via per-request health probe).
+
+Chunk 4 (operator, Mode B) remains: install on 4070, token copy, bench →
+model adoption, live tunnel smoke + fallback proof. Record numbers here.
+
 ## Self-review notes
 
 - Spec coverage: bridge (chunk 0 units), router+budgets+HUD engine (1),
