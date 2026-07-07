@@ -842,7 +842,11 @@ a.trail-row:hover span:not(.trail-kind) {
 
 .term-dock.is-open {
   border-color: var(--border-strong);
-  background: var(--shade-heavy);
+  /* Slightly translucent even when open: the orb's diffuse drifts behind
+     the shell text (operator 2026-07-07). Blur bumped to keep glyphs
+     readable over the moving field. */
+  background: rgba(0, 0, 0, 0.52);
+  backdrop-filter: blur(7px);
 }
 
 .term-dock-toggle {

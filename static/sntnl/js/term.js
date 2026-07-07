@@ -38,25 +38,30 @@ function cssVar(name, fallback) {
 
 function terminalTheme() {
   return {
-    background: cssVar('--bg-deep', '#020201'),
+    // Transparent: the dock's translucent shade provides the dark ground so
+    // the orb's diffuse glow stays visible behind the text (operator
+    // 2026-07-07 — background only; terminal behavior untouched).
+    background: 'rgba(2, 2, 1, 0)',
     foreground: cssVar('--text', '#e9dcc0'),
     cursor: cssVar('--accent', '#e8b34a'),
     cursorAccent: cssVar('--bg-deep', '#020201'),
     selectionBackground: cssVar('--accent-soft', 'rgba(232, 179, 74, 0.18)'),
-    black: '#050505',
-    brightBlack: cssVar('--text-dim', '#746a55'),
-    red: cssVar('--danger', '#ff6d57'),
-    brightRed: cssVar('--danger', '#ff6d57'),
-    green: cssVar('--good', '#79d38a'),
-    brightGreen: cssVar('--good', '#79d38a'),
-    yellow: cssVar('--warn', '#e8b34a'),
-    brightYellow: cssVar('--warn', '#e8b34a'),
-    blue: cssVar('--accent-dim', '#7b6029'),
-    brightBlue: cssVar('--accent', '#e8b34a'),
-    magenta: cssVar('--text-lo', '#a99a77'),
-    brightMagenta: cssVar('--text-hi', '#fff4d8'),
-    cyan: cssVar('--accent', '#e8b34a'),
-    brightCyan: cssVar('--accent', '#e8b34a'),
+    // True ANSI-dark palette: TUI output keeps real reds/greens/blues
+    // instead of the old all-amber remap.
+    black: '#0a0a0a',
+    brightBlack: '#5c5852',
+    red: '#ff5f56',
+    brightRed: '#ff8078',
+    green: '#5af78e',
+    brightGreen: '#8affab',
+    yellow: '#f3f99d',
+    brightYellow: '#fffdc2',
+    blue: '#57c7ff',
+    brightBlue: '#8fd8ff',
+    magenta: '#ff6ac1',
+    brightMagenta: '#ff92d0',
+    cyan: '#9aedfe',
+    brightCyan: '#c5f5ff',
     white: cssVar('--text', '#e9dcc0'),
     brightWhite: cssVar('--text-hi', '#fff4d8')
   };
@@ -146,6 +151,7 @@ function ensureTerminal() {
 
   state.terminal = new Terminal({
     allowProposedApi: false,
+    allowTransparency: true,
     convertEol: false,
     cursorBlink: true,
     fontFamily: cssVar('--font-mono', '"SNTNL Fira Code", monospace'),
