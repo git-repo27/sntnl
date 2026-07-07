@@ -105,3 +105,21 @@ def test_term_js_market_view_colored_chart_and_timer_contract():
     assert "color=true" in src
     assert "renderAnsiToDom(refs.marketChart, text);" in src
     assert "window.sntnlMarketPane = { show: showMarketPane };" in src
+
+
+def test_term_dock_is_resizable_with_persisted_height():
+    html = _src(_HTML)
+    assert 'id="term-dock-resize"' in html
+
+    src = _src(_TERM_JS)
+    assert "const DOCK_HEIGHT_KEY = 'sntnl-term-dock-height';" in src
+    assert "dock.style.setProperty('--term-dock-height'" in src
+    assert "window.localStorage.setItem(DOCK_HEIGHT_KEY" in src
+    # xterm refits and the market chart refetches at the new grid
+    assert "state.fit?.fit();" in src
+    assert "if (state.view === 'market') loadMarketChart();" in src
+    assert "function marketChartGrid()" in src
+    assert "width=${grid.width}&height=${grid.height}" in src
+
+    css = (_REPO / "static" / "sntnl" / "sntnl.css").read_text(encoding="utf-8")
+    assert "var(--term-dock-height, clamp(196px, 34vh, 360px))" in css

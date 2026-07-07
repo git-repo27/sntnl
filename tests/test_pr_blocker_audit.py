@@ -233,7 +233,11 @@ def test_invalid_limit_exits_cleanly(capsys):
     assert "must be a positive integer" in capsys.readouterr().err
 
 
-def test_help_includes_limit():
+def test_help_includes_limit(monkeypatch):
+    # Python 3.14 argparse colorizes help under FORCE_COLOR (ANSI codes split
+    # the substrings this test pins) — the test controls its own color env.
+    monkeypatch.delenv("FORCE_COLOR", raising=False)
+    monkeypatch.setenv("NO_COLOR", "1")
     audit = load_module()
 
     help_text = audit.build_parser().format_help()

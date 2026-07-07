@@ -40,7 +40,8 @@ const state = {
   target: '',
   marketSymbol: DEFAULT_MARKET_SYMBOL,
   marketWatchlist: [],
-  marketRefreshTimer: 0
+  marketRefreshTimer: 0,
+  resizing: false
 };
 
 function cssVar(name, fallback) {
@@ -349,9 +350,26 @@ function normalizeMarketSymbol(symbol) {
   return clean || state.marketSymbol || DEFAULT_MARKET_SYMBOL;
 }
 
+const DOCK_HEIGHT_KEY = 'sntnl-term-dock-height';
+const DOCK_MIN_H = 140;
+
+function marketChartGrid() {
+  // Grid follows the visible pane so a taller/wider dock means a genuinely
+  // bigger chart (more rows/bars), not a scaled one. Cell ≈ 12px mono.
+  const pane = document.getElementById('term-market');
+  const rect = pane && !pane.hidden ? pane.getBoundingClientRect() : null;
+  const cols = rect ? Math.floor((rect.width - 24) / 7.3) : 120;
+  const rows = rect ? Math.floor((rect.height - 46) / 15) : 24;
+  return {
+    width: Math.max(40, Math.min(400, cols || 120)),
+    height: Math.max(8, Math.min(60, rows || 24))
+  };
+}
+
 function chartUrlForSymbol(symbol) {
   const encoded = encodeURIComponent(normalizeMarketSymbol(symbol));
-  return `${MARKET_CHART_BASE_URL}/${encoded}/terminal?range=6mo&interval=1d&width=120&height=24&color=true`;
+  const grid = marketChartGrid();
+  return `${MARKET_CHART_BASE_URL}/${encoded}/terminal?range=6mo&interval=1d&width=${grid.width}&height=${grid.height}&color=true`;
 }
 
 function stopMarketRefresh() {
@@ -465,6 +483,67 @@ window.sntnlTerminalDock = {
   }
 };
 
+function pageZoom() {
+  // The HUD auto-fit sets CSS zoom; rects report screen px while the height
+  // var is CSS px — divide rect measurements by the zoom to stay consistent.
+  const bodyZoom = parseFloat(getComputedStyle(document.body).zoom) || 1;
+  const rootZoom = parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
+  return bodyZoom * rootZoom || 1;
+}
+
+function applyDockHeight(px) {
+  const dock = document.querySelector('.term-dock');
+  if (!dock) return;
+  const max = Math.floor(window.innerHeight * 0.8);
+  const height = Math.max(DOCK_MIN_H, Math.min(max, Math.round(px)));
+  dock.style.setProperty('--term-dock-height', `${height}px`);
+}
+
+function initDockResize() {
+  const handle = document.getElementById('term-dock-resize');
+  const panel = document.getElementById('term-dock-panel');
+  if (!handle || !panel) return;
+  const saved = Number(window.localStorage.getItem(DOCK_HEIGHT_KEY));
+  if (Number.isFinite(saved) && saved >= DOCK_MIN_H) applyDockHeight(saved);
+  let startY = 0;
+  let startH = 0;
+  let refitTimer = 0;
+  const onMove = (event) => {
+    if (!state.resizing) return;
+    applyDockHeight(startH + (startY - event.clientY) / pageZoom());
+    window.clearTimeout(refitTimer);
+    refitTimer = window.setTimeout(() => {
+      try { state.fit?.fit(); } catch (_) {}
+    }, 80);
+  };
+  const onUp = () => {
+    if (!state.resizing) return;
+    state.resizing = false;
+    document.body.classList.remove('is-dock-resizing');
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp);
+    // Save the target var, not the rect — the height is still animating
+    // (180ms transition) when pointerup fires.
+    const dock = document.querySelector('.term-dock');
+    const target = parseInt(dock?.style.getPropertyValue('--term-dock-height'), 10);
+    if (Number.isFinite(target) && target >= DOCK_MIN_H) {
+      window.localStorage.setItem(DOCK_HEIGHT_KEY, String(target));
+    }
+    try { state.fit?.fit(); } catch (_) {}
+    // A new grid means a new chart — refetch rather than stretch.
+    if (state.view === 'market') loadMarketChart();
+  };
+  handle.addEventListener('pointerdown', (event) => {
+    event.preventDefault();
+    state.resizing = true;
+    startY = event.clientY;
+    startH = panel.getBoundingClientRect().height / pageZoom();
+    document.body.classList.add('is-dock-resizing');
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  });
+}
+
 function initTerminalDock() {
   if (!refs.dock || !refs.toggle || !refs.mount || !refs.readout) return;
 
@@ -491,6 +570,7 @@ function initTerminalDock() {
     attributeFilter: ['data-sntnl-theme', 'style']
   });
 
+  initDockResize();
   window.addEventListener('beforeunload', closeSocket);
 }
 
