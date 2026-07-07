@@ -96,7 +96,7 @@ def test_voice_js_checks_dictation_before_panel_commands_and_intents():
     assert dictation_idx < command_idx < intent_idx
     dictation_block = src[dictation_idx:command_idx]
     assert "const captured = await captureDictatedNote(dictatedNote);" in dictation_block
-    assert "setVoiceStatusWithLatency('CAPTURED', performance.now() - transcribeStartedAt);" in dictation_block
+    assert "setVoiceStatusWithLatency('CAPTURED', performance.now() - transcribeStartedAt, payload.engine);" in dictation_block
     assert "showDictationResult();" in dictation_block
     assert "setVoiceStatus('CAPTURE FAILED');" in dictation_block
     assert re.search(r"if \(dictatedNote\) \{[\s\S]+return;[\s\S]+\}", dictation_block)
@@ -169,15 +169,17 @@ def test_voice_js_fetches_and_plays_short_tts_acks_after_command_and_dictation()
 
 def test_voice_js_renders_transcription_latency_from_client_fetch_timing():
     src = _src(_VOICE_JS)
-    assert "function setVoiceStatusWithLatency(status, latencyMs)" in src
-    assert "`${status} · ${(latencyMs / 1000).toFixed(1)}s`" in src
+    assert "function setVoiceStatusWithLatency(status, latencyMs, engine)" in src
+    assert "const engineLabel = engine ? ` · ${engine}` : '';" in src
+    assert "`${status} · ${(latencyMs / 1000).toFixed(1)}s${engineLabel}`" in src
     assert "const transcribeStartedAt = performance.now();" in src
     assert re.search(
         r"const response = await fetch\(TRANSCRIBE_URL,[\s\S]+?const latencyMs = performance\.now\(\) - transcribeStartedAt;",
         src,
     )
-    assert "setVoiceStatusWithLatency('COMMAND', latencyMs);" in src
-    assert "setVoiceStatusWithLatency('HEARD', latencyMs);" in src
+    assert "setVoiceStatusWithLatency('CAPTURED', performance.now() - transcribeStartedAt, payload.engine);" in src
+    assert "setVoiceStatusWithLatency('COMMAND', latencyMs, payload.engine);" in src
+    assert "setVoiceStatusWithLatency('HEARD', latencyMs, payload.engine);" in src
     assert src.count("fetch(STATS_URL") == 1
 
 

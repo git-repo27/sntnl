@@ -79,8 +79,9 @@ function setVoiceStatus(text) {
   if (refs.voiceStatus) refs.voiceStatus.textContent = text;
 }
 
-function setVoiceStatusWithLatency(status, latencyMs) {
-  setVoiceStatus(`${status} · ${(latencyMs / 1000).toFixed(1)}s`);
+function setVoiceStatusWithLatency(status, latencyMs, engine) {
+  const engineLabel = engine ? ` · ${engine}` : '';
+  setVoiceStatus(`${status} · ${(latencyMs / 1000).toFixed(1)}s${engineLabel}`);
 }
 
 function ackPhraseForCommand(command) {
@@ -499,7 +500,7 @@ async function onRecorderStop() {
     if (dictatedNote) {
       const captured = await captureDictatedNote(dictatedNote);
       if (captured) {
-        setVoiceStatusWithLatency('CAPTURED', performance.now() - transcribeStartedAt);
+        setVoiceStatusWithLatency('CAPTURED', performance.now() - transcribeStartedAt, payload.engine);
         flashCoreExecuting();
         showDictationResult();
         speakAck('captured');
@@ -512,13 +513,13 @@ async function onRecorderStop() {
     const voiceCommand = matchVoiceCommand(transcript);
     if (voiceCommand) {
       executeVoiceCommand(voiceCommand);
-      setVoiceStatusWithLatency('COMMAND', latencyMs);
+      setVoiceStatusWithLatency('COMMAND', latencyMs, payload.engine);
       flashCoreExecuting();
       showCommandResult(voiceCommand);
       speakAck(ackPhraseForCommand(voiceCommand));
       return;
     }
-    setVoiceStatusWithLatency('HEARD', latencyMs);
+    setVoiceStatusWithLatency('HEARD', latencyMs, payload.engine);
     showResult(transcript, matchIntent(transcript));
   } catch (_) {
     setVoiceStatus('STT ERROR');

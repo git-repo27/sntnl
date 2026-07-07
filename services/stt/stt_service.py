@@ -12,6 +12,11 @@ from typing import Optional, Dict, Any
 
 logger = logging.getLogger(__name__)
 
+HEALTH_TIMEOUT_S = 0.2
+REMOTE_BUDGET_S = 1.5
+HEALTHY_TTL_S = 10.0
+DOWN_COOLDOWN_S = 30.0
+
 
 class STTService:
     """Multi-provider STT service.
@@ -29,6 +34,10 @@ class STTService:
         self._model_load_ms = None
         self._latency_runs = deque(maxlen=20)
         self._last_audio_s = None
+        self._last_remote_audio_s = None
+        self._remote_state = None
+        self._remote_model = None
+        self.last_engine = "local"
 
     # ── Settings ──
 
@@ -40,6 +49,9 @@ class STTService:
             "stt_provider": saved.get("stt_provider", "disabled"),
             "stt_model": saved.get("stt_model", "base"),
             "stt_language": saved.get("stt_language", ""),
+            "stt_remote_url": saved.get("stt_remote_url", "http://127.0.0.1:7010"),
+            "stt_remote_enabled": saved.get("stt_remote_enabled", True),
+            "stt_remote_token_path": saved.get("stt_remote_token_path", "~/.config/sntnl/stt-token"),
         }
 
     @property
@@ -139,6 +151,83 @@ class STTService:
             if tmp_path:
                 Path(tmp_path).unlink(missing_ok=True)
 
+    # ── Remote 4070 STT ──
+
+    def _remote_url(self) -> str:
+        settings = self._load_settings()
+        return str(settings.get("stt_remote_url") or "http://127.0.0.1:7010").rstrip("/")
+
+    def _read_remote_token(self) -> Optional[str]:
+        settings = self._load_settings()
+        token_path = Path(settings.get("stt_remote_token_path") or "~/.config/sntnl/stt-token").expanduser()
+        try:
+            token = token_path.read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeDecodeError):
+            return None
+        return token or None
+
+    def _remote_headers(self) -> Optional[Dict[str, str]]:
+        token = self._read_remote_token()
+        if not token:
+            return None
+        return {"Authorization": f"Bearer {token}"}
+
+    def _mark_remote_down(self):
+        self._remote_state = {"ok": False, "checked_at": time.monotonic()}
+        self._remote_model = None
+
+    def _remote_ready(self) -> bool:
+        settings = self._load_settings()
+        if not settings.get("stt_remote_enabled", True):
+            return False
+
+        headers = self._remote_headers()
+        if not headers:
+            return False
+
+        now = time.monotonic()
+        st = self._remote_state
+        if st and (
+            (st["ok"] and now - st["checked_at"] < HEALTHY_TTL_S)
+            or (not st["ok"] and now - st["checked_at"] < DOWN_COOLDOWN_S)
+        ):
+            return st["ok"]
+
+        ok = False
+        try:
+            r = httpx.get(self._remote_url() + "/health", headers=headers, timeout=HEALTH_TIMEOUT_S)
+            ok = r.status_code == 200
+            self._remote_model = r.json().get("model") if ok else None
+        except Exception:
+            ok = False
+            self._remote_model = None
+        self._remote_state = {"ok": ok, "checked_at": now}
+        return ok
+
+    def _transcribe_remote(self, audio_bytes: bytes) -> str:
+        self._last_remote_audio_s = None
+        headers = self._remote_headers()
+        if not headers:
+            raise RuntimeError("remote STT token unavailable")
+
+        r = httpx.post(
+            self._remote_url() + "/transcribe",
+            headers=headers,
+            content=audio_bytes,
+            timeout=REMOTE_BUDGET_S,
+        )
+        if r.status_code != 200:
+            raise RuntimeError(f"remote STT returned {r.status_code}")
+
+        result = r.json()
+        duration = result.get("duration_s")
+        if duration is not None:
+            try:
+                self._last_remote_audio_s = float(duration)
+            except (TypeError, ValueError):
+                self._last_remote_audio_s = None
+        return str(result.get("text", ""))
+
     # ── API endpoint ──
 
     def _transcribe_api(self, audio_bytes: bytes, endpoint_id: str, model: str, language: str = "") -> Optional[str]:
@@ -200,16 +289,34 @@ class STTService:
 
         started = time.monotonic()
         audio_s = None
+        recorded_provider = provider
+        recorded_model = model
         if provider == "local":
-            text = self._transcribe_local(audio_bytes, language)
-            audio_s = self._last_audio_s
+            text = None
+            if settings.get("stt_remote_enabled", True) and self._read_remote_token() and self._remote_ready():
+                try:
+                    text = self._transcribe_remote(audio_bytes)
+                    audio_s = self._last_remote_audio_s
+                    recorded_provider = "remote"
+                    recorded_model = self._remote_model or model
+                    self.last_engine = "4070"
+                except Exception:
+                    self._mark_remote_down()
+
+            if recorded_provider != "remote":
+                text = self._transcribe_local(audio_bytes, language)
+                audio_s = self._last_audio_s
+                recorded_provider = "local"
+                recorded_model = model
+                self.last_engine = "local"
         elif provider.startswith("endpoint:"):
             endpoint_id = provider.split(":", 1)[1]
             text = self._transcribe_api(audio_bytes, endpoint_id, model, language)
+            self.last_engine = "endpoint"
         else:
             logger.error(f"Unknown STT provider: {provider}")
             return None
-        self._record_latency((time.monotonic() - started) * 1000, audio_s, provider, model)
+        self._record_latency((time.monotonic() - started) * 1000, audio_s, recorded_provider, recorded_model)
         return text
 
     def get_stats(self) -> Dict[str, Any]:
@@ -227,6 +334,14 @@ class STTService:
             "provider": effective_provider,
             "model": settings["stt_model"],
             "language": settings.get("stt_language", ""),
+            "engine": self.last_engine,
+            "remote_available": bool(
+                settings.get("stt_remote_enabled", True)
+                and self._read_remote_token()
+                and self._remote_state
+                and self._remote_state.get("ok")
+            ),
+            "remote_model": self._remote_model,
             "last_latency_ms": last_latency_ms,
             "avg_latency_ms": avg_latency_ms,
             "runs": runs,

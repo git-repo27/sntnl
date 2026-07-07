@@ -45,7 +45,7 @@ def setup_stt_routes(stt_service, vad_probe=None):
                     detail={"message": "Transcription failed"}
                 )
 
-            return {"text": text}
+            return {"text": text, "engine": stt_service.last_engine}
 
         except HTTPException:
             raise
