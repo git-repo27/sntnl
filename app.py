@@ -766,6 +766,9 @@ app.include_router(setup_font_routes())
 from routes.market_routes import setup_market_routes
 app.include_router(setup_market_routes())
 
+from routes.briefing_routes import setup_briefing_routes
+app.include_router(setup_briefing_routes())
+
 
 # MCP (Model Context Protocol)
 from src.mcp_manager import McpManager

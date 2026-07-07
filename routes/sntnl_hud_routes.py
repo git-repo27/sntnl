@@ -613,12 +613,17 @@ def setup_sntnl_hud_routes(task_scheduler=None) -> APIRouter:
 
     @router.post("/api/sntnl/brief/run")
     async def sntnl_market_brief(request: Request):
-        """Deterministic daily market brief → note (Second Brain trail)."""
+        """Full market + RSS briefing -> note (Second Brain trail)."""
         user = require_user_or_scope(request, "sntnl:brief")
-        from services.market.daily_brief import build_daily_brief, publish_brief
-        content = await build_daily_brief()
-        note_id = publish_brief(user, content)
-        return {"status": "ok", "note_id": note_id, "title": content.splitlines()[0]}
+        from services.briefing import runner
+
+        try:
+            result = await runner.run_full(user=user)
+        except runner.BriefingBusyError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except runner.BriefingRunError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        return {"status": result["status"], "note_id": result["note_id"], "title": result["title"]}
 
     @router.post("/api/sntnl/converse")
     async def sntnl_converse(request: Request):

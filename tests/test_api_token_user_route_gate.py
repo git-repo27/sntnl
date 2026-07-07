@@ -208,14 +208,13 @@ async def test_sntnl_read_routes_reject_api_token_without_scope(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_sntnl_brief_scope_allows_only_brief_run(monkeypatch):
-    import services.market.daily_brief as daily_brief
     import routes.sntnl_hud_routes as hud_routes
+    from services.briefing import runner
 
-    async def _build_daily_brief():
-        return "# MARKET BRIEF\nBody"
+    async def _run_full(*, user):
+        return {"status": "ok", "note_id": f"note-{user}", "title": "# MARKET BRIEF", "markdown": "# MARKET BRIEF\nBody"}
 
-    monkeypatch.setattr(daily_brief, "build_daily_brief", _build_daily_brief)
-    monkeypatch.setattr(daily_brief, "publish_brief", lambda owner, content: f"note-{owner}")
+    monkeypatch.setattr(runner, "run_full", _run_full)
     run_brief = _route_endpoint(
         hud_routes.setup_sntnl_hud_routes(),
         "POST",
