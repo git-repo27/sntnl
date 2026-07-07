@@ -1,5 +1,6 @@
 import socket
 from unittest.mock import AsyncMock
+from pathlib import Path
 
 import pytest
 
@@ -17,6 +18,14 @@ def _model_serve_endpoint():
         if route.path == "/api/model/serve" and "POST" in route.methods:
             return route.endpoint
     raise AssertionError("POST /api/model/serve route not found")
+
+
+def _cookbook_state_endpoint():
+    router = cookbook_routes.setup_cookbook_routes()
+    for route in router.routes:
+        if route.path == "/api/cookbook/state" and "GET" in route.methods:
+            return route.endpoint
+    raise AssertionError("GET /api/cookbook/state route not found")
 
 
 def _admin_request() -> Request:
@@ -235,15 +244,76 @@ async def test_local_container_serve_allows_generated_docker_exec_when_enabled(
     assert "docker exec ollama-rocm ollama show llama3" in runner
 
 
+@pytest.mark.asyncio
+async def test_local_container_serve_allows_generated_podman_exec_when_enabled(
+    monkeypatch,
+    tmp_path,
+):
+    checked_binaries = []
+    launched_commands = []
+
+    async def binary_available(binary, remote, ssh_port, **kwargs):
+        checked_binaries.append(binary)
+        return True
+
+    class _Stderr:
+        async def read(self):
+            return b"mock launch stopped"
+
+    class _Process:
+        returncode = 1
+        stderr = _Stderr()
+
+        async def wait(self):
+            return None
+
+    async def launch(command, **kwargs):
+        launched_commands.append(command)
+        return _Process()
+
+    monkeypatch.setattr(cookbook_routes, "require_admin", lambda request: None)
+    monkeypatch.setattr(cookbook_routes, "_binary_available", binary_available)
+    monkeypatch.setattr(cookbook_routes, "TMUX_LOG_DIR", tmp_path)
+    monkeypatch.setattr(
+        cookbook_routes,
+        "load_stored_hf_token",
+        lambda **kwargs: "",
+    )
+    monkeypatch.setattr(
+        cookbook_routes.asyncio,
+        "create_subprocess_shell",
+        launch,
+    )
+
+    response = await _model_serve_endpoint()(
+        _admin_request(),
+        ServeRequest(
+            repo_id="llama3",
+            cmd="podman exec ollama-rocm ollama show llama3",
+        ),
+    )
+
+    assert checked_binaries == ["tmux", "podman"]
+    assert launched_commands
+    assert response["error"] == "mock launch stopped"
+    runner = next(tmp_path.glob("serve-*_run.sh")).read_text(encoding="utf-8")
+    assert "podman exec ollama-rocm ollama show llama3" in runner
+
+
 @pytest.mark.parametrize(
     "cmd",
     [
         "docker run --rm alpine",
+        "podman run --rm alpine",
+        "nerdctl exec ollama-rocm ollama show llama3",
         "docker exec random-container ollama show llama3",
+        "podman exec random-container ollama show llama3",
         "docker compose up",
         "docker exec ollama-rocm ollama rm llama3",
+        "podman exec ollama-rocm ollama rm llama3",
         "docker exec ollama-test ollama rm llama3",
         "docker exec ollama-rocm ollama pull llama3",
+        "podman exec ollama-rocm ollama pull llama3",
         "docker exec ollama-test ollama show llama3",
         "docker exec ollama-test sh -c 'ollama show llama3'",
         "docker exec ollama-test ollama show llama3; id",
@@ -269,6 +339,9 @@ def test_generated_ollama_import_shape_is_narrowly_allowed():
         "docker exec ollama-test ollama-import org/model model 8192 model.gguf"
     )
     assert cookbook_routes._is_generated_ollama_docker_exec_cmd(
+        "podman exec ollama-test ollama-import org/model model 8192 model.gguf"
+    )
+    assert cookbook_routes._is_generated_ollama_docker_exec_cmd(
         "docker exec ollama-test ollama-import org/model model 8192"
     )
     assert not cookbook_routes._is_generated_ollama_docker_exec_cmd(
@@ -279,6 +352,9 @@ def test_generated_ollama_import_shape_is_narrowly_allowed():
 def test_generated_ollama_show_shape_is_narrowly_allowed():
     assert cookbook_routes._is_generated_ollama_docker_exec_cmd(
         "docker exec ollama-rocm ollama show llama3:latest"
+    )
+    assert cookbook_routes._is_generated_ollama_docker_exec_cmd(
+        "podman exec ollama-rocm ollama show llama3:latest"
     )
 
 
@@ -337,3 +413,65 @@ def test_local_ollama_download_probe_keeps_docker_fallback_when_allowed():
     assert "docker ps" in rendered
     assert "docker exec ${ODYSSEUS_OLLAMA_CONTAINER}" in rendered
     assert "ODYSSEUS_OLLAMA_PULL_CMD" in rendered
+
+
+def test_local_ollama_download_probe_uses_resolved_podman_runtime():
+    lines = []
+
+    cookbook_routes._append_local_ollama_download_command_lines(
+        lines,
+        "ollama pull llama3:latest",
+        docker_fallback_available=True,
+        docker_fallback_blocked=False,
+        container_runtime="podman",
+    )
+
+    rendered = "\n".join(lines)
+
+    assert "command -v podman" in rendered
+    assert "podman ps" in rendered
+    assert "podman exec ${ODYSSEUS_OLLAMA_CONTAINER}" in rendered
+    assert "docker ps" not in rendered
+
+
+def test_ollama_digest_probe_uses_resolved_podman_runtime(monkeypatch):
+    monkeypatch.setattr(
+        cookbook_routes,
+        "_resolved_container_runtime",
+        lambda: "podman",
+        raising=False,
+    )
+    lines = []
+
+    cookbook_routes._append_ollama_digest_probe_lines(lines, "llama3:latest")
+
+    rendered = "\n".join(lines)
+
+    assert "command -v podman" in rendered
+    assert "podman exec" in rendered
+
+
+@pytest.mark.asyncio
+async def test_cookbook_state_includes_resolved_container_runtime(monkeypatch, tmp_path):
+    monkeypatch.setattr(cookbook_routes, "require_admin", lambda request: None)
+    monkeypatch.setattr(cookbook_routes, "COOKBOOK_STATE_FILE", str(tmp_path / "state.json"))
+    monkeypatch.setattr(
+        cookbook_routes,
+        "_resolved_container_runtime",
+        lambda: "podman",
+        raising=False,
+    )
+
+    response = await _cookbook_state_endpoint()(_admin_request())
+
+    assert response["env"]["containerRuntime"] == "podman"
+
+
+def test_cookbook_js_sidecar_commands_use_state_runtime():
+    source = (Path(__file__).resolve().parent.parent / "static/js/cookbook.js").read_text(
+        encoding="utf-8"
+    )
+
+    assert "containerRuntime" in source
+    assert "cmd = `${_containerRuntime} exec ollama-test" in source
+    assert "cmd = `${_containerRuntime} exec ollama-rocm" in source

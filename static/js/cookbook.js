@@ -76,7 +76,7 @@ function _platformIcon(platform) {
   return '';
 }
 
-export let _envState = { env: 'none', envPath: '', hfToken: '', hfTokenConfigured: false, hfTokenMasked: '', gpus: '', remoteHost: '', servers: [], modelPaths: [], platform: '', hostPlatform: '', defaultServer: '' };
+export let _envState = { env: 'none', envPath: '', hfToken: '', hfTokenConfigured: false, hfTokenMasked: '', gpus: '', remoteHost: '', servers: [], modelPaths: [], platform: '', hostPlatform: '', containerRuntime: '', defaultServer: '' };
 let _lastCacheHostVal = null;
 let _cookbookOpeningSpinners = [];
 export function _lastCacheHost() { return _lastCacheHostVal; }
@@ -770,12 +770,13 @@ export function _buildServeCmd(f, modelName, backend) {
     }
   } else if (backend === 'ollama') {
     const ollamaPort = f.port || '11434';
+    const _containerRuntime = ['podman', 'docker'].includes(_envState.containerRuntime) ? _envState.containerRuntime : 'docker';
     // GGUF + Ollama: delegate to the iGPU-bound ollama-test container via
     // its /usr/local/bin/ollama-import helper. Plain `ollama serve` errors
     // 127 on hosts where ollama isn't on PATH (and even when it is, it
     // doesn't import the GGUF — it just starts the daemon). Args are all
     // literal so the cookbook validator (which bans &&/||/;/$() ) is
-    // happy: `docker exec ollama-test ollama-import <repo> <name> <ctx>
+    // happy: `<runtime> exec ollama-test ollama-import <repo> <name> <ctx>
     // <file>`. The helper handles the find/Modelfile/preload dance.
     if (modelName.includes('/') && (f.gguf_file || /-GGUF$/i.test(modelName))) {
       // HF-GGUF repo → import + preload + tail
@@ -787,12 +788,12 @@ export function _buildServeCmd(f, modelName, backend) {
       const _ctx = f.ctx || '8192';
       const _file = (f.gguf_file || '').split('/').pop() || '';
       // Trailing GGUF_FILE is optional; helper picks the first match if empty.
-      cmd = `docker exec ollama-test ollama-import ${modelName} ${_name} ${_ctx}${_file ? ' ' + _file : ''}`;
+      cmd = `${_containerRuntime} exec ollama-test ollama-import ${modelName} ${_name} ${_ctx}${_file ? ' ' + _file : ''}`;
     } else if (!modelName.includes('/') && modelName) {
       // Already-pulled Ollama tag (e.g. `qwen2.5:7b`). On kierkegaard the
       // runtime is the ROCm Ollama sidecar; this quick command verifies the
       // tag exists, then the backend auto-registers http://host.docker.internal:11434/v1.
-      cmd = `docker exec ollama-rocm ollama show ${modelName}`;
+      cmd = `${_containerRuntime} exec ollama-rocm ollama show ${modelName}`;
     } else {
       const bindHost = _envState.remoteHost ? '0.0.0.0' : '127.0.0.1';
       const hostEnv = ollamaPort !== '11434' ? `OLLAMA_HOST=${bindHost}:${ollamaPort} ` : '';
