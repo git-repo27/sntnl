@@ -292,6 +292,24 @@ def test_voice_js_stream_connect_watchdog_fails_fast():
     assert "clearStreamConnectTimer();" in open_block
 
 
+def test_hardcoded_say_commands_skip_the_converse_path():
+    # "tell me about yourself" answers from a canned line: no model call, no
+    # THINKING state — the reply is shown and spoken straight off the match.
+    commands_src = _src(_VOICE_COMMANDS_JS)
+    assert "export const SELF_INTRO" in commands_src
+    assert "{ phrase: 'tell me about yourself', label: 'INTRODUCTION', say: SELF_INTRO }" in commands_src
+    assert "{ phrase: 'introduce yourself', label: 'INTRODUCTION', say: SELF_INTRO }" in commands_src
+
+    voice_src = _src(_VOICE_JS)
+    say_idx = voice_src.index("voiceCommand.command.say")
+    converse_idx = voice_src.index("converse(transcript);")
+    assert say_idx < converse_idx
+    say_block = voice_src[say_idx:voice_src.index("if (voiceCommand) {", say_idx)]
+    assert "showConverseReply(voiceCommand.command.say);" in say_block
+    assert "speakAck(voiceCommand.command.say);" in say_block
+    assert "converse(" not in say_block
+
+
 def test_voice_command_module_does_not_call_chat_or_llm_paths():
     # Amended with the "market brief" command (feature 2): commands stay off
     # every chat/LLM path, but deterministic loopback POSTs for the brief and

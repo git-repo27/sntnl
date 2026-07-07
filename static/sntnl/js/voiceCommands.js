@@ -93,6 +93,15 @@ export async function runBrainVoiceSearch(capture) {
   return { ok: true, label: 'SEARCH BRAIN', ack: 'searching' };
 }
 
+// Hardcoded spoken reply — matched like any command, so it skips the
+// model round trip entirely and speaks the moment the transcript lands.
+// "Sentinel", not "S.N.T.N.L" — the letter-by-letter form is all hard stops
+// when spoken by TTS (operator request 2026-07-07).
+export const SELF_INTRO =
+  "I'm Sentinel — guardian, secretary, and the only member of staff who " +
+  "lives inside the graphics card. Everything I hear, think, and say stays " +
+  "in this room. Tea, regrettably, remains beyond my capabilities.";
+
 export const COMMANDS = [
   { phrase: 'open code', label: 'OPEN CODE', run: openCode },
   { phrase: 'close code', label: 'CLOSE CODE', run: closeCode },
@@ -101,7 +110,9 @@ export const COMMANDS = [
   { phrase: 'focused mode', label: 'FOCUSED MODE', run: focusedMode },
   { phrase: 'theme cyan', label: 'THEME CYAN', run: themeCyan },
   { phrase: 'theme classic', label: 'THEME CLASSIC', run: themeClassic },
-  { phrase: 'market brief', label: 'MARKET BRIEF', run: runMarketBrief }
+  { phrase: 'market brief', label: 'MARKET BRIEF', run: runMarketBrief },
+  { phrase: 'tell me about yourself', label: 'INTRODUCTION', say: SELF_INTRO },
+  { phrase: 'introduce yourself', label: 'INTRODUCTION', say: SELF_INTRO }
 ];
 
 export const PREFIX_COMMANDS = [

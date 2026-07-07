@@ -762,6 +762,16 @@ async function handleTranscriptionPayload(payload, transcribeStartedAt, latencyM
     return;
   }
   const voiceCommand = matchVoiceCommand(transcript);
+  if (voiceCommand && voiceCommand.command.say) {
+    // Hardcoded reply: no LLM, no THINKING state — speak as soon as the
+    // transcript matches. TTS output is cached server-side, so repeats
+    // start near-instantly.
+    setVoiceStatusWithLatency('COMMAND', latencyMs, payload.engine);
+    flashCoreExecuting();
+    showConverseReply(voiceCommand.command.say);
+    speakAck(voiceCommand.command.say);
+    return;
+  }
   if (voiceCommand) {
     const commandResult = executeVoiceCommand(voiceCommand);
     setVoiceStatusWithLatency('COMMAND', latencyMs, payload.engine);
