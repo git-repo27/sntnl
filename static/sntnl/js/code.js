@@ -478,3 +478,14 @@ function initCodePanel() {
 }
 
 initCodePanel();
+
+// Voice dictation seam: transcript lands at the editor cursor.
+window.sntnlCode = {
+  insertDictation: (text) => {
+    const clean = String(text || '').trim();
+    if (!clean || !state.editor || refs.panel?.hidden) return false;
+    state.editor.replaceSelection(clean + ' ');
+    state.editor.focus();
+    return true;
+  }
+};

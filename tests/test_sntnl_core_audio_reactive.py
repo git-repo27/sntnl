@@ -97,7 +97,7 @@ def test_audio_reactive_computes_three_bands():
 def test_voice_feeds_the_analyser_at_the_three_seams():
     src = _src(_VOICE_JS)
     assert (
-        "import { watchMicStream, stopMicWatch, watchAckAudio } "
+        "import { watchMicStream, stopMicWatch, watchAckAudio, getMicLevel } "
         "from './audioReactive.js';" in src
     )
     # mic watch starts right after the stream exists…

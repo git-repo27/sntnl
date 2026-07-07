@@ -78,6 +78,26 @@ function bandsFrom(analyser) {
 
 const activeElementAnalysers = new Set();
 
+let waveformEl = null;
+
+function setWaveformLevel(level) {
+  // Decibel dynamics on the Audio I/O bar (operator 2026-07-07): the dashed
+  // line thickens with the live level via a CSS variable.
+  if (waveformEl === null) {
+    waveformEl = document.getElementById('audio-waveform') || false;
+  }
+  if (waveformEl) {
+    waveformEl.style.setProperty('--vu', level.toFixed(3));
+  }
+}
+
+// Current mic RMS for client-side silence detection (tap-mode auto-stop):
+// null when no mic analyser is running, so callers can fall back.
+export function getMicLevel() {
+  if (!micAnalyser) return null;
+  return levelFrom(micAnalyser);
+}
+
 function measure(analyser, acc) {
   acc.level = Math.max(acc.level, levelFrom(analyser));
   const [low, mid, high] = bandsFrom(analyser);
@@ -94,12 +114,14 @@ function loop() {
   }
   setAudioLevel(acc.level);
   setAudioBands(acc.low, acc.mid, acc.high);
+  setWaveformLevel(acc.level);
   if (micAnalyser || activeElementAnalysers.size > 0) {
     rafId = requestAnimationFrame(loop);
   } else {
     rafId = null;
     setAudioLevel(0);
     setAudioBands(0, 0, 0);
+    setWaveformLevel(0);
   }
 }
 

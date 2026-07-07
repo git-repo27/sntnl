@@ -326,7 +326,17 @@ function setDockOpen(open) {
 window.sntnlTerminalDock = {
   open: () => setDockOpen(true),
   close: () => setDockOpen(false),
-  isOpen: () => isDockOpen()
+  isOpen: () => isDockOpen(),
+  // Voice dictation lands here as terminal input — text only, no newline:
+  // the operator always presses Enter themselves, nothing auto-executes.
+  paste: (text) => {
+    const clean = String(text || '').replace(/[\r\n]+/g, ' ').trim();
+    if (!clean || !state.socket || state.socket.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+    sendFrame({ type: 'input', data: clean });
+    return true;
+  }
 };
 
 function initTerminalDock() {

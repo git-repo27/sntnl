@@ -1013,9 +1013,13 @@ a.trail-row:hover span:not(.trail-kind) {
   background:
     repeating-linear-gradient(90deg, var(--accent) 0 9px, transparent 9px 16px)
     50% 50% / 100% 2px no-repeat;
+  /* Live decibel dynamics: --vu (0..1, set by audioReactive) thickens the
+     bar with the voice level. */
+  background-size: 100% calc(2px + var(--vu, 0) * 30px);
   opacity: 1;
   animation: sntnl-wave-live 900ms linear infinite;
   filter: drop-shadow(0 0 8px var(--accent-glow));
+  transition: background-size 90ms linear;
 }
 
 @keyframes sntnl-wave-live {

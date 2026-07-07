@@ -6,7 +6,7 @@
 // the local server's local whisper; dictated notes persist only when requested.
 
 import { pulse, setCoreState } from './core.js';
-import { watchMicStream, stopMicWatch, watchAckAudio } from './audioReactive.js';
+import { watchMicStream, stopMicWatch, watchAckAudio, getMicLevel } from './audioReactive.js';
 import { executeVoiceCommand, matchVoiceCommand } from './voiceCommands.js';
 
 const STATS_URL = '/api/stt/stats';
@@ -23,6 +23,7 @@ const MIN_CAPTURE_MS = 300;
 const RESULT_RESET_MS = 2600;
 const TAP_TOGGLE_MAX_MS = 250;
 const VAD_CHUNK_MS = 400;
+const VAD_LEVEL_THRESHOLD = 0.08;
 const STREAM_FINAL_TIMEOUT_MS = 4000;
 const TAP_SILENT_PROBES_TO_STOP = 3;
 const TAP_FALLBACK_MAX_MS = 8000;
@@ -84,6 +85,7 @@ const state = {
   tapFallbackStopTimer: 0,
   tapFallbackCountdownTimer: 0,
   vadProbeChain: Promise.resolve(),
+  captureTarget: null,
   ttsAvailable: false,
   ttsChecked: false
 };
@@ -255,8 +257,29 @@ function activateTapMode() {
   state.tapChunkTimer = window.setInterval(requestTapChunk, VAD_CHUNK_MS);
 }
 
+function handleVadVerdict(speech) {
+  if (!state.tapListening || state.tapStopping || state.tapFallback) return;
+  if (speech) {
+    state.tapHeardSpeech = true;
+    state.tapSilentProbes = 0;
+  } else if (state.tapHeardSpeech) {
+    state.tapSilentProbes += 1;
+  }
+  if (state.tapHeardSpeech && state.tapSilentProbes >= TAP_SILENT_PROBES_TO_STOP && state.recorder) {
+    stopRecording(false);
+  }
+}
+
 function queueVadProbe(blob) {
   if (!blob || blob.size === 0 || state.tapStopping || state.tapFallback) return;
+  // Prefer the local analyser (always running while the mic is live): zero
+  // server calls and it decodes nothing — the server probe choked on
+  // headerless MediaRecorder continuation chunks and degraded to AUTO 8S.
+  const level = getMicLevel();
+  if (level !== null) {
+    handleVadVerdict(level > VAD_LEVEL_THRESHOLD);
+    return;
+  }
   state.vadProbeChain = state.vadProbeChain
     .then(() => probeVadChunk(blob))
     .catch(() => {
@@ -279,16 +302,7 @@ async function probeVadChunk(blob) {
     return;
   }
   const payload = await response.json();
-  if (!state.tapListening || state.tapStopping || state.tapFallback) return;
-  if (Boolean(payload.speech)) {
-    state.tapHeardSpeech = true;
-    state.tapSilentProbes = 0;
-  } else if (state.tapHeardSpeech) {
-    state.tapSilentProbes += 1;
-  }
-  if (state.tapHeardSpeech && state.tapSilentProbes >= TAP_SILENT_PROBES_TO_STOP && state.recorder) {
-    stopRecording(false);
-  }
+  handleVadVerdict(Boolean(payload.speech));
 }
 
 function resetSoon() {
@@ -681,8 +695,16 @@ function stopRecording(cancelled) {
 async function handleTranscriptionPayload(payload, transcribeStartedAt, latencyMs) {
   const transcript = String(payload.text || '').trim();
   if (!transcript) {
+    state.captureTarget = null;
     setVoiceStatus('NOTHING HEARD');
     resetSoon();
+    return;
+  }
+  // Dictate-into-surface takes the RAW transcript — no command matching.
+  if (state.captureTarget) {
+    const target = state.captureTarget;
+    state.captureTarget = null;
+    deliverDictation(target, transcript);
     return;
   }
   const dictatedNote = parseDictatedNote(transcript);
@@ -879,7 +901,45 @@ function isConfiguredVoiceHotkey(event) {
   return event.code === voicePrefs.hotkey;
 }
 
+// Dictate-into-surface (operator 2026-07-07): Ctrl+hotkey works even where
+// the plain hotkey is locked out (terminal, CODE editor) and routes the raw
+// transcript into the focused surface instead of the command pipeline.
+function resolveDictationTarget(target) {
+  if (target instanceof Element && target.closest('.term-xterm')) return 'term';
+  const codePanel = document.getElementById('code-panel');
+  if (codePanel && !codePanel.hidden) return 'code';
+  if (window.sntnlTerminalDock?.isOpen?.()) return 'term';
+  return null;
+}
+
+function deliverDictation(target, transcript) {
+  const delivered = target === 'code'
+    ? Boolean(window.sntnlCode?.insertDictation?.(transcript))
+    : Boolean(window.sntnlTerminalDock?.paste?.(transcript));
+  if (delivered) {
+    setVoiceStatus(target === 'code' ? '⌁ INSERTED · CODE' : '⌁ INSERTED · TERM');
+    flashCoreExecuting();
+  } else {
+    setVoiceStatus('TARGET UNAVAILABLE');
+    showResult(transcript, null);
+  }
+  resetSoon();
+}
+
 function onKeyDown(event) {
+  if (event.ctrlKey && isConfiguredVoiceHotkey(event) && !event.repeat) {
+    if (!state.available) {
+      setVoiceStatus('OFFLINE');
+      return;
+    }
+    event.preventDefault();
+    state.captureTarget = resolveDictationTarget(event.target);
+    state.spaceHeld = true;
+    state.spacePressedAt = performance.now();
+    state.pendingTapMode = false;
+    startRecording();
+    return;
+  }
   if (
     event.code === 'Enter' && state.matchedButton && !refs.result?.hidden
     && !keyTargetIsTypable(event.target)
@@ -913,6 +973,7 @@ function onKeyDown(event) {
       stopRecording(false);
       return;
     }
+    state.captureTarget = null;
     state.spaceHeld = true;
     state.pendingTapMode = true;
     startRecording();
@@ -929,6 +990,7 @@ function onKeyDown(event) {
     return;
   }
   event.preventDefault();
+  state.captureTarget = null;
   state.spaceHeld = true;
   startRecording();
   state.spacePressedAt = performance.now();
