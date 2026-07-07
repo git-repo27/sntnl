@@ -119,8 +119,10 @@ float densityWave(vec3 pos) {
 }
 
 vec3 displace(vec3 pos, float seed, vec4 w) {
-  float breathe = 1.0 + 0.028 * sin((uTime * 0.7) + (seed * 8.0));
-  float pulse = 1.0 + 0.055 * sin((uTime * 2.2) + (seed * 6.0));
+  // Jiggle halved (operator 2026-07-06): the per-particle wobble was what
+  // read as the busy "exit effect" — half-speed breathe and pulse.
+  float breathe = 1.0 + 0.028 * sin((uTime * 0.35) + (seed * 8.0));
+  float pulse = 1.0 + 0.055 * sin((uTime * 1.1) + (seed * 6.0));
   float listeningPulse = mix(1.0, pulse, w.y);
 
   float timeScale = mix(0.45, 1.20, w.z);
