@@ -65,6 +65,35 @@ def test_core2d_fallback_takes_audio_level_too():
     assert "setAudioLevel(" in src
 
 
+def test_core_has_band_uniforms_constellation_web_and_core_cluster():
+    """Dynamic-orb upgrade (operator 2026-07-06, Jarvis reference stills):
+    three frequency bands drive the visuals (lows swell sphere+heart, mids
+    ripple the shell, highs light the web), a LineSegments constellation web
+    tracks the particles via the shared displacement chunk, and a dense
+    core cluster forms the luminous heart."""
+    src = _src(_CORE_JS)
+    for uniform in ("uAudioLow", "uAudioMid", "uAudioHigh"):
+        assert f"uniform float {uniform};" in src
+        assert f"{uniform}: {{ value: 0 }}" in src
+    assert "export function setAudioBands(" in src
+    assert "LineSegments" in src
+    assert "function buildLineWeb(" in src
+    # one displacement source shared by both shaders — no drift
+    assert src.count("vec3 displace(vec3 pos, float seed, vec4 w)") == 1
+    assert "${DISPLACE_GLSL}" in src
+    assert "aCore" in src
+    assert "CORE_CLUSTER_PARTICLES" in src
+    # reduced motion silences every audio uniform
+    assert "zeroAudioUniforms" in src
+
+
+def test_audio_reactive_computes_three_bands():
+    src = _src(_AUDIO_JS)
+    assert "getByteFrequencyData" in src
+    assert "setAudioBands" in src
+    assert "setAudioBands(0, 0, 0)" in src  # every teardown path zeroes bands
+
+
 def test_voice_feeds_the_analyser_at_the_three_seams():
     src = _src(_VOICE_JS)
     assert (

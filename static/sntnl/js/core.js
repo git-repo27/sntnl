@@ -2,6 +2,7 @@ import {
   AdditiveBlending,
   BufferGeometry,
   Float32BufferAttribute,
+  LineSegments,
   PerspectiveCamera,
   Points,
   Scene,
@@ -23,20 +24,28 @@ const EXECUTE_FLASH_MS = 600;
 const BASE_PARTICLES = 5400;
 const MIN_PARTICLES = 3000;
 const MAX_DPR = 2;
+// Reference aesthetic (Jarvis stills): a dense luminous heart inside the
+// shell, and a constellation web of fine lines between shell particles.
+const CORE_CLUSTER_PARTICLES = 340;
+const WEB_HUB_STRIDE = 8;
+const WEB_LINKS_PER_HUB = 2;
+const WEB_MAX_DIST = 0.62;
 
-const VERTEX_SHADER = `
-attribute float aSeed;
-
+// Shared GLSL: uniforms + the displacement field. The particle shader, the
+// constellation-line shader, and nothing else may define this math — lines
+// must land exactly on the particles they connect, so there is one source.
+const SHARED_UNIFORMS_GLSL = `
 uniform float uTime;
 uniform float uState;
 uniform float uStateBlend;
-uniform float uPixelRatio;
 uniform float uPulse;
 uniform float uAudio;
+uniform float uAudioLow;
+uniform float uAudioMid;
+uniform float uAudioHigh;
+`;
 
-varying float vPulse;
-varying float vSeed;
-
+const DISPLACE_GLSL = `
 float hash(float n) {
   return fract(sin(n) * 43758.5453123);
 }
@@ -45,57 +54,77 @@ float noise(vec3 p) {
   return hash(dot(p, vec3(12.9898, 78.233, 37.719)));
 }
 
-void main() {
-  vec3 pos = position;
+vec4 stateWeights() {
   float state = clamp(uState, 0.0, 3.0);
-
   float wIdle = 1.0 - smoothstep(0.0, 1.0, abs(state - 0.0));
   float wListening = 1.0 - smoothstep(0.0, 1.0, abs(state - 1.0));
   float wThinking = 1.0 - smoothstep(0.0, 1.0, abs(state - 2.0));
   float wExecuting = 1.0 - smoothstep(0.0, 1.0, abs(state - 3.0));
   float wSum = max(0.0001, wIdle + wListening + wThinking + wExecuting);
+  return vec4(wIdle, wListening, wThinking, wExecuting) / wSum;
+}
 
-  wIdle /= wSum;
-  wListening /= wSum;
-  wThinking /= wSum;
-  wExecuting /= wSum;
+vec3 displace(vec3 pos, float seed, vec4 w) {
+  float breathe = 1.0 + 0.028 * sin((uTime * 0.7) + (seed * 8.0));
+  float pulse = 1.0 + 0.055 * sin((uTime * 2.2) + (seed * 6.0));
+  float listeningPulse = mix(1.0, pulse, w.y);
 
-  float breathe = 1.0 + 0.028 * sin((uTime * 0.7) + (aSeed * 8.0));
-  float pulse = 1.0 + 0.055 * sin((uTime * 2.2) + (aSeed * 6.0));
-  float listeningPulse = mix(1.0, pulse, wListening);
+  float timeScale = mix(0.45, 1.20, w.z);
+  float n = noise(vec3(pos.x + seed + uTime * 0.0018 * timeScale, pos.y - uTime * 0.0014 * timeScale, pos.z));
+  float turbulence = (n - 0.5) * 0.1 * w.z;
 
-  float timeScale = mix(0.45, 1.20, wThinking);
-  float n = noise(vec3(pos.x + aSeed + uTime * 0.0018 * timeScale, pos.y - uTime * 0.0014 * timeScale, pos.z));
-  float turbulence = (n - 0.5) * 0.1 * wThinking;
-
-  float convergence = uPulse * wExecuting;
-  float tighten = 1.0 - mix(0.0, 0.34, wListening) - mix(0.0, 0.20, wExecuting);
+  float convergence = uPulse * w.w;
+  float tighten = 1.0 - mix(0.0, 0.34, w.y) - mix(0.0, 0.20, w.w);
 
   vec3 dir = normalize(pos);
-  // Live audio (mic while listening, TTS while speaking) breathes the shell
-  // outward per-particle so loud moments visibly swell the orb.
-  float audioSwell = 1.0 + uAudio * (0.10 + 0.05 * hash(aSeed * 3.1));
-  float radial = length(pos) * tighten * breathe * audioSwell * mix(1.0, listeningPulse, wListening);
-  vec3 displaced = dir * radial;
+  // Voice lives in the shell: lows swell the whole sphere, mids ripple it
+  // per-particle so speech visibly runs across the surface.
+  float audioSwell = 1.0 + (uAudioLow * 0.16 + uAudio * 0.05) * (0.7 + 0.6 * hash(seed * 3.1));
+  float ripple = uAudioMid * 0.10 * sin(uTime * 6.0 + seed * 23.0);
+  float radial = length(pos) * tighten * breathe * audioSwell * mix(1.0, listeningPulse, w.y);
+  vec3 displaced = dir * (radial + ripple);
 
   displaced += dir * turbulence;
-  displaced.x += 0.16 * sin(uTime * 0.8 * timeScale + aSeed * 9.0) * (0.15 + 0.1 * wIdle + 0.1 * wThinking);
-  displaced.y += 0.16 * cos(uTime * 0.8 * timeScale + aSeed * 9.0 + 1.2) * (0.15 + 0.1 * wListening + 0.1 * wThinking);
-  displaced.z += 0.16 * sin(uTime * 1.1 * timeScale + aSeed * 11.0) * (0.1 + 0.3 * wThinking);
+  displaced.x += 0.16 * sin(uTime * 0.8 * timeScale + seed * 9.0) * (0.15 + 0.1 * w.x + 0.1 * w.z);
+  displaced.y += 0.16 * cos(uTime * 0.8 * timeScale + seed * 9.0 + 1.2) * (0.15 + 0.1 * w.y + 0.1 * w.z);
+  displaced.z += 0.16 * sin(uTime * 1.1 * timeScale + seed * 11.0) * (0.1 + 0.3 * w.z);
 
-  vec3 executeTarget = dir * mix(1.0, 0.65, 1.0) * listeningPulse;
-  displaced = mix(displaced, executeTarget, convergence);
+  vec3 executeTarget = dir * 0.65 * listeningPulse;
+  return mix(displaced, executeTarget, convergence);
+}
+`;
+
+const VERTEX_SHADER = `
+attribute float aSeed;
+attribute float aCore;
+
+uniform float uPixelRatio;
+${SHARED_UNIFORMS_GLSL}
+varying float vPulse;
+varying float vSeed;
+varying float vCore;
+${DISPLACE_GLSL}
+void main() {
+  vec4 w = stateWeights();
+  vec3 displaced = displace(position, aSeed, w);
+  // The core cluster stays gathered at the heart — audio makes it blaze
+  // and swell in place rather than scatter with the shell.
+  displaced = mix(displaced, position * (1.0 + 0.35 * uAudioLow + 0.12 * uAudio), aCore);
 
   vec4 mv = modelViewMatrix * vec4(displaced, 1.0);
   gl_Position = projectionMatrix * mv;
 
   float depth = clamp(-mv.z, 1.1, 10.0);
   float size = mix(1.8, 9.0, 1.0 / depth);
-  float stateSize = mix(1.0, 1.45, wListening + wExecuting * 0.6);
-  gl_PointSize = clamp(size * uPixelRatio * stateSize * (1.0 + 0.3 * wThinking) * (1.0 + 0.35 * uAudio), 1.6, 12.0);
+  float stateSize = mix(1.0, 1.45, w.y + w.w * 0.6);
+  float sparkle = 1.0 + 0.24 * uAudio + 0.22 * uAudioHigh * (0.4 + 1.2 * hash(aSeed * 7.7));
+  float coreSize = 1.0 + aCore * (1.3 + 1.8 * uAudioLow + 0.6 * uAudioMid);
+  float sizeCap = mix(12.0, 28.0, aCore);
+  gl_PointSize = clamp(size * uPixelRatio * stateSize * (1.0 + 0.3 * w.z) * sparkle * coreSize, 1.6, sizeCap);
 
   vSeed = aSeed;
-  vPulse = convergence;
+  vPulse = uPulse * w.w;
+  vCore = aCore;
 }
 `;
 
@@ -103,13 +132,10 @@ const FRAGMENT_SHADER = `
 precision highp float;
 
 uniform vec3 uAccent;
-uniform float uState;
-uniform float uStateBlend;
-uniform float uPulse;
-uniform float uAudio;
-
+${SHARED_UNIFORMS_GLSL}
 varying float vSeed;
 varying float vPulse;
+varying float vCore;
 
 void main() {
   float dist = distance(gl_PointCoord, vec2(0.5));
@@ -127,14 +153,51 @@ void main() {
   float flicker = 0.85 + 0.15 * sin((vSeed * 37.0) + (dist * 26.0));
 
   float pulseGlow = (1.0 - uStateBlend) * 0.55 + vPulse * 1.5;
-  float bright = 0.35 + (0.6 * wThinking) + (1.3 * wExecuting) + pulseGlow + (0.5 * uAudio);
+  float bright = 0.40 + (0.6 * wThinking) + (1.3 * wExecuting) + pulseGlow + (0.45 * uAudio) + (0.35 * uAudioLow);
+  // The heart blazes with the voice's low end.
+  bright += vCore * (0.4 + 1.1 * uAudioLow);
   float breathe = 0.22 + 0.18 * wListening;
 
   vec3 color = mix(uAccent, vec3(1.0), 0.16 * wThinking + 0.2 * wExecuting + 0.08 * pulseGlow);
   color = mix(color, uAccent * 1.25, wListening);
+  color = mix(color, vec3(1.0), vCore * (0.22 + 0.30 * uAudioLow));
 
   float alpha = (base * edge * flicker * bright) + (0.15 * base * wListening);
+  // Core points overlap heavily under additive blending — keep each faint.
+  alpha *= mix(1.0, 0.40, vCore);
   gl_FragColor = vec4(color * (0.8 + bright), clamp(alpha, 0.0, 1.0));
+}
+`;
+
+const LINE_VERTEX_SHADER = `
+attribute float aSeed;
+
+${SHARED_UNIFORMS_GLSL}
+varying float vSeed;
+${DISPLACE_GLSL}
+void main() {
+  vec4 w = stateWeights();
+  vec3 displaced = displace(position, aSeed, w);
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(displaced, 1.0);
+  vSeed = aSeed;
+}
+`;
+
+const LINE_FRAGMENT_SHADER = `
+precision highp float;
+
+uniform vec3 uAccent;
+${SHARED_UNIFORMS_GLSL}
+varying float vSeed;
+
+void main() {
+  float state = clamp(uState, 0.0, 3.0);
+  float wListening = 1.0 - smoothstep(0.0, 1.0, abs(state - 1.0));
+  float shimmer = 0.55 + 0.45 * sin(uTime * 1.7 + vSeed * 13.0);
+  // The constellation web: present at rest, luminous when spoken to.
+  float alpha = (0.09 + 0.06 * wListening) * shimmer * (1.0 + 2.2 * uAudioHigh + 1.0 * uAudio);
+  vec3 color = mix(uAccent, vec3(1.0), 0.12 + 0.25 * uAudioHigh);
+  gl_FragColor = vec4(color, clamp(alpha, 0.0, 0.6));
 }
 `;
 
@@ -212,17 +275,24 @@ function chooseParticleCount(devicePixelRatio) {
   return Math.max(MIN_PARTICLES, count);
 }
 
-function buildSphereCloud(count) {
+function buildSphereCloud(shellCount, coreCount) {
+  const total = shellCount + coreCount;
   const geometry = new BufferGeometry();
-  const positions = new Float32Array(count * 3);
-  const seeds = new Float32Array(count);
+  const positions = new Float32Array(total * 3);
+  const seeds = new Float32Array(total);
+  const cores = new Float32Array(total);
 
-  for (let i = 0; i < count; i += 1) {
+  for (let i = 0; i < total; i += 1) {
+    const isCore = i >= shellCount;
     const u = Math.random();
     const v = Math.random();
     const theta = 2.0 * Math.PI * u;
     const phi = Math.acos((2.0 * v) - 1.0);
-    const radius = 1 + (Math.random() - 0.5) * 0.20;
+    // Shell particles sit on the sphere; core-cluster particles crowd the
+    // center (bias toward the heart) to form the luminous interior.
+    const radius = isCore
+      ? 0.04 + Math.pow(Math.random(), 1.6) * 0.30
+      : 1 + (Math.random() - 0.5) * 0.20;
 
     const x = Math.sin(phi) * Math.cos(theta) * radius;
     const y = Math.sin(phi) * Math.sin(theta) * radius;
@@ -233,8 +303,66 @@ function buildSphereCloud(count) {
     positions[index + 1] = y;
     positions[index + 2] = z;
     seeds[i] = Math.random() * 1000;
+    cores[i] = isCore ? 1 : 0;
   }
 
+  geometry.setAttribute('position', new Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('aSeed', new Float32BufferAttribute(seeds, 1));
+  geometry.setAttribute('aCore', new Float32BufferAttribute(cores, 1));
+  return geometry;
+}
+
+// Constellation web: connect a strided subset of shell particles ("hubs") to
+// their nearest hub neighbors. Line endpoints copy the exact position+seed of
+// the particles they join, and the line shader reuses the same displacement
+// math — so the web tracks the moving cloud precisely.
+function buildLineWeb(cloudGeometry, shellCount) {
+  const cloudPositions = cloudGeometry.getAttribute('position').array;
+  const cloudSeeds = cloudGeometry.getAttribute('aSeed').array;
+
+  const hubs = [];
+  for (let i = 0; i < shellCount; i += WEB_HUB_STRIDE) {
+    hubs.push(i);
+  }
+
+  const pairs = new Set();
+  for (let a = 0; a < hubs.length; a += 1) {
+    const ia = hubs[a] * 3;
+    const nearest = [];
+    for (let b = 0; b < hubs.length; b += 1) {
+      if (a === b) continue;
+      const ib = hubs[b] * 3;
+      const dx = cloudPositions[ia] - cloudPositions[ib];
+      const dy = cloudPositions[ia + 1] - cloudPositions[ib + 1];
+      const dz = cloudPositions[ia + 2] - cloudPositions[ib + 2];
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 > WEB_MAX_DIST * WEB_MAX_DIST) continue;
+      nearest.push([d2, b]);
+    }
+    nearest.sort((p, q) => p[0] - q[0]);
+    for (let k = 0; k < Math.min(WEB_LINKS_PER_HUB, nearest.length); k += 1) {
+      const b = nearest[k][1];
+      pairs.add(a < b ? `${a}:${b}` : `${b}:${a}`);
+    }
+  }
+
+  const positions = new Float32Array(pairs.size * 2 * 3);
+  const seeds = new Float32Array(pairs.size * 2);
+  let cursor = 0;
+  for (const key of pairs) {
+    const [a, b] = key.split(':').map(Number);
+    for (const hubIndex of [hubs[a], hubs[b]]) {
+      const src = hubIndex * 3;
+      const dst = cursor * 3;
+      positions[dst] = cloudPositions[src];
+      positions[dst + 1] = cloudPositions[src + 1];
+      positions[dst + 2] = cloudPositions[src + 2];
+      seeds[cursor] = cloudSeeds[hubIndex];
+      cursor += 1;
+    }
+  }
+
+  const geometry = new BufferGeometry();
   geometry.setAttribute('position', new Float32BufferAttribute(positions, 3));
   geometry.setAttribute('aSeed', new Float32BufferAttribute(seeds, 1));
   return geometry;
@@ -255,10 +383,26 @@ function createCoreMaterial(pixelRatio, accent) {
       uAccent: { value: new Vector3(...accent) },
       uPixelRatio: { value: pixelRatio },
       uPulse: { value: 0 },
-      uAudio: { value: 0 }
+      uAudio: { value: 0 },
+      uAudioLow: { value: 0 },
+      uAudioMid: { value: 0 },
+      uAudioHigh: { value: 0 }
     },
     vertexShader: VERTEX_SHADER,
     fragmentShader: FRAGMENT_SHADER,
+    blending: AdditiveBlending,
+    transparent: true,
+    depthWrite: false
+  });
+}
+
+function createLineMaterial(coreMaterial) {
+  // Shares the particle material's uniform objects, so one update per frame
+  // drives both the cloud and the web identically.
+  return new ShaderMaterial({
+    uniforms: coreMaterial.uniforms,
+    vertexShader: LINE_VERTEX_SHADER,
+    fragmentShader: LINE_FRAGMENT_SHADER,
     blending: AdditiveBlending,
     transparent: true,
     depthWrite: false
@@ -290,10 +434,16 @@ function createCore(canvas) {
   renderer.setSize(width, height, false);
 
   const particleCount = chooseParticleCount(devicePixelRatio);
-  const geometry = buildSphereCloud(particleCount);
+  const geometry = buildSphereCloud(particleCount, CORE_CLUSTER_PARTICLES);
   const accent = readAccentFromCSS();
   const material = createCoreMaterial(devicePixelRatio, accent);
   const points = new Points(geometry, material);
+
+  const lineGeometry = buildLineWeb(geometry, particleCount);
+  const lineMaterial = createLineMaterial(material);
+  const lines = new LineSegments(lineGeometry, lineMaterial);
+  // Child of the points object: the web inherits the cloud's rotation.
+  points.add(lines);
 
   scene.add(points);
 
@@ -386,7 +536,18 @@ function createCore(canvas) {
     handle.pulseActive = true;
   };
 
-  let audioTarget = 0;
+  const audioTargets = { level: 0, low: 0, mid: 0, high: 0 };
+
+  const zeroAudioUniforms = () => {
+    audioTargets.level = 0;
+    audioTargets.low = 0;
+    audioTargets.mid = 0;
+    audioTargets.high = 0;
+    material.uniforms.uAudio.value = 0;
+    material.uniforms.uAudioLow.value = 0;
+    material.uniforms.uAudioMid.value = 0;
+    material.uniforms.uAudioHigh.value = 0;
+  };
 
   const setLevel = (level) => {
     if (handle.disposed) {
@@ -394,11 +555,24 @@ function createCore(canvas) {
     }
     if (handle.reducedMotion) {
       // Stillness was requested: the orb must not move with sound.
-      audioTarget = 0;
-      material.uniforms.uAudio.value = 0;
+      zeroAudioUniforms();
       return false;
     }
-    audioTarget = clampTo01(Number(level) || 0);
+    audioTargets.level = clampTo01(Number(level) || 0);
+    return true;
+  };
+
+  const setBands = (low, mid, high) => {
+    if (handle.disposed) {
+      return false;
+    }
+    if (handle.reducedMotion) {
+      zeroAudioUniforms();
+      return false;
+    }
+    audioTargets.low = clampTo01(Number(low) || 0);
+    audioTargets.mid = clampTo01(Number(mid) || 0);
+    audioTargets.high = clampTo01(Number(high) || 0);
     return true;
   };
 
@@ -459,9 +633,15 @@ function createCore(canvas) {
     updatePulse(time);
 
     // Fast attack, slow release — speech feels immediate, silence eases off.
-    const current = material.uniforms.uAudio.value;
-    const rate = audioTarget > current ? 0.5 : 0.12;
-    material.uniforms.uAudio.value = current + (audioTarget - current) * rate;
+    const smooth = (uniform, target, attack, release) => {
+      const current = uniform.value;
+      const rate = target > current ? attack : release;
+      uniform.value = current + (target - current) * rate;
+    };
+    smooth(material.uniforms.uAudio, audioTargets.level, 0.5, 0.12);
+    smooth(material.uniforms.uAudioLow, audioTargets.low, 0.45, 0.10);
+    smooth(material.uniforms.uAudioMid, audioTargets.mid, 0.55, 0.14);
+    smooth(material.uniforms.uAudioHigh, audioTargets.high, 0.65, 0.18);
 
     points.rotation.y = time * 0.00006 * (1.0 + (material.uniforms.uState.value / 2));
     points.rotation.x = Math.sin(time * 0.00003) * 0.2;
@@ -527,6 +707,7 @@ function createCore(canvas) {
   const setReducedMotion = (enabled) => {
     handle.reducedMotion = enabled;
     if (enabled) {
+      zeroAudioUniforms();
       stopLoop();
       renderIfStatic();
     } else {
@@ -553,6 +734,8 @@ function createCore(canvas) {
 
     material.dispose();
     geometry.dispose();
+    lineMaterial.dispose();
+    lineGeometry.dispose();
     renderer.dispose();
     clearCanvas(canvas);
     canvas.style.boxShadow = '';
@@ -593,6 +776,7 @@ function createCore(canvas) {
     setCoreState: setState,
     pulse,
     setAudioLevel: setLevel,
+    setAudioBands: setBands,
     setAccentFromCSS: setAccent,
     destroyCore: destroy,
     setReducedMotion,
@@ -610,6 +794,7 @@ function normalizeHandle(api) {
     setCoreState: api.setCoreState,
     pulse: api.pulse,
     setAudioLevel: api.setAudioLevel,
+    setAudioBands: api.setAudioBands,
     setAccentFromCSS: api.setAccentFromCSS,
     destroyCore: api.destroyCore
   };
@@ -658,6 +843,20 @@ export function setAudioLevel(level) {
   return activeHandle.setAudioLevel(level);
 }
 
+export function setAudioBands(low, mid, high) {
+  if (!activeHandle) {
+    return false;
+  }
+  if (typeof activeHandle.setAudioBands === 'function') {
+    return activeHandle.setAudioBands(low, mid, high);
+  }
+  // 2D fallback core has no band uniforms — fold bands into its amplitude.
+  if (typeof activeHandle.setAudioLevel === 'function') {
+    return activeHandle.setAudioLevel(Math.max(low || 0, mid || 0, high || 0));
+  }
+  return false;
+}
+
 export function setAccentFromCSS() {
   if (!activeHandle) {
     return false;
@@ -673,4 +872,10 @@ export function destroyCore() {
   activeHandle.destroyCore();
   activeHandle = null;
   return true;
+}
+
+// Window seam, same convention as sntnlTheme / sntnlTerminalDock: lets the
+// visual harness (and future panels) drive the orb without module plumbing.
+if (typeof window !== 'undefined') {
+  window.sntnlCore = { setCoreState, pulse, setAudioLevel, setAudioBands, setAccentFromCSS };
 }
