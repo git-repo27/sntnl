@@ -57,6 +57,7 @@ uniform float uAudio;
 uniform float uAudioLow;
 uniform float uAudioMid;
 uniform float uAudioHigh;
+uniform float uRelease;
 `;
 
 const DISPLACE_GLSL = `
@@ -328,11 +329,16 @@ void main() {
   float cycle = uTime * 0.30 + vLineSeed * 0.73;
   float ci = floor(cycle);
   float cascade = step(0.955, lhash(floor(uTime / 7.0) * 5.13 + 0.31));
-  float gateThreshold = mix(mix(0.93, 0.70, vDendrite), 0.35, cascade);
+  // Cascade discharge (release variant A): letting go dispatches the
+  // captured thought — for ~2s after the exhale begins the gates swing
+  // open and the whole web fires, then settles back to sparse idle.
+  float discharge = exp(-max(uTime - uRelease, 0.0) * 1.6);
+  cascade = max(cascade, discharge);
+  float gateThreshold = mix(mix(0.93, 0.70, vDendrite), 0.30, clamp(cascade, 0.0, 1.0));
   float gate = step(gateThreshold, lhash(ci * 3.7 + vLineSeed * 13.1));
   float travel = fract(cycle) * 1.3 - 0.15;
   float span = vT - travel;
-  float pulse = gate * exp(-160.0 * span * span) * (0.9 + 0.6 * uAudio);
+  float pulse = gate * exp(-160.0 * span * span) * (0.9 + 0.6 * uAudio + 0.5 * discharge);
   alpha += pulse * 0.5;
   color = mix(color, vec3(1.0), clamp(pulse, 0.0, 0.9));
 
@@ -598,7 +604,8 @@ function createCoreMaterial(pixelRatio, accent) {
       uAudio: { value: 0 },
       uAudioLow: { value: 0 },
       uAudioMid: { value: 0 },
-      uAudioHigh: { value: 0 }
+      uAudioHigh: { value: 0 },
+      uRelease: { value: -1000 }
     },
     vertexShader: VERTEX_SHADER,
     fragmentShader: FRAGMENT_SHADER,
@@ -715,6 +722,11 @@ function createCore(canvas) {
 
     if (target === STATES.executing) {
       triggerPulse();
+    }
+
+    if (target === STATES.idle) {
+      // Release moment: the shaders' discharge clock starts now.
+      material.uniforms.uRelease.value = performance.now() * 0.001;
     }
 
     renderIfStatic();
