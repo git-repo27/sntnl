@@ -447,6 +447,17 @@ button:focus-visible {
   overflow: hidden;
 }
 
+button.metric-card {
+  display: block;
+  width: 100%;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
 .metric-card::after {
   position: absolute;
   inset: auto 0 0;
@@ -493,6 +504,32 @@ button:focus-visible {
 
 .metric-delta.is-down {
   color: var(--danger);
+}
+
+.brief-card-refresh {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  color: var(--accent);
+  background: var(--panel-soft);
+  font-size: 13px;
+  line-height: 1;
+}
+
+.brief-card-refresh:hover {
+  border-color: var(--border-strong);
+  background: var(--accent-soft);
+}
+
+.brief-card-counts {
+  margin-top: 8px;
+  color: var(--text-dim);
+  font-size: 10px;
+  line-height: 1.35;
+  text-transform: uppercase;
 }
 
 .sparkline {
@@ -975,6 +1012,186 @@ a.trail-row:hover span:not(.trail-kind) {
 
 .term-xterm .xterm-viewport {
   background: transparent !important;
+}
+
+.term-market {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 6px;
+  height: 100%;
+  min-height: 0;
+  padding: 6px 8px 8px;
+  overflow: hidden;
+}
+
+.term-market[hidden] {
+  display: none;
+}
+
+.term-market-symbols {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.term-market-symbol {
+  flex: 0 0 auto;
+  min-height: 22px;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  color: var(--text-lo);
+  background: transparent;
+  font-size: 10px;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.term-market-symbol.is-active,
+.term-market-symbol:hover {
+  border-color: var(--border-strong);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.term-market-chart {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  color: var(--text);
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.1;
+  overflow: auto;
+  white-space: pre;
+}
+
+.brief-dock {
+  position: absolute;
+  inset: 92px 18px auto;
+  z-index: 7;
+}
+
+.brief-dock[hidden] {
+  display: none;
+}
+
+.brief-dock-panel {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  max-height: min(56vh, 520px);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--panel-radius);
+  background: rgba(0, 0, 0, 0.56);
+  backdrop-filter: blur(7px);
+  box-shadow: 0 18px 48px var(--shadow);
+  overflow: hidden;
+}
+
+.brief-dock-header {
+  display: grid;
+  grid-template-columns: minmax(150px, 0.8fr) minmax(0, 1.6fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--hairline-strong);
+  background: var(--shade-solid);
+}
+
+.brief-dock-titleline {
+  min-width: 0;
+}
+
+.brief-dock-titleline h2 {
+  margin: 0;
+  color: var(--text-hi);
+  font-size: 13px;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.brief-dock-titleline span {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-dim);
+  font-size: 10px;
+  text-transform: uppercase;
+}
+
+.brief-dock-watchlist {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.brief-watch-symbol {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  padding: 3px 7px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  color: var(--text-lo);
+  background: transparent;
+  font-size: 10px;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.brief-watch-symbol:hover {
+  border-color: var(--border-strong);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.brief-watch-symbol.is-up .brief-watch-delta {
+  color: var(--good);
+}
+
+.brief-watch-symbol.is-down .brief-watch-delta {
+  color: var(--danger);
+}
+
+.brief-dock-body {
+  min-height: 0;
+  padding: 12px 14px 14px;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-y: auto;
+}
+
+.brief-dock-body h3,
+.brief-dock-body h4 {
+  margin: 13px 0 6px;
+  color: var(--text-hi);
+  font-size: 12px;
+  text-transform: uppercase;
+}
+
+.brief-dock-body h3:first-child,
+.brief-dock-body h4:first-child,
+.brief-dock-body p:first-child,
+.brief-dock-body ul:first-child {
+  margin-top: 0;
+}
+
+.brief-dock-body p {
+  margin: 0 0 8px;
+}
+
+.brief-dock-body ul {
+  margin: 0 0 8px;
+  padding-left: 18px;
 }
 
 .deck-grid {

@@ -5,6 +5,10 @@ const INITIAL_RECONNECT_MS = 1000;
 const MAX_RECONNECT_MS = 8000;
 const TERMINAL_CLOSE_CODES = new Set([1000, 1001, 1008, 1011, 4401]);
 const TARGETS_URL = '/api/sntnl/term/targets';
+const MARKET_WATCHLIST_URL = '/api/market/watchlist';
+const MARKET_CHART_BASE_URL = '/api/market/chart';
+const MARKET_REFRESH_MS = 45000;
+const DEFAULT_MARKET_SYMBOL = 'SPY';
 
 const refs = {
   dock: document.getElementById('term-dock'),
@@ -12,9 +16,13 @@ const refs = {
   panel: document.getElementById('term-dock-panel'),
   mount: document.getElementById('term-xterm'),
   readout: document.getElementById('term-readout'),
+  marketPane: document.getElementById('term-market'),
+  marketSymbols: document.getElementById('term-market-symbols'),
+  marketChart: document.getElementById('term-market-chart'),
   status: document.getElementById('term-socket-status'),
   readoutButton: document.getElementById('term-view-readout'),
   terminalButton: document.getElementById('term-view-terminal'),
+  marketButton: document.getElementById('term-view-market'),
   targetSelect: document.getElementById('term-target')
 };
 
@@ -28,7 +36,10 @@ const state = {
   reconnectAllowed: false,
   view: 'readout',
   fitFrame: 0,
-  target: ''
+  target: '',
+  marketSymbol: DEFAULT_MARKET_SYMBOL,
+  marketWatchlist: [],
+  marketRefreshTimer: 0
 };
 
 function cssVar(name, fallback) {
@@ -122,21 +133,29 @@ async function initTargets() {
 }
 
 function setView(view) {
-  state.view = view === 'terminal' ? 'terminal' : 'readout';
+  state.view = view === 'market' ? 'market' : view === 'terminal' ? 'terminal' : 'readout';
   if (refs.dock) refs.dock.dataset.termView = state.view;
   if (refs.readout) refs.readout.hidden = state.view !== 'readout';
   if (refs.mount) refs.mount.hidden = state.view !== 'terminal';
+  if (refs.marketPane) refs.marketPane.hidden = state.view !== 'market';
 
   refs.readoutButton?.classList.toggle('is-active', state.view === 'readout');
   refs.terminalButton?.classList.toggle('is-active', state.view === 'terminal');
+  refs.marketButton?.classList.toggle('is-active', state.view === 'market');
   refs.readoutButton?.setAttribute('aria-selected', state.view === 'readout' ? 'true' : 'false');
   refs.terminalButton?.setAttribute('aria-selected', state.view === 'terminal' ? 'true' : 'false');
+  refs.marketButton?.setAttribute('aria-selected', state.view === 'market' ? 'true' : 'false');
 
   if (state.view === 'terminal') {
+    stopMarketRefresh();
     ensureTerminal();
     connectSocket();
     requestFit();
     window.requestAnimationFrame(() => state.terminal?.focus());
+  } else if (state.view === 'market') {
+    loadMarketPane();
+  } else {
+    stopMarketRefresh();
   }
 }
 
@@ -310,6 +329,7 @@ function connectSocket() {
 
 function closeSocket() {
   clearReconnectTimer();
+  stopMarketRefresh();
   state.reconnectAllowed = false;
   if (!state.socket) {
     setStatus('IDLE');
@@ -321,6 +341,105 @@ function closeSocket() {
     state.socket = null;
     setStatus('IDLE');
   }
+}
+
+function normalizeMarketSymbol(symbol) {
+  const clean = String(symbol || '').trim().toUpperCase();
+  return clean || state.marketSymbol || DEFAULT_MARKET_SYMBOL;
+}
+
+function chartUrlForSymbol(symbol) {
+  const encoded = encodeURIComponent(normalizeMarketSymbol(symbol));
+  return `${MARKET_CHART_BASE_URL}/${encoded}/terminal?range=6mo&interval=1d&width=120&height=24&color=false`;
+}
+
+function stopMarketRefresh() {
+  if (state.marketRefreshTimer) {
+    window.clearInterval(state.marketRefreshTimer);
+    state.marketRefreshTimer = 0;
+  }
+}
+
+function startMarketRefresh() {
+  stopMarketRefresh();
+  if (state.view !== 'market' || !isDockOpen()) return;
+  state.marketRefreshTimer = window.setInterval(() => {
+    if (state.view !== 'market' || !isDockOpen()) {
+      stopMarketRefresh();
+      return;
+    }
+    loadMarketChart();
+  }, MARKET_REFRESH_MS);
+}
+
+function renderMarketSymbols() {
+  if (!refs.marketSymbols) return;
+  const symbols = state.marketWatchlist.length ? state.marketWatchlist : [state.marketSymbol || DEFAULT_MARKET_SYMBOL];
+  const fragment = document.createDocumentFragment();
+  symbols.forEach((symbol) => {
+    const clean = normalizeMarketSymbol(symbol);
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'term-market-symbol';
+    button.classList.toggle('is-active', clean === state.marketSymbol);
+    button.dataset.symbol = clean;
+    button.textContent = clean;
+    button.addEventListener('click', () => {
+      state.marketSymbol = clean;
+      renderMarketSymbols();
+      loadMarketChart();
+      startMarketRefresh();
+    });
+    fragment.appendChild(button);
+  });
+  refs.marketSymbols.replaceChildren(fragment);
+}
+
+async function loadMarketWatchlist() {
+  if (!refs.marketSymbols) return;
+  try {
+    const response = await fetch(MARKET_WATCHLIST_URL, {
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' }
+    });
+    if (!response.ok) throw new Error(String(response.status));
+    const payload = await response.json();
+    const symbols = Array.isArray(payload.symbols) ? payload.symbols.filter(Boolean).map(normalizeMarketSymbol) : [];
+    state.marketWatchlist = [...new Set([state.marketSymbol, ...symbols].filter(Boolean))];
+  } catch (_) {
+    state.marketWatchlist = state.marketSymbol ? [state.marketSymbol] : [DEFAULT_MARKET_SYMBOL];
+  }
+  renderMarketSymbols();
+}
+
+async function loadMarketChart() {
+  if (!refs.marketChart) return;
+  refs.marketChart.textContent = `LOADING ${state.marketSymbol}`;
+  try {
+    const response = await fetch(chartUrlForSymbol(state.marketSymbol), {
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' }
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const payload = await response.json();
+    const text = typeof payload.text === 'string' ? payload.text : 'NO CHART DATA';
+    refs.marketChart.textContent = text;
+  } catch (error) {
+    refs.marketChart.textContent = `MARKET CHART UNAVAILABLE: ${error.message || 'ERROR'}`;
+  }
+}
+
+async function loadMarketPane() {
+  state.marketSymbol = normalizeMarketSymbol(state.marketSymbol);
+  await loadMarketWatchlist();
+  await loadMarketChart();
+  startMarketRefresh();
+}
+
+function showMarketPane(symbol) {
+  state.marketSymbol = normalizeMarketSymbol(symbol);
+  setDockOpen(true);
+  setView('market');
 }
 
 function setDockOpen(open) {
@@ -353,11 +472,12 @@ function initTerminalDock() {
 
   refs.readoutButton?.addEventListener('click', () => setView('readout'));
   refs.terminalButton?.addEventListener('click', () => setView('terminal'));
+  refs.marketButton?.addEventListener('click', () => setView('market'));
 
   refs.toggle.addEventListener('click', () => {
     window.requestAnimationFrame(() => {
       if (isDockOpen()) {
-        setView('terminal');
+        setView(state.view === 'market' ? 'market' : 'terminal');
       } else {
         closeSocket();
       }
@@ -372,6 +492,8 @@ function initTerminalDock() {
 
   window.addEventListener('beforeunload', closeSocket);
 }
+
+window.sntnlMarketPane = { show: showMarketPane };
 
 initTerminalDock();
 initTargets();

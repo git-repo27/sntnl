@@ -14,7 +14,9 @@ from services.market.terminal_chart import render_chart
 from services.market.watchlist import get_watchlist, set_watchlist
 from src.auth_helpers import require_user, require_user_or_scope
 
-_QUOTE_SYMBOL_RE = re.compile(r"^[A-Za-z0-9.^=-]{1,12}$")
+# Colon + 20 chars: provider symbols like KRAKEN:XBTUSD are legitimate
+# watchlist members (the no-param quotes path always served them).
+_QUOTE_SYMBOL_RE = re.compile(r"^[A-Za-z0-9.^=:-]{1,20}$")
 _MAX_QUOTE_SYMBOLS = 12
 
 

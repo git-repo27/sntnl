@@ -1,23 +1,18 @@
-// Live vitals: fills the SYSTEM card from the monitoring collector and the
-// MARKET card from the market providers. Both degrade to their STANDBY state
-// when their backend is unavailable, so the HUD never shows a dead metric.
-// wire.js owns jobs/agent cards and the ALIVE pill; this module owns system+market.
+// Live vitals: fills the SYSTEM card from the monitoring collector. The
+// Market Brief card/dock are owned by brief.js; wire.js owns jobs/agent cards
+// and the ALIVE pill.
 
 const MONITORING_URL = '/api/monitoring/snapshot';
-const QUOTES_URL = '/api/market/quotes';
 const MONITORING_INTERVAL_MS = 3000;
-const MARKET_INTERVAL_MS = 30000;
 const MAX_POINTS = 36;
 
 const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const cards = {
-  system: card('vital-system'),
-  market: card('vital-market')
+  system: card('vital-system')
 };
 
 const systemSpark = [];
-const marketSpark = [];
 
 function card(id) {
   const root = document.getElementById(id);
@@ -73,14 +68,6 @@ function drawSpark(svg, buffer) {
   svg.appendChild(line);
 }
 
-function formatPrice(value) {
-  const n = Number(value);
-  if (!Number.isFinite(n)) return '--';
-  if (Math.abs(n) >= 1000) return n.toLocaleString(undefined, { maximumFractionDigits: 0 });
-  if (Math.abs(n) >= 1) return n.toFixed(2);
-  return n.toPrecision(4);
-}
-
 async function pollMonitoring() {
   const ref = cards.system;
   if (!ref) return;
@@ -107,42 +94,6 @@ async function pollMonitoring() {
   }
 }
 
-async function pollMarket() {
-  const ref = cards.market;
-  if (!ref) return;
-  try {
-    const res = await fetch(QUOTES_URL, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
-    if (!res.ok) throw new Error(String(res.status));
-    const data = await res.json();
-    const quotes = Array.isArray(data && data.quotes) ? data.quotes : [];
-    const quote = quotes.find((q) => q && q.latest && !q.error) || quotes[0];
-    if (!quote || !quote.latest || quote.error) {
-      setStandby(ref, true);
-      return;
-    }
-    const price = Number(quote.latest.c);
-    const delta = Number(quote.delta_pct);
-    setStandby(ref, false);
-    const head = ref.root.querySelector('.metric-head span');
-    if (head && quote.symbol) setText(head, String(quote.symbol).replace('KRAKEN:', ''));
-    setText(ref.value, formatPrice(price));
-    if (Number.isFinite(delta)) {
-      const sign = delta >= 0 ? '+' : '';
-      setText(ref.delta, `${sign}${delta.toFixed(2)}%`);
-      setDeltaTone(ref.delta, delta >= 0 ? 'is-up' : 'is-down');
-    } else {
-      setText(ref.delta, 'FLAT');
-      setDeltaTone(ref.delta, null);
-    }
-    if (Number.isFinite(price)) {
-      pushPoint(marketSpark, price);
-      if (!prefersReducedMotion) drawSpark(ref.spark, marketSpark);
-    }
-  } catch (_) {
-    setStandby(ref, true);
-  }
-}
-
 function loop(fn, interval) {
   fn();
   window.setInterval(() => {
@@ -151,4 +102,3 @@ function loop(fn, interval) {
 }
 
 loop(pollMonitoring, MONITORING_INTERVAL_MS);
-loop(pollMarket, MARKET_INTERVAL_MS);

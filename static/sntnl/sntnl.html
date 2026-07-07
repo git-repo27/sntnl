@@ -99,15 +99,17 @@
               <svg class="sparkline" viewBox="0 0 120 32" aria-hidden="true"></svg>
             </article>
 
-            <article id="vital-market" class="metric-card is-standby">
+            <button id="vital-market" class="metric-card brief-card is-standby" type="button"
+                    aria-haspopup="dialog" aria-controls="brief-dock-panel">
               <div class="metric-head">
-                <span>MARKET</span>
-                <span class="standby-tag">STANDBY</span>
+                <span>MARKET BRIEF</span>
+                <span id="brief-card-refresh" class="brief-card-refresh" data-brief-action="run"
+                      title="Run market brief" aria-label="Run market brief">↻</span>
               </div>
-              <div class="metric-value">STBY</div>
-              <div class="metric-delta">FEED PENDING</div>
-              <svg class="sparkline" viewBox="0 0 120 32" aria-hidden="true"></svg>
-            </article>
+              <div id="brief-card-age" class="metric-value">NEVER</div>
+              <div id="brief-card-state" class="metric-delta">READY</div>
+              <div id="brief-card-counts" class="brief-card-counts">NO BRIEF</div>
+            </button>
 
             <article id="vital-jobs" class="metric-card">
               <div class="metric-head">
@@ -166,6 +168,7 @@
               <div class="term-dock-viewbar" role="tablist" aria-label="Terminal dock view">
                 <button id="term-view-readout" class="term-view-button is-active" type="button" role="tab" aria-selected="true" aria-controls="term-readout">READOUT</button>
                 <button id="term-view-terminal" class="term-view-button" type="button" role="tab" aria-selected="false" aria-controls="term-xterm">TERMINAL</button>
+                <button id="term-view-market" class="term-view-button" type="button" role="tab" aria-selected="false" aria-controls="term-market">MARKET</button>
                 <select id="term-target" class="term-target" hidden aria-label="Terminal target">
                   <option value="">LOCAL</option>
                 </select>
@@ -174,8 +177,25 @@
               <div class="term-dock-body">
                 <div id="term-readout" class="term-readout" role="tabpanel" aria-live="polite"></div>
                 <div id="term-xterm" class="term-xterm" role="tabpanel" hidden></div>
+                <div id="term-market" class="term-market" role="tabpanel" hidden>
+                  <div id="term-market-symbols" class="term-market-symbols" aria-label="Market symbols"></div>
+                  <pre id="term-market-chart" class="term-market-chart" aria-live="polite"></pre>
+                </div>
               </div>
             </div>
+          </div>
+          <div id="brief-dock" class="brief-dock" hidden>
+            <section id="brief-dock-panel" class="brief-dock-panel" role="dialog" aria-modal="false" aria-labelledby="brief-dock-title">
+              <header class="brief-dock-header">
+                <div class="brief-dock-titleline">
+                  <h2 id="brief-dock-title">MARKET BRIEF</h2>
+                  <span id="brief-dock-created">NEVER</span>
+                </div>
+                <div id="brief-dock-watchlist" class="brief-dock-watchlist" aria-label="Watchlist quotes"></div>
+                <button id="brief-dock-close" class="hud-mini-button" type="button">CLOSE</button>
+              </header>
+              <div id="brief-dock-body" class="brief-dock-body" tabindex="0" aria-live="polite"></div>
+            </section>
           </div>
         </div>
       </section>
@@ -302,6 +322,7 @@
   <script type="module" src="/static/sntnl/js/wire.js"></script>
   <script type="module" src="/static/sntnl/js/brainSearch.js"></script>
   <script type="module" src="/static/sntnl/js/vitals.js"></script>
+  <script type="module" src="/static/sntnl/js/brief.js"></script>
   <script type="module" src="/static/sntnl/js/deck.js"></script>
   <script type="module" src="/static/sntnl/js/voiceCommands.js"></script>
   <script type="module" src="/static/sntnl/js/voice.js"></script>

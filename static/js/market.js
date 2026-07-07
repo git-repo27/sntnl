@@ -11,7 +11,7 @@ const BRIEF_HISTORY_URL = '/api/briefing/briefs?limit=20';
 const BRIEF_CONFIG_URL = '/api/briefing/config';
 
 const AT_A_GLANCE_SYMBOLS = ['SPY', 'QQQ', 'DIA', '^VIX', '^TNX', 'GC=F', 'CL=F', 'BTC-USD'];
-const SYMBOL_RE = /^[A-Za-z0-9.^=-]{1,12}$/;
+const SYMBOL_RE = /^[A-Za-z0-9.^=:-]{1,20}$/;
 const POLL_MS = 1600;
 
 const state = {
