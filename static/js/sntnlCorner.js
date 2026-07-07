@@ -75,6 +75,7 @@ function initCorner() {
   let accent = readAccent();
   let coreState = 'idle'; // idle | thinking
   let pulseStartedAt = 0;
+  let spark = null; // a passing thought between two particles
   let rafId = 0;
   let lastFrameAt = performance.now();
 
@@ -94,8 +95,14 @@ function initCorner() {
 
     ctx.clearRect(0, 0, SIZE, SIZE);
 
-    // center glow
-    const glowStrength = pulsing ? 0.5 : (coreState === 'thinking' ? 0.34 : 0.2);
+    // center glow — …and the same irregular heartbeat as the big heart:
+    // two incommensurate slow waves plus a rare deeper surge. Alive, not
+    // metronomic.
+    const heartbeat = 0.05 * Math.sin(now / 1100)
+      + 0.04 * Math.sin(now / 730 + 1.7)
+      + 0.12 * Math.pow(Math.max(0, Math.sin(now / 4300 + 0.5)), 10);
+    const glowStrength = (pulsing ? 0.5 : (coreState === 'thinking' ? 0.34 : 0.2))
+      + Math.max(0, heartbeat);
     const glow = ctx.createRadialGradient(half, half, 1, half, half, half);
     glow.addColorStop(0, accent);
     glow.addColorStop(1, 'rgba(0,0,0,0)');
@@ -119,12 +126,52 @@ function initCorner() {
       p.angle += p.speed * speedFactor * dt * Math.PI;
       const r = p.radius * radiusFactor * half * 2 * 0.5;
       const wobble = Math.sin(now / 900 + p.phase) * 1.6;
-      const x = half + Math.cos(p.angle) * r + wobble;
-      const y = half + Math.sin(p.angle) * r * 0.92;
+      p.x = half + Math.cos(p.angle) * r + wobble;
+      p.y = half + Math.sin(p.angle) * r * 0.92;
       ctx.globalAlpha = 0.45 + 0.45 * Math.abs(Math.sin(now / 700 + p.phase));
       ctx.beginPath();
-      ctx.arc(x, y, p.size, 0, Math.PI * 2);
+      ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
       ctx.fill();
+    }
+
+    // ── Fable's touches (2026-07-07): the big avatar's soul, miniature. ──
+    // A tiny constellation between close particles…
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 0.5;
+    for (let i = 0; i < particles.length; i += 1) {
+      for (let j = i + 1; j < particles.length; j += 1) {
+        const a = particles[i];
+        const b = particles[j];
+        const dx = a.x - b.x;
+        const dy = a.y - b.y;
+        if (dx * dx + dy * dy < 196) {
+          ctx.globalAlpha = 0.12;
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.stroke();
+        }
+      }
+    }
+
+    // …a rare passing thought, one bright synapse at a time…
+    if (!spark && Math.random() < dt * 0.05) {
+      const a = particles[Math.floor(Math.random() * particles.length)];
+      const b = particles[Math.floor(Math.random() * particles.length)];
+      if (a !== b) spark = { a, b, startedAt: now };
+    }
+    if (spark) {
+      const t = (now - spark.startedAt) / 550;
+      if (t >= 1) {
+        spark = null;
+      } else {
+        ctx.globalAlpha = (1 - t) * 0.85;
+        ctx.lineWidth = 0.9;
+        ctx.beginPath();
+        ctx.moveTo(spark.a.x, spark.a.y);
+        ctx.lineTo(spark.b.x, spark.b.y);
+        ctx.stroke();
+      }
     }
     ctx.globalAlpha = 1;
   }
