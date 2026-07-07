@@ -1041,6 +1041,277 @@ async function initTtsSettings() {
   }
 }
 
+/* ── Voice Settings ── */
+async function initVoiceSettings() {
+  var deviceSelect = el('voice-input-device');
+  var hotkeyBtn = el('voice-hotkey');
+  var toggleEl = el('voice-hotkey-toggle');
+  var testBtn = el('voice-mic-test-btn');
+  var meterEl = el('voice-mic-test-meter');
+  var resultEl = el('voice-mic-test-result');
+  if (!deviceSelect || !hotkeyBtn || !toggleEl) return;
+
+  var hotkeyCode = 'Space';
+  var savedDevice = '';
+  var savedDeviceLabel = '';
+  var capturingHotkey = false;
+
+  function clearOptions(selectEl) {
+    while (selectEl.firstChild) selectEl.removeChild(selectEl.firstChild);
+  }
+
+  function appendOption(selectEl, value, label) {
+    var opt = document.createElement('option');
+    opt.value = value;
+    opt.textContent = label;
+    selectEl.appendChild(opt);
+    return opt;
+  }
+
+  function friendlyKeyName(code) {
+    var names = {
+      Space: 'Space',
+      Enter: 'Enter',
+      Escape: 'Escape',
+      Tab: 'Tab',
+      Backspace: 'Backspace',
+      Delete: 'Delete',
+      ShiftLeft: 'Left Shift',
+      ShiftRight: 'Right Shift',
+      ControlLeft: 'Left Ctrl',
+      ControlRight: 'Right Ctrl',
+      AltLeft: 'Left Alt',
+      AltRight: 'Right Alt',
+      MetaLeft: 'Left Meta',
+      MetaRight: 'Right Meta',
+    };
+    if (names[code]) return names[code];
+    if (/^Key[A-Z]$/.test(code)) return code.slice(3);
+    if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+    if (/^Arrow/.test(code)) return code.replace('Arrow', 'Arrow ');
+    return code || 'Space';
+  }
+
+  function renderHotkey() {
+    hotkeyBtn.dataset.voiceHotkeyCode = hotkeyCode;
+    hotkeyBtn.textContent = friendlyKeyName(hotkeyCode);
+  }
+
+  function selectedDeviceLabel() {
+    if (!deviceSelect.value) return '';
+    var opt = deviceSelect.options[deviceSelect.selectedIndex];
+    return opt ? opt.textContent : '';
+  }
+
+  async function saveVoiceSettings() {
+    savedDevice = deviceSelect.value || '';
+    savedDeviceLabel = selectedDeviceLabel();
+    try {
+      await fetch('/api/auth/settings', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          voice_hotkey: hotkeyCode,
+          voice_hotkey_toggle: !!toggleEl.checked,
+          voice_input_device: savedDevice,
+          voice_input_device_label: savedDeviceLabel,
+        }),
+      });
+      if (resultEl) {
+        resultEl.textContent = 'Saved';
+        setTimeout(function() { if (resultEl.textContent === 'Saved') resultEl.textContent = ''; }, 1200);
+      }
+    } catch (e) {
+      if (resultEl) resultEl.textContent = 'Failed to save voice settings';
+    }
+  }
+
+  async function refreshVoiceInputDevices() {
+    var current = deviceSelect.value || savedDevice || '';
+    clearOptions(deviceSelect);
+    appendOption(deviceSelect, '', 'Default microphone');
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) {
+      deviceSelect.value = '';
+      deviceSelect.disabled = true;
+      return;
+    }
+
+    try {
+      var devices = await navigator.mediaDevices.enumerateDevices();
+      var inputs = devices.filter(function(device) { return device.kind === 'audioinput'; });
+      inputs.forEach(function(device, index) {
+        var label = device.label || ('Microphone ' + (index + 1));
+        appendOption(deviceSelect, device.deviceId, label);
+      });
+      if (current && !inputs.some(function(device) { return device.deviceId === current; })) {
+        appendOption(deviceSelect, current, savedDeviceLabel || 'Saved microphone');
+      }
+      deviceSelect.value = current;
+    } catch (e) {
+      deviceSelect.value = '';
+    }
+  }
+
+  function stopTracks(stream) {
+    if (!stream) return;
+    stream.getTracks().forEach(function(track) { track.stop(); });
+  }
+
+  async function getMicStream() {
+    var deviceId = deviceSelect.value || '';
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      throw new Error('Microphone access is not available in this browser');
+    }
+    if (deviceId) {
+      try {
+        return await navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: deviceId } } });
+      } catch (e) {
+        return await navigator.mediaDevices.getUserMedia({ audio: true });
+      }
+    }
+    return await navigator.mediaDevices.getUserMedia({ audio: true });
+  }
+
+  function startLevelMeter(stream) {
+    var AudioContextImpl = window.AudioContext || window.webkitAudioContext;
+    if (!meterEl || !AudioContextImpl) return function() {};
+    var audioContext = new AudioContextImpl();
+    var source = audioContext.createMediaStreamSource(stream);
+    var analyser = audioContext.createAnalyser();
+    analyser.fftSize = 256;
+    source.connect(analyser);
+    var data = new Uint8Array(analyser.fftSize);
+    var frameId = 0;
+    var stopped = false;
+
+    function draw() {
+      analyser.getByteTimeDomainData(data);
+      var sum = 0;
+      for (var i = 0; i < data.length; i++) {
+        var sample = (data[i] - 128) / 128;
+        sum += sample * sample;
+      }
+      var rms = Math.sqrt(sum / data.length);
+      meterEl.style.width = Math.min(100, Math.round(rms * 180)) + '%';
+      if (!stopped) frameId = requestAnimationFrame(draw);
+    }
+
+    draw();
+    return function() {
+      stopped = true;
+      if (frameId) cancelAnimationFrame(frameId);
+      try { source.disconnect(); } catch (_) {}
+      try { audioContext.close(); } catch (_) {}
+      meterEl.style.width = '0%';
+    };
+  }
+
+  async function runMicTest() {
+    if (!testBtn || !resultEl) return;
+    var stream = null;
+    var stopMeter = function() {};
+    var originalLabel = testBtn.textContent;
+    testBtn.disabled = true;
+    testBtn.textContent = 'Testing...';
+    resultEl.textContent = 'Listening...';
+    try {
+      stream = await getMicStream();
+      await refreshVoiceInputDevices();
+      if (!window.MediaRecorder) throw new Error('MediaRecorder is not available');
+      stopMeter = startLevelMeter(stream);
+      var chunks = [];
+      var mimeType = window.MediaRecorder.isTypeSupported && window.MediaRecorder.isTypeSupported('audio/webm')
+        ? 'audio/webm'
+        : '';
+      var recorder = mimeType ? new MediaRecorder(stream, { mimeType: mimeType }) : new MediaRecorder(stream);
+      recorder.addEventListener('dataavailable', function(event) {
+        if (event.data && event.data.size) chunks.push(event.data);
+      });
+      var stopped = new Promise(function(resolve, reject) {
+        recorder.addEventListener('stop', resolve, { once: true });
+        recorder.addEventListener('error', function(event) { reject(event.error || new Error('Recording failed')); }, { once: true });
+      });
+      recorder.start();
+      await new Promise(function(resolve) { setTimeout(resolve, 3000); });
+      if (recorder.state !== 'inactive') recorder.stop();
+      await stopped;
+      stopMeter();
+      stopMeter = function() {};
+      stopTracks(stream);
+      stream = null;
+
+      var blob = new Blob(chunks, { type: mimeType || 'audio/webm' });
+      if (!blob.size) throw new Error('No audio captured');
+      var form = new FormData();
+      form.append('file', blob, 'voice-test.webm');
+      var startedAt = performance.now();
+      var res = await fetch('/api/stt/transcribe', {
+        method: 'POST',
+        credentials: 'same-origin',
+        body: form,
+      });
+      var seconds = ((performance.now() - startedAt) / 1000).toFixed(1);
+      var data = await res.json().catch(function() { return {}; });
+      if (!res.ok) throw new Error(data.detail || data.error || 'Transcription failed');
+      var transcript = String(data.text || '').trim();
+      var engine = data.engine || 'unknown';
+      resultEl.textContent = (transcript || '(no transcript)') + ' · ' + engine + ' · ' + seconds + 's';
+    } catch (e) {
+      resultEl.textContent = 'Mic test failed: ' + (e && e.message ? e.message : e);
+    } finally {
+      stopMeter();
+      stopTracks(stream);
+      if (meterEl) meterEl.style.width = '0%';
+      testBtn.disabled = false;
+      testBtn.textContent = originalLabel;
+      await refreshVoiceInputDevices();
+    }
+  }
+
+  function stopHotkeyCapture() {
+    capturingHotkey = false;
+    document.removeEventListener('keydown', onHotkeyCapture, true);
+    renderHotkey();
+  }
+
+  function onHotkeyCapture(event) {
+    if (!capturingHotkey) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.code === 'Escape') {
+      stopHotkeyCapture();
+      return;
+    }
+    hotkeyCode = event.code || hotkeyCode;
+    stopHotkeyCapture();
+    saveVoiceSettings();
+  }
+
+  hotkeyBtn.addEventListener('click', function() {
+    capturingHotkey = true;
+    hotkeyBtn.textContent = 'Press a key';
+    document.addEventListener('keydown', onHotkeyCapture, true);
+  });
+  deviceSelect.addEventListener('change', saveVoiceSettings);
+  toggleEl.addEventListener('change', saveVoiceSettings);
+  if (testBtn) testBtn.addEventListener('click', runMicTest);
+
+  try {
+    var settingsRes = await fetch('/api/auth/settings', { credentials: 'same-origin' });
+    var settings = await settingsRes.json();
+    hotkeyCode = settings.voice_hotkey || 'Space';
+    toggleEl.checked = settings.voice_hotkey_toggle === true;
+    savedDevice = settings.voice_input_device || '';
+    savedDeviceLabel = settings.voice_input_device_label || '';
+  } catch (e) {
+    if (resultEl) resultEl.textContent = 'Failed to load voice settings';
+  }
+  renderHotkey();
+  await refreshVoiceInputDevices();
+}
+
 /* ── Speech to Text ── */
 async function initSttSettings() {
   var provSel = el('set-sttProviderSelect');
@@ -2329,6 +2600,7 @@ function initAll() {
   initImageSettings();
   initVisionSettings();
   initTtsSettings();
+  initVoiceSettings();
   initSttSettings();
   initSearchSettings();
   initResearchSettings();

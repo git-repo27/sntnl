@@ -52,6 +52,9 @@ class STTService:
             "stt_remote_url": saved.get("stt_remote_url", "http://127.0.0.1:17010"),
             "stt_remote_enabled": saved.get("stt_remote_enabled", True),
             "stt_remote_token_path": saved.get("stt_remote_token_path", "~/.config/sntnl/stt-token"),
+            "voice_hotkey": saved.get("voice_hotkey", "Space"),
+            "voice_hotkey_toggle": saved.get("voice_hotkey_toggle", False),
+            "voice_input_device": saved.get("voice_input_device", ""),
         }
 
     @property
@@ -350,6 +353,9 @@ class STTService:
             "avg_latency_ms": avg_latency_ms,
             "runs": runs,
             "model_load_ms": self._model_load_ms,
+            "voice_hotkey": settings.get("voice_hotkey", "Space"),
+            "voice_hotkey_toggle": bool(settings.get("voice_hotkey_toggle", False)),
+            "voice_input_device": settings.get("voice_input_device", ""),
         }
 
         if provider == "local":

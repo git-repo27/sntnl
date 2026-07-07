@@ -56,6 +56,10 @@ DEFAULT_SETTINGS = {
     "stt_provider": "disabled",
     "stt_model": "base",
     "stt_language": "",
+    "voice_hotkey": "Space",
+    "voice_hotkey_toggle": False,
+    "voice_input_device": "",
+    "voice_input_device_label": "",
     "search_provider": "searxng",
     # Default fallback chain — when the primary provider fails or
     # rate-limits, we try DuckDuckGo next. Free, no API key required, so
