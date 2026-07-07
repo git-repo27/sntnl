@@ -662,7 +662,16 @@ a.trail-row:hover span:not(.trail-kind) {
 }
 
 #core-stage::before {
-  inset: 12%;
+  /* A true centered circle at any window shape — inset-percentage sizing
+     made this an ellipse on wide windows (the "Saturn ring", operator
+     2026-07-07). */
+  top: 50%;
+  left: 50%;
+  height: 76%;
+  aspect-ratio: 1;
+  /* Individual property so the breathe animation's transform:scale()
+     composes with the centering instead of overriding it. */
+  translate: -50% -50%;
   border: 1px solid var(--border);
   border-radius: 50%;
   filter: blur(0.2px);

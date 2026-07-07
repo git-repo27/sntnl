@@ -61,6 +61,7 @@ uniform float uAudioLow;
 uniform float uAudioMid;
 uniform float uAudioHigh;
 uniform float uRelease;
+uniform float uStageScale;
 `;
 
 const DISPLACE_GLSL = `
@@ -223,8 +224,10 @@ void main() {
   float sparkle = (1.0 + 0.24 * uAudio + 0.22 * uAudioHigh * (0.4 + 1.2 * hash(aSeed * 7.7)))
     * (1.0 + 0.55 * flare + 0.6 * max(heartbeat, 0.0));
   float coreSize = 1.0 + aCore * (1.15 + 1.8 * uAudioLow + 0.6 * uAudioMid);
-  float sizeCap = mix(10.0, 22.0, aCore);
-  gl_PointSize = clamp(size * uPixelRatio * stateSize * (1.0 + 0.3 * w.z) * sparkle * coreSize, 1.6, sizeCap);
+  float sizeCap = mix(10.0, 22.0, aCore) * uStageScale;
+  // uStageScale: additive glow dilutes on big windows and over-packs on
+  // small ones — points scale with the canvas so density stays constant.
+  gl_PointSize = clamp(size * uPixelRatio * stateSize * (1.0 + 0.3 * w.z) * sparkle * coreSize * uStageScale, 1.4, sizeCap);
 
   vSeed = aSeed;
   vPulse = uPulse * w.w;
@@ -627,7 +630,8 @@ function createCoreMaterial(pixelRatio, accent) {
       uAudioLow: { value: 0 },
       uAudioMid: { value: 0 },
       uAudioHigh: { value: 0 },
-      uRelease: { value: -1000 }
+      uRelease: { value: -1000 },
+      uStageScale: { value: 1 }
     },
     vertexShader: VERTEX_SHADER,
     fragmentShader: FRAGMENT_SHADER,
@@ -921,6 +925,10 @@ function createCore(canvas) {
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
     renderer.setSize(width, height, false);
+    // Constant glow density at any window size (reference stage ≈ 840px
+    // tall): bigger canvas → bigger points, so the additive light doesn't
+    // dilute on maximized windows or over-pack on small ones.
+    material.uniforms.uStageScale.value = Math.min(1.7, Math.max(0.75, height / 840));
     if (handle.reducedMotion) {
       renderIfStatic();
     }
