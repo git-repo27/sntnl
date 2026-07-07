@@ -40,11 +40,12 @@ launcher (+ .desktop). main == hud-shell == 5b7b521, service live.
 
 ## Single next step
 
-Operator adds the Model Endpoint row (name "4070 LOCAL", base URL
-http://127.0.0.1:17012, model qwen2.5:7b-instruct, enabled — no /v1, no
-key) and speaks an unmatched phrase → George answers from the 4070.
-Then: operator installs deploy/jobs-4070 on the 4070 (Mode B) to light up
-the cookbook's 4070 download target; arc-close QA sweep after.
+OWNER items only: (1) install deploy/jobs-4070 on the 4070 (Mode B —
+lights up cookbook→4070 downloads + remote metrics/kill at once);
+(2) one live /classic voice session = classic-pill acceptance; (3) read
+the next MARKET BRIEF for real July dates + threshold feel; (4) F12
+`[voice]` console line on your Firefox names your streaming hop.
+Code side is CLEAN — three arcs shipped and QA-swept today.
 
 ## Environment notes / lessons (this session)
 
