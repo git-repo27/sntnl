@@ -89,7 +89,9 @@
 
 html {
   min-height: 100%;
-  background: var(--bg-deep);
+  /* Match the body field so any sub-pixel shortfall under CSS zoom never
+     shows as a black footer band. */
+  background: var(--bg);
   color-scheme: dark;
 }
 
@@ -633,9 +635,11 @@ a.trail-row:hover span:not(.trail-kind) {
   position: relative;
   min-height: 100%;
   /* Reach up beneath the transparent topbar: the orb owns the full column
-     height, so its crown is visible instead of clipped at the header line. */
+     height, so its crown is visible instead of clipped at the header line.
+     Sized from the parent row (not vh) — viewport units inside the zoomed
+     body resolved short and pushed the page up two grid squares. */
   margin-top: calc(-1 * var(--topbar-height));
-  height: calc(100vh - 54px);
+  height: calc(100% + var(--topbar-height) - 54px);
   border-radius: var(--panel-radius);
   overflow: hidden;
   background:
