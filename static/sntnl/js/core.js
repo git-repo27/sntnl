@@ -29,9 +29,11 @@ const MAX_DPR = 2;
 const CORE_CLUSTER_PARTICLES = 340;
 // Operator taste pass 2026-07-06: the web IS the aesthetic — denser lines,
 // smaller/crisper points that read as constellation nodes, not spheres.
-const WEB_HUB_STRIDE = 6;
-const WEB_LINKS_PER_HUB = 3;
-const WEB_MAX_DIST = 0.70;
+// Jarvis2 reference: a crystalline lattice — MANY SHORT links between close
+// points (little triangles), not long chords. Dense hubs, tight link radius.
+const WEB_HUB_STRIDE = 3;
+const WEB_LINKS_PER_HUB = 2;
+const WEB_MAX_DIST = 0.42;
 // Neural-pathway pass (operator 2026-07-06): dendrite polylines from the
 // core cluster through the interior to shell hubs.
 const DENDRITE_COUNT = 64;
@@ -236,7 +238,7 @@ void main() {
   // The neural web: the defining layer (+10% operator pass 2026-07-06) —
   // clearly present at rest, luminous when spoken to, pulsing with the
   // liquid density waves like signal running down the pathways.
-  float alpha = (0.19 + 0.09 * wListening) * shimmer * (1.0 + 2.0 * uAudioHigh + 0.9 * uAudio);
+  float alpha = (0.21 + 0.09 * wListening) * shimmer * (1.0 + 2.0 * uAudioHigh + 0.9 * uAudio);
   alpha *= (0.65 + 0.55 * vWave);
   vec3 color = mix(uAccent, vec3(1.0), 0.12 + 0.25 * uAudioHigh);
   gl_FragColor = vec4(color, clamp(alpha, 0.0, 0.6));
@@ -809,6 +811,10 @@ function createCore(canvas) {
     stopLoop();
     window.removeEventListener('resize', onResize);
     document.removeEventListener('visibilitychange', onVisibility);
+    if (resizeObserver) {
+      resizeObserver.disconnect();
+      resizeObserver = null;
+    }
 
     const mediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
     if (mediaQuery?.removeEventListener) {
@@ -853,6 +859,15 @@ function createCore(canvas) {
 
   window.addEventListener('resize', onResize);
   document.addEventListener('visibilitychange', onVisibility);
+  // The window resize event misses layout-only changes — notably the CSS
+  // auto-fit zoom applying just after load, which left the camera aspect
+  // computed against the pre-zoom rect (verticals looked compressed until
+  // the user zoomed). ResizeObserver fires on the settled layout.
+  let resizeObserver = null;
+  if (typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver(() => onResize());
+    resizeObserver.observe(canvas);
+  }
   setAccent();
   startLoop();
 
