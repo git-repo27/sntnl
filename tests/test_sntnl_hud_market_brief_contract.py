@@ -6,6 +6,7 @@ from pathlib import Path
 _REPO = Path(__file__).resolve().parent.parent
 _HTML = _REPO / "static" / "sntnl" / "sntnl.html"
 _VITALS_JS = _REPO / "static" / "sntnl" / "js" / "vitals.js"
+_SYSTEM_JS = _REPO / "static" / "sntnl" / "js" / "system.js"
 _BRIEF_JS = _REPO / "static" / "sntnl" / "js" / "brief.js"
 _TERM_JS = _REPO / "static" / "sntnl" / "js" / "term.js"
 
@@ -47,8 +48,10 @@ def test_terminal_market_pane_markup_exists():
 
 def test_vitals_js_no_longer_polls_market_quotes():
     src = _src(_VITALS_JS)
+    system_src = _src(_SYSTEM_JS)
 
-    assert "card('vital-system')" in src
+    assert "card('vital-system')" not in src
+    assert "document.getElementById('vital-system')" in system_src
     assert "card('vital-market')" not in src
     assert "/api/market/quotes" not in src
     assert "marketSpark" not in src

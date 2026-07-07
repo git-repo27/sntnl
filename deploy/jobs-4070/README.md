@@ -10,6 +10,10 @@ The server accepts only two fixed job kinds:
 - `ollama-pull`: runs `ollama pull model` or `ollama pull model@sha256:digest`.
 
 Every route, including `/health`, requires `Authorization: Bearer <token>`.
+`/metrics` also reports CPU, RAM, GPU utilization/temperature, top CPU
+processes, and top GPU compute processes. `/kill` accepts `{"pid": int}` and
+only sends SIGTERM when that PID appears in the server's own fresh metrics
+snapshot; PID 1 and the jobs server process are refused.
 
 ## Install On The 4070
 
@@ -60,6 +64,9 @@ Expected health shape:
 
 If `nvidia-smi` is unavailable, health still returns `ok: true` with an empty
 GPU name and `vram_mb: 0`.
+
+Metrics degrade the same way: unavailable GPU values are returned as null and
+an empty top-GPU process list.
 
 ## Port Convention
 

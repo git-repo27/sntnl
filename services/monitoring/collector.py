@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
+import subprocess
 import time
 from collections import deque
 from collections.abc import Iterable, Mapping
@@ -13,6 +15,8 @@ try:
     import psutil
 except ImportError:  # pragma: no cover - exercised by injected mocks in tests
     psutil = None
+
+from services.monitoring import system_metrics
 
 
 class Collector:
@@ -39,6 +43,9 @@ class Collector:
         self._idle_started_at = None
         self._prev_net: tuple[int, int] | None = None
         self._prev_net_ts = None
+        if self._available:
+            system_metrics.prime_cpu_percent(psutil)
+            system_metrics.prime_process_cpu_percent(psutil)
 
     @property
     def available(self) -> bool:
@@ -56,7 +63,9 @@ class Collector:
             "cpu": {
                 "percent": None,
                 "core_count": None,
+                "temp_c": None,
             },
+            "cpu_temp_c": None,
             "load_avg": None,
             "memory": {
                 "total": None,
@@ -72,6 +81,11 @@ class Collector:
                 "bytes_recv": None,
                 "send_rate": None,
                 "recv_rate": None,
+            },
+            "top_cpu": [],
+            "gpu": {
+                "percent": None,
+                "temp_c": None,
             },
         }
 
@@ -124,6 +138,9 @@ class Collector:
             sample["memory"]["total"] = None
             sample["memory"]["used"] = None
             sample["memory"]["percent"] = None
+
+        sample["top_cpu"] = system_metrics.top_cpu_processes(psutil, limit=5)
+        sample["gpu"] = system_metrics.gpu_metrics(which=shutil.which, run=subprocess.run)
 
         try:
             sample["swap"]["percent"] = self._read_optional_float(psutil.swap_memory().percent)
@@ -207,22 +224,25 @@ class Collector:
 
         try:
             raw_temps = psutil.sensors_temperatures()
-            if isinstance(raw_temps, Mapping):
-                temps = {}
-                for family, entries in raw_temps.items():
-                    max_temp = None
-                    for entry in entries or []:
-                        value = self._read_optional_float(getattr(entry, "current", None))
-                        if value is None:
-                            continue
-                        if max_temp is None or value > max_temp:
-                            max_temp = value
-                    if max_temp is not None:
-                        temps[family] = max_temp
-                if temps:
-                    sample["temperatures"] = temps
         except Exception:
-            pass
+            raw_temps = None
+        if isinstance(raw_temps, Mapping):
+            temps = {}
+            for family, entries in raw_temps.items():
+                max_temp = None
+                for entry in entries or []:
+                    value = self._read_optional_float(getattr(entry, "current", None))
+                    if value is None:
+                        continue
+                    if max_temp is None or value > max_temp:
+                        max_temp = value
+                if max_temp is not None:
+                    temps[family] = max_temp
+            if temps:
+                sample["temperatures"] = temps
+            cpu_temp = system_metrics.cpu_temp_c_from_raw(raw_temps)
+            sample["cpu"]["temp_c"] = cpu_temp
+            sample["cpu_temp_c"] = cpu_temp
 
         try:
             uptime = now - self._read_optional_float(psutil.boot_time())
@@ -364,6 +384,7 @@ class Collector:
             cpu = sample.get("cpu", {}) or {}
             _add("cpu_percent", cpu.get("percent"), ts=ts)
             _add("cpu_cores", cpu.get("core_count"), ts=ts)
+            _add("cpu_temp_c", cpu.get("temp_c"), ts=ts)
             _add("load_avg_1m", sample.get("load_avg"), ts=ts)
             memory = sample.get("memory", {}) or {}
             _add("memory_total", memory.get("total"), ts=ts)
@@ -396,6 +417,11 @@ class Collector:
             if isinstance(temperatures, Mapping):
                 for family, value in temperatures.items():
                     _add(self._metric_series_name("temp", family), value, ts=ts)
+
+            gpu = sample.get("gpu")
+            if isinstance(gpu, Mapping):
+                _add("gpu_percent", gpu.get("percent"), ts=ts)
+                _add("gpu_temp_c", gpu.get("temp_c"), ts=ts)
 
         return history
 

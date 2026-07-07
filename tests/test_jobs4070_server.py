@@ -219,3 +219,131 @@ def test_single_job_at_a_time(monkeypatch, tmp_path):
 
     assert first.status_code == 200
     assert second.status_code == 409
+
+
+class _FakeProcess:
+    def __init__(self, pid, name, cpu_percent, memory_percent):
+        self.pid = pid
+        self._name = name
+        self._cpu_percent = cpu_percent
+        self._memory_percent = memory_percent
+
+    def oneshot(self):
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+    def name(self):
+        return self._name
+
+    def cpu_percent(self, interval=0):
+        assert interval == 0
+        return self._cpu_percent
+
+    def memory_percent(self):
+        return self._memory_percent
+
+
+def test_metrics_returns_cpu_memory_gpu_and_top_processes(monkeypatch, tmp_path):
+    server = _load_server(monkeypatch, tmp_path / "token")
+    calls = []
+
+    fake_psutil = type(
+        "FakePsutil",
+        (),
+        {
+            "cpu_percent": staticmethod(lambda interval=0: 55.5),
+            "virtual_memory": staticmethod(lambda: type("Mem", (), {"percent": 61.2})()),
+            "sensors_temperatures": staticmethod(
+                lambda: {
+                    "coretemp": [
+                        type("Temp", (), {"label": "Core 0", "current": 60.0})(),
+                        type("Temp", (), {"label": "Package id 0", "current": 68.0})(),
+                    ]
+                }
+            ),
+            "process_iter": staticmethod(
+                lambda attrs=None: [
+                    _FakeProcess(222, "python", 71.5, 4.2),
+                    _FakeProcess(333, "ollama", 12.0, 2.3),
+                ]
+            ),
+        },
+    )
+
+    class _Completed:
+        def __init__(self, stdout):
+            self.returncode = 0
+            self.stdout = stdout
+            self.stderr = ""
+
+    def _run(argv, **kwargs):
+        calls.append((argv, kwargs))
+        if "--query-gpu=utilization.gpu,temperature.gpu" in argv:
+            return _Completed("87, 54\n")
+        if "--query-compute-apps=pid,process_name,used_memory" in argv:
+            return _Completed("444, python, 2048\n555, blender, 1024\n")
+        raise AssertionError(f"unexpected argv: {argv}")
+
+    monkeypatch.setattr(server, "psutil", fake_psutil, raising=False)
+    monkeypatch.setattr(server, "shutil", type("Shutil", (), {"which": staticmethod(lambda name: "/usr/bin/nvidia-smi")}), raising=False)
+    monkeypatch.setattr(server.subprocess, "run", _run)
+    client = _client_for(server, RecordingRunner(), tmp_path)
+
+    response = client.get("/metrics", headers=_auth())
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "cpu": {"percent": 55.5, "temp_c": 68.0},
+        "memory": {"percent": 61.2},
+        "gpu": {"percent": 87.0, "temp_c": 54.0},
+        "top_cpu": [
+            {"pid": 222, "name": "python", "cpu_percent": 71.5, "memory_percent": 4.2},
+            {"pid": 333, "name": "ollama", "cpu_percent": 12.0, "memory_percent": 2.3},
+        ],
+        "top_gpu": [
+            {"pid": 444, "name": "python", "used_memory_mb": 2048},
+            {"pid": 555, "name": "blender", "used_memory_mb": 1024},
+        ],
+    }
+    assert all(call[1]["timeout"] == 3 for call in calls)
+    assert all(call[1]["shell"] is False for call in calls)
+
+
+def test_kill_requires_pid_in_own_snapshot_and_guards_protected_pids(monkeypatch, tmp_path):
+    server = _load_server(monkeypatch, tmp_path / "token")
+    client = _client_for(server, RecordingRunner(), tmp_path)
+    killed = []
+    monkeypatch.setattr(server.os, "getpid", lambda: 999)
+    monkeypatch.setattr(server.os, "kill", lambda pid, sig: killed.append((pid, sig)))
+    monkeypatch.setattr(server, "signal", type("Signal", (), {"SIGTERM": 15}), raising=False)
+
+    monkeypatch.setattr(
+        server,
+        "_metrics_snapshot",
+        lambda: {"top_cpu": [{"pid": 321, "name": "python"}], "top_gpu": []},
+        raising=False,
+    )
+    ok = client.post("/kill", headers=_auth(), json={"pid": 321})
+    missing = client.post("/kill", headers=_auth(), json={"pid": 654})
+    bad = client.post("/kill", headers=_auth(), json={"pid": "321"})
+
+    assert ok.status_code == 200
+    assert ok.json() == {"ok": True, "pid": 321}
+    assert killed == [(321, 15)]
+    assert missing.status_code == 404
+    assert bad.status_code == 400
+
+    monkeypatch.setattr(
+        server,
+        "_metrics_snapshot",
+        lambda: {"top_cpu": [{"pid": 1, "name": "init"}, {"pid": 999, "name": "server"}], "top_gpu": []},
+        raising=False,
+    )
+    assert client.post("/kill", headers=_auth(), json={"pid": 1}).status_code == 400
+    assert client.post("/kill", headers=_auth(), json={"pid": 999}).status_code == 400
+    assert killed == [(321, 15)]

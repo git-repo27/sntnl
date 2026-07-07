@@ -169,12 +169,118 @@ def test_ports_shape_process_name_and_loopback_flag(monkeypatch):
     ]
 
 
+def test_kill_process_rejects_non_int_pid(monkeypatch):
+    monkeypatch.setattr(host_routes, "_current_top_cpu_processes", lambda: [], raising=False)
+    target = _route_endpoint("/api/host/processes/{pid}/kill", "POST")
+
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(target(pid="abc", request=_fake_request()))
+
+    assert exc.value.status_code == 400
+
+
+def test_kill_process_404s_when_pid_not_in_fresh_top_sample(monkeypatch):
+    monkeypatch.setattr(
+        host_routes,
+        "_current_top_cpu_processes",
+        lambda: [{"pid": 123, "name": "python", "cpu_percent": 80.0, "memory_percent": 4.0}],
+        raising=False,
+    )
+    target = _route_endpoint("/api/host/processes/{pid}/kill", "POST")
+
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(target(pid="456", request=_fake_request()))
+
+    assert exc.value.status_code == 404
+
+
+@pytest.mark.parametrize("protected_pid", [1, 999])
+def test_kill_process_guards_pid_1_and_app_process(monkeypatch, protected_pid):
+    killed = []
+    monkeypatch.setattr(
+        host_routes,
+        "_current_top_cpu_processes",
+        lambda: [{"pid": protected_pid, "name": "protected", "cpu_percent": 99.0, "memory_percent": 1.0}],
+        raising=False,
+    )
+    monkeypatch.setattr(
+        host_routes,
+        "os",
+        SimpleNamespace(getpid=lambda: 999, kill=lambda pid, sig: killed.append((pid, sig))),
+        raising=False,
+    )
+    monkeypatch.setattr(host_routes, "signal", SimpleNamespace(SIGTERM=15), raising=False)
+    target = _route_endpoint("/api/host/processes/{pid}/kill", "POST")
+
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(target(pid=str(protected_pid), request=_fake_request()))
+
+    assert exc.value.status_code == 400
+    assert killed == []
+
+
+def test_kill_process_uses_current_top_sample_then_sigterm(monkeypatch):
+    killed = []
+    monkeypatch.setattr(
+        host_routes,
+        "_current_top_cpu_processes",
+        lambda: [{"pid": 321, "name": "python", "cpu_percent": 73.0, "memory_percent": 6.0}],
+        raising=False,
+    )
+    monkeypatch.setattr(
+        host_routes,
+        "os",
+        SimpleNamespace(getpid=lambda: 999, kill=lambda pid, sig: killed.append((pid, sig))),
+        raising=False,
+    )
+    monkeypatch.setattr(host_routes, "signal", SimpleNamespace(SIGTERM=15), raising=False)
+    target = _route_endpoint("/api/host/processes/{pid}/kill", "POST")
+
+    out = asyncio.run(target(pid="321", request=_fake_request()))
+
+    assert out == {"ok": True, "pid": 321}
+    assert killed == [(321, 15)]
+
+
+def test_4070_metrics_proxy_connection_refused_degrades_to_not_installed(monkeypatch):
+    import httpx
+
+    class _AsyncClient:
+        def __init__(self, *args, **kwargs):
+            self.kwargs = kwargs
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        async def get(self, url, *, headers):
+            raise httpx.ConnectError("connection refused")
+
+    monkeypatch.setattr(host_routes, "_read_jobs_token", lambda: "secret", raising=False)
+    monkeypatch.setattr(
+        host_routes,
+        "httpx",
+        SimpleNamespace(AsyncClient=_AsyncClient, RequestError=httpx.RequestError, ConnectError=httpx.ConnectError),
+        raising=False,
+    )
+    target = _route_endpoint("/api/host/4070/metrics", "GET")
+
+    out = asyncio.run(target(request=_fake_request()))
+
+    assert out == {"available": False, "reason": "not installed"}
+
+
 @pytest.mark.parametrize(
     ("path", "method", "kwargs"),
     [
         ("/api/host/containers", "GET", {}),
         ("/api/host/containers/{name}/stop", "POST", {"name": "chromadb"}),
         ("/api/host/ports", "GET", {}),
+        ("/api/host/processes/{pid}/kill", "POST", {"pid": "123"}),
+        ("/api/host/4070/metrics", "GET", {}),
+        ("/api/host/4070/kill", "POST", {"payload": {"pid": 123}}),
     ],
 )
 def test_host_routes_require_admin(monkeypatch, path, method, kwargs):

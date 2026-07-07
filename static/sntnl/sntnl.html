@@ -80,7 +80,8 @@
             <span class="section-tag">LOCAL.NODE</span>
           </header>
           <div class="vitals-grid">
-            <article id="vital-system" class="metric-card is-standby">
+            <button id="vital-system" class="metric-card is-standby" type="button"
+                    aria-haspopup="dialog" aria-controls="system-dock-panel">
               <div class="metric-head">
                 <span>SYSTEM</span>
                 <span class="standby-tag">STANDBY</span>
@@ -88,7 +89,7 @@
               <div class="metric-value">STBY</div>
               <div class="metric-delta">UPTIME --</div>
               <svg class="sparkline" viewBox="0 0 120 32" aria-hidden="true"></svg>
-            </article>
+            </button>
 
             <article id="vital-ai-window" class="metric-card">
               <div class="metric-head">
@@ -201,6 +202,52 @@
                 <button id="brief-dock-close" class="hud-mini-button" type="button">CLOSE</button>
               </header>
               <div id="brief-dock-body" class="brief-dock-body" tabindex="0" aria-live="polite"></div>
+            </section>
+          </div>
+          <div id="system-dock" class="system-dock" hidden>
+            <section id="system-dock-panel" class="system-dock-panel" role="dialog" aria-modal="false" aria-labelledby="system-dock-title">
+              <header class="system-dock-header">
+                <div class="system-dock-titleline">
+                  <h2 id="system-dock-title">SYSTEM</h2>
+                  <span id="system-dock-status">THINKPAD</span>
+                </div>
+                <label class="system-host-control" for="system-host-select">
+                  <span>HOST</span>
+                  <select id="system-host-select" class="system-host-select" aria-label="System monitor host">
+                    <option value="thinkpad">THINKPAD</option>
+                    <option value="4070">4070</option>
+                  </select>
+                </label>
+                <button id="system-dock-close" class="hud-mini-button" type="button">CLOSE</button>
+              </header>
+              <div class="system-summary-strip" aria-label="System summary">
+                <span id="system-summary-cpu">CPU --</span>
+                <span id="system-summary-memory">RAM --</span>
+                <span id="system-summary-gpu">GPU --</span>
+              </div>
+              <div class="system-dock-body">
+                <section class="system-table-block" aria-labelledby="system-top-cpu-title">
+                  <h3 id="system-top-cpu-title">TOP CPU</h3>
+                  <div class="system-table system-table-head" aria-hidden="true">
+                    <span>PID</span>
+                    <span>NAME</span>
+                    <span>USAGE</span>
+                    <span></span>
+                  </div>
+                  <div id="system-top-cpu" class="system-table" role="table" aria-label="Top CPU processes"></div>
+                </section>
+                <section class="system-table-block" aria-labelledby="system-top-gpu-title">
+                  <h3 id="system-top-gpu-title">TOP GPU</h3>
+                  <div class="system-table system-table-head" aria-hidden="true">
+                    <span>PID</span>
+                    <span>NAME</span>
+                    <span>USAGE</span>
+                    <span></span>
+                  </div>
+                  <div id="system-top-gpu" class="system-table" role="table" aria-label="Top GPU processes"></div>
+                  <p id="system-note" class="system-note"></p>
+                </section>
+              </div>
             </section>
           </div>
         </div>
@@ -345,6 +392,7 @@
   <script type="module" src="/static/sntnl/js/layout.js"></script>
   <script type="module" src="/static/sntnl/js/wire.js"></script>
   <script type="module" src="/static/sntnl/js/brainSearch.js"></script>
+  <script type="module" src="/static/sntnl/js/system.js"></script>
   <script type="module" src="/static/sntnl/js/vitals.js"></script>
   <script type="module" src="/static/sntnl/js/brief.js"></script>
   <script type="module" src="/static/sntnl/js/deck.js"></script>

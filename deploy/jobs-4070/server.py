@@ -5,6 +5,8 @@ import logging
 import os
 import re
 import secrets
+import shutil
+import signal
 import subprocess
 import tempfile
 import threading
@@ -14,10 +16,25 @@ from typing import Any, Callable
 
 from fastapi import FastAPI, Header, HTTPException
 
+try:
+    import psutil
+except ImportError:  # pragma: no cover - psutil is installed by the bundle
+    psutil = None
+
 
 TOKEN_PATH = Path(os.environ.get("SNTNL_JOBS_TOKEN_PATH", "~/.config/sntnl/jobs-token")).expanduser()
 PORT = int(os.environ.get("SNTNL_JOBS_PORT", "17015"))
 LOG_DIR = Path(os.environ.get("SNTNL_JOBS_LOG_DIR", "~/sntnl-jobs/logs")).expanduser()
+GPU_METRICS_ARGV = [
+    "nvidia-smi",
+    "--query-gpu=utilization.gpu,temperature.gpu",
+    "--format=csv,noheader,nounits",
+]
+GPU_APPS_ARGV = [
+    "nvidia-smi",
+    "--query-compute-apps=pid,process_name,used_memory",
+    "--format=csv,noheader,nounits",
+]
 
 _REPO_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")
 _REVISION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
@@ -76,6 +93,233 @@ def _check_token(authorization: str | None) -> None:
 
 def _bad(detail: str) -> HTTPException:
     return HTTPException(422, detail)
+
+
+def _optional_float(value: Any) -> float | None:
+    try:
+        if value is None:
+            return None
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _optional_int(value: Any) -> int | None:
+    try:
+        if value is None:
+            return None
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed >= 0 else 0
+
+
+def _cpu_temp_c_from_raw(raw_temps: Any) -> float | None:
+    if not isinstance(raw_temps, dict):
+        return None
+    preferred: list[float] = []
+    fallback: list[float] = []
+    for family, entries in raw_temps.items():
+        family_name = str(family or "").lower()
+        for entry in entries or []:
+            value = _optional_float(getattr(entry, "current", None))
+            if value is None:
+                continue
+            fallback.append(value)
+            label = str(getattr(entry, "label", "") or "").lower()
+            if (
+                "core" in family_name
+                or "cpu" in family_name
+                or "k10temp" in family_name
+                or "zenpower" in family_name
+                or "package" in label
+                or "core" in label
+                or "tctl" in label
+                or "tdie" in label
+                or "cpu" in label
+            ):
+                preferred.append(value)
+    values = preferred or fallback
+    return max(values) if values else None
+
+
+def _cpu_percent() -> float | None:
+    if psutil is None:
+        return None
+    try:
+        return _optional_float(psutil.cpu_percent(interval=0))
+    except Exception:
+        return None
+
+
+def _memory_percent() -> float | None:
+    if psutil is None:
+        return None
+    try:
+        return _optional_float(psutil.virtual_memory().percent)
+    except Exception:
+        return None
+
+
+def _cpu_temp_c() -> float | None:
+    if psutil is None:
+        return None
+    try:
+        return _cpu_temp_c_from_raw(psutil.sensors_temperatures())
+    except Exception:
+        return None
+
+
+def _top_cpu_processes(limit: int = 5) -> list[dict[str, Any]]:
+    if psutil is None:
+        return []
+    try:
+        processes = psutil.process_iter()
+    except Exception:
+        return []
+    rows: list[dict[str, Any]] = []
+    for proc in processes:
+        try:
+            ctx = proc.oneshot() if hasattr(proc, "oneshot") else None
+            if ctx is None:
+                pid = _optional_int(getattr(proc, "pid", None))
+                name = str(proc.name() or "").strip()
+                cpu = _optional_float(proc.cpu_percent(interval=0))
+                memory = _optional_float(proc.memory_percent())
+            else:
+                with ctx:
+                    pid = _optional_int(getattr(proc, "pid", None))
+                    name = str(proc.name() or "").strip()
+                    cpu = _optional_float(proc.cpu_percent(interval=0))
+                    memory = _optional_float(proc.memory_percent())
+            if pid is None:
+                continue
+            rows.append(
+                {
+                    "pid": pid,
+                    "name": name or str(pid),
+                    "cpu_percent": cpu if cpu is not None else 0.0,
+                    "memory_percent": memory if memory is not None else 0.0,
+                }
+            )
+        except Exception:
+            continue
+    rows.sort(key=lambda row: (row["cpu_percent"], row["memory_percent"], -row["pid"]), reverse=True)
+    return rows[: max(0, int(limit))]
+
+
+def _run_nvidia_smi(argv: list[str]):
+    if not shutil.which("nvidia-smi"):
+        return None
+    try:
+        completed = subprocess.run(
+            argv,
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+            shell=False,
+        )
+    except Exception:
+        return None
+    if completed.returncode != 0:
+        return None
+    return completed
+
+
+def _gpu_metrics() -> dict[str, float | None]:
+    completed = _run_nvidia_smi(GPU_METRICS_ARGV)
+    if completed is None:
+        return {"percent": None, "temp_c": None}
+    line = next((row.strip() for row in (completed.stdout or "").splitlines() if row.strip()), "")
+    if not line:
+        return {"percent": None, "temp_c": None}
+    parts = [part.strip() for part in line.split(",")]
+    return {
+        "percent": _optional_float(parts[0]) if parts else None,
+        "temp_c": _optional_float(parts[1]) if len(parts) > 1 else None,
+    }
+
+
+def _top_gpu_processes(limit: int = 5) -> list[dict[str, Any]]:
+    completed = _run_nvidia_smi(GPU_APPS_ARGV)
+    if completed is None:
+        return []
+    rows: list[dict[str, Any]] = []
+    for line in (completed.stdout or "").splitlines():
+        parts = [part.strip() for part in line.split(",", 2)]
+        if len(parts) != 3:
+            continue
+        pid = _optional_int(parts[0])
+        used = _optional_int(parts[2])
+        if pid is None or used is None:
+            continue
+        rows.append(
+            {
+                "pid": pid,
+                "name": parts[1] or str(pid),
+                "used_memory_mb": used,
+            }
+        )
+    rows.sort(key=lambda row: (row["used_memory_mb"], -row["pid"]), reverse=True)
+    return rows[: max(0, int(limit))]
+
+
+def _metrics_snapshot() -> dict[str, Any]:
+    return {
+        "cpu": {"percent": _cpu_percent(), "temp_c": _cpu_temp_c()},
+        "memory": {"percent": _memory_percent()},
+        "gpu": _gpu_metrics(),
+        "top_cpu": _top_cpu_processes(limit=5),
+        "top_gpu": _top_gpu_processes(limit=5),
+    }
+
+
+def _validate_pid_payload(payload: Any) -> int:
+    if not isinstance(payload, dict):
+        raise HTTPException(400, "invalid payload")
+    raw = payload.get("pid")
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        raise HTTPException(400, "invalid pid")
+    pid = raw
+    if pid < 1:
+        raise HTTPException(400, "invalid pid")
+    return pid
+
+
+def _guard_kill_pid(pid: int) -> None:
+    if pid == 1 or pid == os.getpid():
+        raise HTTPException(400, "protected pid")
+
+
+def _snapshot_contains_pid(snapshot: dict[str, Any], pid: int) -> bool:
+    for key in ("top_cpu", "top_gpu"):
+        rows = snapshot.get(key)
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            try:
+                if int(row.get("pid")) == pid:
+                    return True
+            except (TypeError, ValueError):
+                continue
+    return False
+
+
+def _kill_pid_from_snapshot(pid: int, snapshot: dict[str, Any]) -> None:
+    _guard_kill_pid(pid)
+    if not _snapshot_contains_pid(snapshot, pid):
+        raise HTTPException(404, "process not found")
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError as exc:
+        raise HTTPException(404, "process not found") from exc
+    except PermissionError as exc:
+        raise HTTPException(403, "permission denied") from exc
+    except OSError as exc:
+        raise HTTPException(502, "process kill failed") from exc
 
 
 def _validate_repo_id(value: Any) -> str:
@@ -399,6 +643,19 @@ def create_app(*, runner=None, gpu_info: dict[str, Any] | None = None, log_dir: 
         _check_token(authorization)
         info = app.state.gpu_info
         return {"ok": True, "gpu": str(info.get("gpu") or ""), "vram_mb": int(info.get("vram_mb") or 0)}
+
+    @app.get("/metrics")
+    def metrics(authorization: str | None = Header(default=None)):
+        _check_token(authorization)
+        return _metrics_snapshot()
+
+    @app.post("/kill")
+    def kill_process(payload: dict[str, Any], authorization: str | None = Header(default=None)):
+        _check_token(authorization)
+        pid = _validate_pid_payload(payload)
+        snapshot = _metrics_snapshot()
+        _kill_pid_from_snapshot(pid, snapshot)
+        return {"ok": True, "pid": pid}
 
     @app.post("/jobs")
     def create_job(payload: dict[str, Any], authorization: str | None = Header(default=None)):

@@ -1262,6 +1262,226 @@ body.is-dock-resizing { user-select: none; cursor: ns-resize; }
   padding-left: 18px;
 }
 
+.system-dock {
+  position: absolute;
+  inset: 92px 18px auto;
+  z-index: 8;
+}
+
+.system-dock[hidden] {
+  display: none;
+}
+
+.system-dock-panel {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  max-height: min(62vh, 560px);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--panel-radius);
+  background: rgba(0, 0, 0, 0.58);
+  backdrop-filter: blur(7px);
+  box-shadow: 0 18px 48px var(--shadow);
+  overflow: hidden;
+}
+
+.system-dock-header {
+  display: grid;
+  grid-template-columns: minmax(150px, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--hairline-strong);
+  background: var(--shade-solid);
+}
+
+.system-dock-titleline {
+  min-width: 0;
+}
+
+.system-dock-titleline h2 {
+  margin: 0;
+  color: var(--text-hi);
+  font-size: 13px;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.system-dock-titleline span {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-dim);
+  font-size: 10px;
+  text-transform: uppercase;
+}
+
+.system-host-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-lo);
+  font-size: 10px;
+  text-transform: uppercase;
+}
+
+.system-host-select {
+  min-height: 26px;
+  padding: 3px 26px 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  color: var(--text);
+  background: var(--shade-soft);
+  font: inherit;
+  font-size: 10px;
+}
+
+.system-host-select.is-offline {
+  border-color: rgba(255, 109, 87, 0.42);
+  color: var(--danger);
+}
+
+.system-summary-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--hairline-strong);
+  background: rgba(0, 0, 0, 0.2);
+}
+
+.system-summary-strip span {
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  color: var(--accent);
+  background: var(--shade-soft);
+  font-size: 11px;
+  text-transform: uppercase;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.system-dock-body {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  min-height: 0;
+  padding: 12px;
+  overflow-y: auto;
+}
+
+.system-table-block {
+  min-width: 0;
+}
+
+.system-table-block h3 {
+  margin: 0 0 8px;
+  color: var(--text-hi);
+  font-size: 11px;
+  text-transform: uppercase;
+}
+
+.system-table {
+  display: grid;
+  gap: 4px;
+}
+
+.system-table-head,
+.system-process-row {
+  display: grid;
+  grid-template-columns: 54px minmax(0, 1fr) 76px 30px;
+  gap: 8px;
+  align-items: center;
+}
+
+.system-table-head {
+  padding: 0 6px 3px;
+  color: var(--text-dim);
+  font-size: 9px;
+  text-transform: uppercase;
+}
+
+.system-process-row {
+  min-height: 28px;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  color: var(--text-lo);
+  font-size: 10px;
+}
+
+.system-process-pid,
+.system-process-name,
+.system-process-usage {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.system-process-name {
+  color: var(--text);
+}
+
+.system-process-usage {
+  color: var(--accent);
+}
+
+.system-kill-button {
+  min-width: 24px;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  color: var(--text-lo);
+  background: var(--shade-soft);
+  font: inherit;
+  font-size: 10px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.system-kill-button:hover,
+.system-process-row.is-armed .system-kill-button {
+  border-color: rgba(255, 109, 87, 0.5);
+  color: var(--danger);
+}
+
+.system-kill-button:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+
+.system-process-row.is-armed,
+.system-process-row.is-killing,
+.system-process-row.is-error {
+  border-color: rgba(255, 109, 87, 0.36);
+  background: rgba(255, 109, 87, 0.08);
+}
+
+.system-process-row.is-killing .system-process-usage,
+.system-process-row.is-error .system-process-usage {
+  color: var(--danger);
+}
+
+.system-empty-row,
+.system-note {
+  color: var(--text-dim);
+  font-size: 10px;
+  text-transform: uppercase;
+}
+
+.system-empty-row {
+  min-height: 28px;
+  padding: 6px;
+  border: 1px dashed var(--border);
+}
+
+.system-note {
+  margin: 8px 0 0;
+}
+
 .deck-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
