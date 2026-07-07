@@ -79,7 +79,7 @@ def test_core_has_band_uniforms_constellation_web_and_core_cluster():
     assert "LineSegments" in src
     assert "function buildLineWeb(" in src
     # one displacement source shared by both shaders — no drift
-    assert src.count("vec3 displace(vec3 pos, float seed, vec4 w)") == 1
+    assert src.count("vec3 displace(vec3 pos, float seed, vec4 w, float liquid)") == 1
     assert "${DISPLACE_GLSL}" in src
     assert "aCore" in src
     assert "CORE_CLUSTER_PARTICLES" in src

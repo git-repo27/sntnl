@@ -33,7 +33,7 @@ const CORE_CLUSTER_PARTICLES = 340;
 // Interior liquid (operator 2026-07-06: "not seeing the water in the
 // sphere") — the reference GIF's fluid fills the volume; these particles
 // give the circulation and density waves material to carry inside the glass.
-const INTERIOR_PARTICLES = 3200;
+const INTERIOR_PARTICLES = 4800;
 // Operator taste pass 2026-07-06: the web IS the aesthetic — denser lines,
 // smaller/crisper points that read as constellation nodes, not spheres.
 // Jarvis2 reference: a crystalline lattice — MANY SHORT links between close
@@ -119,7 +119,7 @@ float densityWave(vec3 pos) {
   return clamp(0.5 + 0.25 * a + 0.25 * b + 0.30 * sloshSurge(pos) * interiorness, 0.0, 1.3);
 }
 
-vec3 displace(vec3 pos, float seed, vec4 w) {
+vec3 displace(vec3 pos, float seed, vec4 w, float liquid) {
   // Jiggle halved (operator 2026-07-06): the per-particle wobble was what
   // read as the busy "exit effect" — half-speed breathe and pulse.
   float breathe = 1.0 + 0.028 * sin((uTime * 0.35) + (seed * 8.0));
@@ -139,21 +139,17 @@ vec3 displace(vec3 pos, float seed, vec4 w) {
   float radial = length(pos) * tighten * breathe * audioSwell * mix(1.0, listeningPulse, w.y);
   vec3 displaced = dir * (radial + ripple);
 
-  // Two-material design (operator vision 2026-07-06): the INTERIOR is the
-  // GIF's liquid — it sloshes and shears hard; the SHELL is the Jarvis2
-  // crystal — near-rigid, so the constellation lattice keeps its shape.
-  float interiorness = 1.0 - smoothstep(0.80, 0.92, length(pos));
-
-  // The liquid slosh: coherent, unhurried, a little faster while thinking;
-  // speech energy stirs it harder. FULLY decoupled (operator 2026-07-06):
-  // the shell lattice carries NO liquid motion at all — it wobbled on exit
-  // when the audio stir released — while the interior keeps the whole
-  // ocean. Both share the object rotation, so they turn together.
+  // Two-material design (operator vision 2026-07-06): liquid particles are
+  // the GIF's water — they slosh and shear hard, now filling the ball to
+  // the glass; crystal particles (the Jarvis2 lattice) carry NO liquid
+  // motion at all. Membership is an explicit per-vertex flag ("liquid"),
+  // not a radius guess, so wobble can never leak back into the lattice.
+  // Both materials share the object rotation, so they turn together.
   float stir = 0.10 * (0.85 + 0.5 * w.z + 0.6 * uAudio + 0.4 * uAudioMid);
-  displaced += liquidFlow(pos, timeScale) * stir * (1.6 * interiorness);
-  // The wave: interior material surges along a wandering direction and
-  // crashes against the shell — bounded (pure sinusoids), so nothing winds.
-  displaced += sloshDirection() * sloshSurge(pos) * 0.12 * interiorness;
+  displaced += liquidFlow(pos, timeScale) * stir * (1.6 * liquid);
+  // The wave: liquid surges along a wandering direction and crashes against
+  // the shell — bounded (pure sinusoids), so nothing winds.
+  displaced += sloshDirection() * sloshSurge(pos) * 0.12 * liquid;
 
   // Differential shear, BOUNDED: an earlier accumulating version wound the
   // lattice links around the sphere until the web smeared into streaks.
@@ -162,7 +158,7 @@ vec3 displace(vec3 pos, float seed, vec4 w) {
   float shear = (0.55 + 0.9 * uAudio)
     * sin(uTime * 0.22 + length(pos) * 2.0)
     * (1.0 - abs(dir.y))
-    * interiorness;
+    * liquid;
   float cs = cos(shear);
   float sn = sin(shear);
   displaced = vec3(
@@ -179,6 +175,7 @@ vec3 displace(vec3 pos, float seed, vec4 w) {
 const VERTEX_SHADER = `
 attribute float aSeed;
 attribute float aCore;
+attribute float aLiquid;
 
 uniform float uPixelRatio;
 ${SHARED_UNIFORMS_GLSL}
@@ -190,7 +187,7 @@ varying float vFlare;
 ${DISPLACE_GLSL}
 void main() {
   vec4 w = stateWeights();
-  vec3 displaced = displace(position, aSeed, w);
+  vec3 displaced = displace(position, aSeed, w, max(aLiquid, aCore));
   vWave = densityWave(position);
 
   // Synapses: connection points light up briefly on their own random
@@ -288,7 +285,10 @@ varying float vDendrite;
 ${DISPLACE_GLSL}
 void main() {
   vec4 w = stateWeights();
-  vec3 displaced = displace(position, aSeed, w);
+  // Lines are crystal at the shell and liquid near the heart: dendrites sway
+  // with the water at their inner reaches, the web (all shell) stays still.
+  float liquid = 1.0 - smoothstep(0.60, 0.85, length(position));
+  vec3 displaced = displace(position, aSeed, w, liquid);
   gl_Position = projectionMatrix * modelViewMatrix * vec4(displaced, 1.0);
   vSeed = aSeed;
   vWave = densityWave(position);
@@ -429,6 +429,7 @@ function buildSphereCloud(shellCount, interiorCount, coreCount) {
   const positions = new Float32Array(total * 3);
   const seeds = new Float32Array(total);
   const cores = new Float32Array(total);
+  const liquids = new Float32Array(total);
 
   for (let i = 0; i < total; i += 1) {
     const isInterior = i >= shellCount && i < shellCount + interiorCount;
@@ -439,10 +440,12 @@ function buildSphereCloud(shellCount, interiorCount, coreCount) {
     const phi = Math.acos((2.0 * v) - 1.0);
     // Shell particles sit on the sphere; interior particles fill the volume
     // (the liquid); core-cluster particles crowd the center (the heart).
+    // Interior liquid fills the ball to the glass (0.25→0.97), biased toward
+    // the outer edges so the sphere reads full, not hollow-rimmed.
     const radius = isCore
       ? 0.04 + Math.pow(Math.random(), 1.6) * 0.30
       : isInterior
-        ? 0.30 + Math.pow(Math.random(), 0.65) * 0.65
+        ? 0.25 + Math.pow(Math.random(), 0.75) * 0.72
         : 1 + (Math.random() - 0.5) * 0.20;
 
     const x = Math.sin(phi) * Math.cos(theta) * radius;
@@ -455,11 +458,13 @@ function buildSphereCloud(shellCount, interiorCount, coreCount) {
     positions[index + 2] = z;
     seeds[i] = Math.random() * 1000;
     cores[i] = isCore ? 1 : 0;
+    liquids[i] = isInterior || isCore ? 1 : 0;
   }
 
   geometry.setAttribute('position', new Float32BufferAttribute(positions, 3));
   geometry.setAttribute('aSeed', new Float32BufferAttribute(seeds, 1));
   geometry.setAttribute('aCore', new Float32BufferAttribute(cores, 1));
+  geometry.setAttribute('aLiquid', new Float32BufferAttribute(liquids, 1));
   return geometry;
 }
 
