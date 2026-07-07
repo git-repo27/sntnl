@@ -27,9 +27,11 @@ const MAX_DPR = 2;
 // Reference aesthetic (Jarvis stills): a dense luminous heart inside the
 // shell, and a constellation web of fine lines between shell particles.
 const CORE_CLUSTER_PARTICLES = 340;
-const WEB_HUB_STRIDE = 8;
-const WEB_LINKS_PER_HUB = 2;
-const WEB_MAX_DIST = 0.62;
+// Operator taste pass 2026-07-06: the web IS the aesthetic — denser lines,
+// smaller/crisper points that read as constellation nodes, not spheres.
+const WEB_HUB_STRIDE = 6;
+const WEB_LINKS_PER_HUB = 3;
+const WEB_MAX_DIST = 0.70;
 
 // Shared GLSL: uniforms + the displacement field. The particle shader, the
 // constellation-line shader, and nothing else may define this math — lines
@@ -115,11 +117,11 @@ void main() {
   gl_Position = projectionMatrix * mv;
 
   float depth = clamp(-mv.z, 1.1, 10.0);
-  float size = mix(1.8, 9.0, 1.0 / depth);
+  float size = mix(1.4, 6.5, 1.0 / depth);
   float stateSize = mix(1.0, 1.45, w.y + w.w * 0.6);
   float sparkle = 1.0 + 0.24 * uAudio + 0.22 * uAudioHigh * (0.4 + 1.2 * hash(aSeed * 7.7));
-  float coreSize = 1.0 + aCore * (1.3 + 1.8 * uAudioLow + 0.6 * uAudioMid);
-  float sizeCap = mix(12.0, 28.0, aCore);
+  float coreSize = 1.0 + aCore * (1.15 + 1.8 * uAudioLow + 0.6 * uAudioMid);
+  float sizeCap = mix(10.0, 22.0, aCore);
   gl_PointSize = clamp(size * uPixelRatio * stateSize * (1.0 + 0.3 * w.z) * sparkle * coreSize, 1.6, sizeCap);
 
   vSeed = aSeed;
@@ -149,13 +151,13 @@ void main() {
   float wExecuting = 1.0 - smoothstep(0.0, 1.0, abs(state - 3.0));
 
   float base = 1.0 - dist / 0.5;
-  float edge = exp(-8.0 * dist * dist);
+  float edge = exp(-12.0 * dist * dist);
   float flicker = 0.85 + 0.15 * sin((vSeed * 37.0) + (dist * 26.0));
 
   float pulseGlow = (1.0 - uStateBlend) * 0.55 + vPulse * 1.5;
-  float bright = 0.40 + (0.6 * wThinking) + (1.3 * wExecuting) + pulseGlow + (0.45 * uAudio) + (0.35 * uAudioLow);
+  float bright = 0.34 + (0.6 * wThinking) + (1.3 * wExecuting) + pulseGlow + (0.45 * uAudio) + (0.35 * uAudioLow);
   // The heart blazes with the voice's low end.
-  bright += vCore * (0.4 + 1.1 * uAudioLow);
+  bright += vCore * (0.3 + 1.1 * uAudioLow);
   float breathe = 0.22 + 0.18 * wListening;
 
   vec3 color = mix(uAccent, vec3(1.0), 0.16 * wThinking + 0.2 * wExecuting + 0.08 * pulseGlow);
@@ -193,9 +195,10 @@ varying float vSeed;
 void main() {
   float state = clamp(uState, 0.0, 3.0);
   float wListening = 1.0 - smoothstep(0.0, 1.0, abs(state - 1.0));
-  float shimmer = 0.55 + 0.45 * sin(uTime * 1.7 + vSeed * 13.0);
-  // The constellation web: present at rest, luminous when spoken to.
-  float alpha = (0.09 + 0.06 * wListening) * shimmer * (1.0 + 2.2 * uAudioHigh + 1.0 * uAudio);
+  float shimmer = 0.60 + 0.40 * sin(uTime * 1.7 + vSeed * 13.0);
+  // The constellation web: the defining layer — clearly present at rest,
+  // luminous when spoken to.
+  float alpha = (0.17 + 0.08 * wListening) * shimmer * (1.0 + 2.0 * uAudioHigh + 0.9 * uAudio);
   vec3 color = mix(uAccent, vec3(1.0), 0.12 + 0.25 * uAudioHigh);
   gl_FragColor = vec4(color, clamp(alpha, 0.0, 0.6));
 }

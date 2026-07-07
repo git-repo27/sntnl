@@ -1495,3 +1495,15 @@ a.trail-row:hover span:not(.trail-kind) {
 .code-editor .CodeMirror span.cm-url { color: var(--good); }
 .code-editor .CodeMirror span.cm-atom,
 .code-editor .CodeMirror span.cm-builtin { color: var(--warn); }
+
+/* Fit pass (operator 2026-07-06): the full board wants ~1240px of logical
+   height; on shorter screens scale the whole HUD down (the "80% zoom" look)
+   instead of clipping panels. The vh-based shell stays viewport-true under
+   standardized CSS zoom, so the grid still fills the screen exactly. */
+@media (max-height: 1240px) {
+  body { zoom: 0.8; }
+}
+
+@media (max-height: 900px) {
+  body { zoom: 0.7; }
+}
