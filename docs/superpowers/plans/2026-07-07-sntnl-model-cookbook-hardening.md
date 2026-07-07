@@ -34,7 +34,13 @@ reasoning-class model, latency matters more than depth for spoken replies).
 
 ## Chunks
 
-### Chunk 1: digest pins + tensor-safe policy (server)
+### Chunk 1: digest pins + tensor-safe policy (server) — ✅ DONE 2026-07-07 @ d71d1aa
+Codex implementation + conductor amendment: the verify step RECOMPUTES
+sha256 of each blob (Codex's version only checked that a blob named by the
+expected oid existed). Gate 4819/4/0. Note: a repo with no weight files at
+all downloads unrestricted (no include filter) — accepted, no weights to
+load; Windows runner has no verify step — accepted, both targets are Linux.
+
 - HF downloads: fetch per-file LFS sha256 from the HF API before download;
   verify after; refuse mismatch; write/update `data/models.lock.json`
   (repo_id → files → sha256, resolved revision, timestamp, target host).
@@ -48,7 +54,14 @@ reasoning-class model, latency matters more than depth for spoken replies).
 - Tests: lockfile round-trip, mismatch refusal, format refusal, remote-arg
   passthrough.
 
-### Chunk 2: podman-first serving
+### Chunk 2: podman-first serving — ✅ DONE 2026-07-07 @ 0e6699b
+Codex implementation, gate 4837/4/0. Scope note discovered during
+grounding: the server never generates `docker run` lines (containers are
+pre-existing/parked), so "digest-pinned image refs + hardening flags" had
+no application surface — chunk delivered runtime detection (podman-first,
+`container_runtime` setting override), runtime-agnostic sidecar exec
+generation/validation/probes/preflight, and the UI runtime seam.
+
 - `host_docker_access` grows podman support (socket-compatible or CLI);
   runtime picker order: podman → docker, setting override.
 - Serve recipes run containers digest-pinned only (image@sha256), with
@@ -58,7 +71,15 @@ reasoning-class model, latency matters more than depth for spoken replies).
 - Tests: command-construction pins (flags present, digest-pinned image
   refs, no :latest), runtime fallback order.
 
-### Chunk 3: target picker UX (cookbook UI)
+### Chunk 3: target picker UX (cookbook UI) — DESIGN DECIDED 2026-07-07, not started
+Operator decision: **4070-side pull via tunnel** — a small job endpoint on
+the 4070 (published to the ThinkPad over the existing 4070-initiated
+reverse-tunnel pattern, like the STT server; port from the reserved
+17010-17019 range) executes pinned downloads on the 4070 itself. NO
+ThinkPad→4070 ssh exception; the one-way network rule stands. Needs a 4070
+deploy bundle + operator Mode B install — plan the job-runner contract
+before delegating.
+
 - "System" selector: ThinkPad (local) | 4070 (ssh target from cookbook ssh
   config) | custom; "Location" = cache_root per system with sane defaults;
   hwfit card rendered PER TARGET (the 4070's GPU vs ThinkPad CPU) so the
