@@ -34,6 +34,9 @@ const CORE_CLUSTER_PARTICLES = 340;
 // sphere") — the reference GIF's fluid fills the volume; these particles
 // give the circulation and density waves material to carry inside the glass.
 const INTERIOR_PARTICLES = 4800;
+// +10% density in a band where the old dotted ring used to sit (~0.72r) —
+// a subtle denser current in the liquid marking the same orbit.
+const LIQUID_BAND_PARTICLES = 480;
 // Operator taste pass 2026-07-06: the web IS the aesthetic — denser lines,
 // smaller/crisper points that read as constellation nodes, not spheres.
 // Jarvis2 reference: a crystalline lattice — MANY SHORT links between close
@@ -150,6 +153,13 @@ vec3 displace(vec3 pos, float seed, vec4 w, float liquid) {
   // The wave: liquid surges along a wandering direction and crashes against
   // the shell — bounded (pure sinusoids), so nothing winds.
   displaced += sloshDirection() * sloshSurge(pos) * 0.12 * liquid;
+
+  // Contained capsule (operator 2026-07-06): the water may not pass the
+  // glass. Escaped liquid used to mingle with the lattice and read as the
+  // constellation moving; now crests compress against the boundary, which
+  // is also what real water in a ball does.
+  float rNow = length(displaced);
+  displaced *= mix(1.0, min(rNow, 0.95) / max(rNow, 0.0001), liquid);
 
   // Differential shear, BOUNDED: an earlier accumulating version wound the
   // lattice links around the sphere until the web smeared into streaks.
@@ -441,12 +451,16 @@ function buildSphereCloud(shellCount, interiorCount, coreCount) {
     // Shell particles sit on the sphere; interior particles fill the volume
     // (the liquid); core-cluster particles crowd the center (the heart).
     // Interior liquid fills the ball to the glass (0.25→0.97), biased toward
-    // the outer edges so the sphere reads full, not hollow-rimmed.
+    // the outer edges so the sphere reads full, not hollow-rimmed. The first
+    // slice of interior particles forms the dotted-ring band at ~0.72r.
+    const isBand = isInterior && i - shellCount < LIQUID_BAND_PARTICLES;
     const radius = isCore
       ? 0.04 + Math.pow(Math.random(), 1.6) * 0.30
-      : isInterior
-        ? 0.25 + Math.pow(Math.random(), 0.75) * 0.72
-        : 1 + (Math.random() - 0.5) * 0.20;
+      : isBand
+        ? 0.70 + Math.random() * 0.08
+        : isInterior
+          ? 0.25 + Math.pow(Math.random(), 0.75) * 0.72
+          : 1 + (Math.random() - 0.5) * 0.20;
 
     const x = Math.sin(phi) * Math.cos(theta) * radius;
     const y = Math.sin(phi) * Math.sin(theta) * radius;
@@ -661,7 +675,11 @@ function createCore(canvas) {
   renderer.setSize(width, height, false);
 
   const particleCount = chooseParticleCount(devicePixelRatio);
-  const geometry = buildSphereCloud(particleCount, INTERIOR_PARTICLES, CORE_CLUSTER_PARTICLES);
+  const geometry = buildSphereCloud(
+    particleCount,
+    INTERIOR_PARTICLES + LIQUID_BAND_PARTICLES,
+    CORE_CLUSTER_PARTICLES
+  );
   const accent = readAccentFromCSS();
   const material = createCoreMaterial(devicePixelRatio, accent);
   const points = new Points(geometry, material);
@@ -881,8 +899,11 @@ function createCore(canvas) {
 
     // Incremental rotation: the angle only ever advances by speed×dt, so a
     // state change glides the speed instead of unwinding the absolute angle
-    // (the old time×speed formula corkscrewed on every transition).
-    const dt = lastTickTime === null ? 16 : Math.min(time - lastTickTime, 100);
+    // (the old time×speed formula corkscrewed on every transition). The dt
+    // cap is generous (1s) so background-tab throttling keeps TRUE rotation
+    // pace — a tight cap made it run slow while unfocused, then visibly
+    // "speed up" on resume.
+    const dt = lastTickTime === null ? 16 : Math.min(time - lastTickTime, 1000);
     lastTickTime = time;
     rotAngle += dt * 0.00006 * (1.0 + (material.uniforms.uState.value / 2));
     points.rotation.y = rotAngle;
