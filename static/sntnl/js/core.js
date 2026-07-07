@@ -32,6 +32,9 @@ const CORE_CLUSTER_PARTICLES = 340;
 const WEB_HUB_STRIDE = 6;
 const WEB_LINKS_PER_HUB = 3;
 const WEB_MAX_DIST = 0.70;
+// Neural-pathway pass (operator 2026-07-06): dendrite polylines from the
+// core cluster through the interior to shell hubs.
+const DENDRITE_COUNT = 64;
 
 // Shared GLSL: uniforms + the displacement field. The particle shader, the
 // constellation-line shader, and nothing else may define this math — lines
@@ -66,14 +69,39 @@ vec4 stateWeights() {
   return vec4(wIdle, wListening, wThinking, wExecuting) / wSum;
 }
 
+// Coherent liquid drift (reference: the operator's fluid-sphere animation).
+// Depends only on position+time — NOT the per-particle seed — so neighboring
+// particles (and the line endpoints riding the same math) flow together like
+// fluid instead of jittering independently.
+vec3 liquidFlow(vec3 pos, float timeScale) {
+  float t = uTime * timeScale;
+  vec3 flow = vec3(
+    sin(t * 0.21 + pos.y * 2.3 + pos.z * 1.7),
+    sin(t * 0.17 + pos.x * 2.1 + pos.z * 2.6 + 2.1),
+    sin(t * 0.19 + pos.x * 1.9 + pos.y * 2.2 + 4.2)
+  );
+  flow += 0.5 * vec3(
+    sin(t * 0.33 + pos.y * 4.7),
+    sin(t * 0.29 + pos.z * 4.3 + 1.3),
+    sin(t * 0.31 + pos.x * 4.9 + 2.7)
+  );
+  return flow;
+}
+
+// Traveling luminosity clouds — the video's pooled-liquid density, faked as
+// brightness waves migrating through the volume.
+float densityWave(vec3 pos) {
+  float a = sin(uTime * 0.23 + dot(pos, vec3(2.2, 1.7, 2.9)));
+  float b = sin(uTime * 0.31 + dot(pos, vec3(3.8, 2.9, 1.6)) + 1.9);
+  return 0.5 + 0.25 * a + 0.25 * b;
+}
+
 vec3 displace(vec3 pos, float seed, vec4 w) {
   float breathe = 1.0 + 0.028 * sin((uTime * 0.7) + (seed * 8.0));
   float pulse = 1.0 + 0.055 * sin((uTime * 2.2) + (seed * 6.0));
   float listeningPulse = mix(1.0, pulse, w.y);
 
   float timeScale = mix(0.45, 1.20, w.z);
-  float n = noise(vec3(pos.x + seed + uTime * 0.0018 * timeScale, pos.y - uTime * 0.0014 * timeScale, pos.z));
-  float turbulence = (n - 0.5) * 0.1 * w.z;
 
   float convergence = uPulse * w.w;
   float tighten = 1.0 - mix(0.0, 0.34, w.y) - mix(0.0, 0.20, w.w);
@@ -86,10 +114,10 @@ vec3 displace(vec3 pos, float seed, vec4 w) {
   float radial = length(pos) * tighten * breathe * audioSwell * mix(1.0, listeningPulse, w.y);
   vec3 displaced = dir * (radial + ripple);
 
-  displaced += dir * turbulence;
-  displaced.x += 0.16 * sin(uTime * 0.8 * timeScale + seed * 9.0) * (0.15 + 0.1 * w.x + 0.1 * w.z);
-  displaced.y += 0.16 * cos(uTime * 0.8 * timeScale + seed * 9.0 + 1.2) * (0.15 + 0.1 * w.y + 0.1 * w.z);
-  displaced.z += 0.16 * sin(uTime * 1.1 * timeScale + seed * 11.0) * (0.1 + 0.3 * w.z);
+  // The liquid slosh: coherent, unhurried, a little faster while thinking;
+  // speech energy stirs it harder.
+  float stir = 0.085 * (0.7 + 0.5 * w.z + 0.6 * uAudio + 0.4 * uAudioMid);
+  displaced += liquidFlow(pos, timeScale) * stir;
 
   vec3 executeTarget = dir * 0.65 * listeningPulse;
   return mix(displaced, executeTarget, convergence);
@@ -105,10 +133,12 @@ ${SHARED_UNIFORMS_GLSL}
 varying float vPulse;
 varying float vSeed;
 varying float vCore;
+varying float vWave;
 ${DISPLACE_GLSL}
 void main() {
   vec4 w = stateWeights();
   vec3 displaced = displace(position, aSeed, w);
+  vWave = densityWave(position);
   // The core cluster stays gathered at the heart — audio makes it blaze
   // and swell in place rather than scatter with the shell.
   displaced = mix(displaced, position * (1.0 + 0.35 * uAudioLow + 0.12 * uAudio), aCore);
@@ -138,6 +168,7 @@ ${SHARED_UNIFORMS_GLSL}
 varying float vSeed;
 varying float vPulse;
 varying float vCore;
+varying float vWave;
 
 void main() {
   float dist = distance(gl_PointCoord, vec2(0.5));
@@ -167,6 +198,9 @@ void main() {
   float alpha = (base * edge * flicker * bright) + (0.15 * base * wListening);
   // Core points overlap heavily under additive blending — keep each faint.
   alpha *= mix(1.0, 0.40, vCore);
+  // Liquid density: luminosity clouds migrate through the shell (the heart
+  // stays steady — waves are a volume effect, not a soma effect).
+  alpha *= mix(0.55 + 0.75 * vWave, 1.0, vCore);
   gl_FragColor = vec4(color * (0.8 + bright), clamp(alpha, 0.0, 1.0));
 }
 `;
@@ -176,12 +210,14 @@ attribute float aSeed;
 
 ${SHARED_UNIFORMS_GLSL}
 varying float vSeed;
+varying float vWave;
 ${DISPLACE_GLSL}
 void main() {
   vec4 w = stateWeights();
   vec3 displaced = displace(position, aSeed, w);
   gl_Position = projectionMatrix * modelViewMatrix * vec4(displaced, 1.0);
   vSeed = aSeed;
+  vWave = densityWave(position);
 }
 `;
 
@@ -191,14 +227,17 @@ precision highp float;
 uniform vec3 uAccent;
 ${SHARED_UNIFORMS_GLSL}
 varying float vSeed;
+varying float vWave;
 
 void main() {
   float state = clamp(uState, 0.0, 3.0);
   float wListening = 1.0 - smoothstep(0.0, 1.0, abs(state - 1.0));
   float shimmer = 0.60 + 0.40 * sin(uTime * 1.7 + vSeed * 13.0);
-  // The constellation web: the defining layer — clearly present at rest,
-  // luminous when spoken to.
-  float alpha = (0.17 + 0.08 * wListening) * shimmer * (1.0 + 2.0 * uAudioHigh + 0.9 * uAudio);
+  // The neural web: the defining layer (+10% operator pass 2026-07-06) —
+  // clearly present at rest, luminous when spoken to, pulsing with the
+  // liquid density waves like signal running down the pathways.
+  float alpha = (0.19 + 0.09 * wListening) * shimmer * (1.0 + 2.0 * uAudioHigh + 0.9 * uAudio);
+  alpha *= (0.65 + 0.55 * vWave);
   vec3 color = mix(uAccent, vec3(1.0), 0.12 + 0.25 * uAudioHigh);
   gl_FragColor = vec4(color, clamp(alpha, 0.0, 0.6));
 }
@@ -315,13 +354,17 @@ function buildSphereCloud(shellCount, coreCount) {
   return geometry;
 }
 
-// Constellation web: connect a strided subset of shell particles ("hubs") to
-// their nearest hub neighbors. Line endpoints copy the exact position+seed of
-// the particles they join, and the line shader reuses the same displacement
-// math — so the web tracks the moving cloud precisely.
+// Neural web: connect a strided subset of shell particles ("hubs") to their
+// nearest hub neighbors, PLUS dendrites — polyline pathways radiating from
+// the core cluster (soma) through the sphere interior out to shell hubs, so
+// the volume reads as neural tissue instead of an empty shell. Line endpoints
+// copy the exact position+seed of the particles they join, and the line
+// shader reuses the same displacement math — so the web tracks the moving
+// cloud precisely.
 function buildLineWeb(cloudGeometry, shellCount) {
   const cloudPositions = cloudGeometry.getAttribute('position').array;
   const cloudSeeds = cloudGeometry.getAttribute('aSeed').array;
+  const totalCount = cloudSeeds.length;
 
   const hubs = [];
   for (let i = 0; i < shellCount; i += WEB_HUB_STRIDE) {
@@ -349,8 +392,45 @@ function buildLineWeb(cloudGeometry, shellCount) {
     }
   }
 
-  const positions = new Float32Array(pairs.size * 2 * 3);
-  const seeds = new Float32Array(pairs.size * 2);
+  // Dendrites: soma particle → two interior waypoints → shell hub.
+  // Waypoints are radial interpolations with tangential wander, giving each
+  // pathway an organic curve through the volume.
+  const dendriteVerts = [];
+  const dendriteSeeds = [];
+  const dendriteCount = Math.min(DENDRITE_COUNT, totalCount - shellCount);
+  for (let d = 0; d < dendriteCount; d += 1) {
+    const somaIndex = shellCount + Math.floor(Math.random() * (totalCount - shellCount));
+    const hubIndex = hubs[Math.floor(Math.random() * hubs.length)];
+    const sx = cloudPositions[somaIndex * 3];
+    const sy = cloudPositions[somaIndex * 3 + 1];
+    const sz = cloudPositions[somaIndex * 3 + 2];
+    const hx = cloudPositions[hubIndex * 3];
+    const hy = cloudPositions[hubIndex * 3 + 1];
+    const hz = cloudPositions[hubIndex * 3 + 2];
+    const somaSeed = cloudSeeds[somaIndex];
+    const hubSeed = cloudSeeds[hubIndex];
+
+    let prev = [sx, sy, sz, somaSeed];
+    for (const t of [0.42, 0.74, 1.0]) {
+      const wander = t < 1.0 ? 0.16 : 0;
+      const point = t < 1.0
+        ? [
+            sx + (hx - sx) * t + (Math.random() - 0.5) * wander,
+            sy + (hy - sy) * t + (Math.random() - 0.5) * wander,
+            sz + (hz - sz) * t + (Math.random() - 0.5) * wander,
+            somaSeed + (hubSeed - somaSeed) * t
+          ]
+        : [hx, hy, hz, hubSeed];
+      dendriteVerts.push(prev[0], prev[1], prev[2], point[0], point[1], point[2]);
+      dendriteSeeds.push(prev[3], point[3]);
+      prev = point;
+    }
+  }
+
+  const webVertCount = pairs.size * 2;
+  const dendriteVertCount = dendriteSeeds.length;
+  const positions = new Float32Array((webVertCount + dendriteVertCount) * 3);
+  const seeds = new Float32Array(webVertCount + dendriteVertCount);
   let cursor = 0;
   for (const key of pairs) {
     const [a, b] = key.split(':').map(Number);
@@ -364,6 +444,8 @@ function buildLineWeb(cloudGeometry, shellCount) {
       cursor += 1;
     }
   }
+  positions.set(dendriteVerts, cursor * 3);
+  seeds.set(dendriteSeeds, cursor);
 
   const geometry = new BufferGeometry();
   geometry.setAttribute('position', new Float32BufferAttribute(positions, 3));
