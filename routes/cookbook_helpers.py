@@ -1033,6 +1033,7 @@ def _llama_cpp_rebuild_cmd(update_source: bool = False) -> str:
 
 class ModelDownloadRequest(BaseModel):
     repo_id: str
+    target: str = "local"  # "local" (default) or "4070" via the jobs reverse tunnel
     backend: str | None = None  # "hf" (default) or "ollama"
     include: str | None = None  # glob pattern e.g. "*Q4_K_M*"
     hf_token: str | None = None

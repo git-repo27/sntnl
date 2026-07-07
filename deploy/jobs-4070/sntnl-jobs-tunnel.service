@@ -1,0 +1,12 @@
+[Unit]
+Description=S.N.T.N.L 4070 jobs reverse SSH tunnel
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -R 17014:127.0.0.1:17015 thinkpad
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

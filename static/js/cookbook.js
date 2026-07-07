@@ -76,7 +76,7 @@ function _platformIcon(platform) {
   return '';
 }
 
-export let _envState = { env: 'none', envPath: '', hfToken: '', hfTokenConfigured: false, hfTokenMasked: '', gpus: '', remoteHost: '', servers: [], modelPaths: [], platform: '', hostPlatform: '', containerRuntime: '', defaultServer: '' };
+export let _envState = { env: 'none', envPath: '', hfToken: '', hfTokenConfigured: false, hfTokenMasked: '', gpus: '', remoteHost: '', servers: [], modelPaths: [], platform: '', hostPlatform: '', containerRuntime: '', defaultServer: '', downloadTarget: 'local', target4070Available: false, target4070Gpu: null };
 let _lastCacheHostVal = null;
 let _cookbookOpeningSpinners = [];
 export function _lastCacheHost() { return _lastCacheHostVal; }
@@ -1763,6 +1763,21 @@ function _wireTabEvents(body) {
       _hwfitFetch(false, { allowNetwork: false });
     });
   }
+  const dlTarget = document.getElementById('cookbook-download-target');
+  if (dlTarget) {
+    dlTarget.addEventListener('change', () => {
+      const nextTarget = (dlTarget.value === '4070' && _envState.target4070Available) ? '4070' : 'local';
+      _envState.downloadTarget = nextTarget;
+      if (nextTarget === '4070') {
+        if (dlServer && dlServer.value !== 'local') dlServer.value = 'local';
+        _applyServerSelection('local');
+      } else {
+        _persistEnvState();
+      }
+      _resetGpuToggleState();
+      _hwfitFetch(false, { allowNetwork: false });
+    });
+  }
 
   // Add server link — switch to Settings tab
   const addServerLink = document.querySelector('.cookbook-dl-add-server');
@@ -2149,16 +2164,22 @@ function _wireTabEvents(body) {
       // _envState.remoteHost — there can be multiple copies of the cookbook
       // state in memory and they disagree on the active host, which is what sent
       // downloads to the wrong server. The dropdown the user sees is the truth.
+      const targetSel = document.getElementById('cookbook-download-target');
+      const downloadTarget = (targetSel?.value === '4070' && _envState.target4070Available) ? '4070' : 'local';
+      _envState.downloadTarget = downloadTarget;
+      if (downloadTarget === '4070') _applyServerSelection('local');
+      else _persistEnvState();
       const dlSrv = document.getElementById('hwfit-dl-server');
       const srvVal = dlSrv ? dlSrv.value : 'local';
       let host = '';
-      if (srvVal !== 'local') {
+      if (downloadTarget !== '4070' && srvVal !== 'local') {
         host = _serverByVal(srvVal)?.host || '';
       }
       const _hsrv = _envState.servers.find(sv => sv.host === host) || {};
       let env = host ? (_hsrv.env || 'none') : _envState.env;
       let envPath = host ? (_hsrv.envPath || '') : _envState.envPath;
       const payload = { repo_id: repo };
+      if (downloadTarget === '4070') payload.target = "4070";
       if (ollamaName) payload.backend = 'ollama';
       if (autoInclude || pickerInclude) payload.include = autoInclude || pickerInclude;
       if (_envState.hfToken && !ollamaName) payload.hf_token = _envState.hfToken;
@@ -2652,6 +2673,17 @@ function _renderRecipes() {
   // Manual download input — server picker on the same row as the repo input,
   // on the left. The standalone "add server" button is gone (use Settings).
   html += `<div class="cookbook-dl-input" style="margin-top:7px;display:flex;gap:4px;align-items:center;">`;
+  const _target4070Available = !!_es.target4070Available;
+  const _downloadTarget = (_es.downloadTarget === '4070' && _target4070Available) ? '4070' : 'local';
+  const _target4070Title = _target4070Available
+    ? 'Run the pinned download on the 4070 through the jobs reverse tunnel'
+    : '4070 jobs tunnel is unavailable. Start sntnl-jobs and copy ~/.config/sntnl/jobs-token to this host.';
+  html += `<label class="cookbook-download-target-wrap" style="display:flex;align-items:center;gap:4px;flex-shrink:0;font-size:11px;opacity:0.9;" title="${esc(_target4070Title)}">`;
+  html += `<span>System:</span>`;
+  html += `<select class="cookbook-field-input" id="cookbook-download-target" style="height:28px;min-width:96px;">`;
+  html += `<option value="local"${_downloadTarget === 'local' ? ' selected' : ''}>ThinkPad</option>`;
+  html += `<option value="4070"${_downloadTarget === '4070' ? ' selected' : ''}${_target4070Available ? '' : ' disabled'} title="${esc(_target4070Title)}">4070</option>`;
+  html += `</select></label>`;
   if (_es.servers.length > 1) {
     html += `<select class="cookbook-field-input hwfit-dl-server" id="hwfit-dl-server" style="height:28px;flex-shrink:0;">`;
     html += _buildServerOpts(true);

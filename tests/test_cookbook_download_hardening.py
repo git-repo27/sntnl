@@ -213,8 +213,11 @@ def test_validate_include_rejects_pickle_class_extensions():
 
 
 @pytest.mark.asyncio
-async def test_ollama_download_emits_digest_probe_and_reuses_digest_pin(monkeypatch, tmp_path):
+async def test_ollama_download_pins_before_pull_and_verifies_manifest(monkeypatch, tmp_path):
     endpoint, _launched = _prepare_download_route(monkeypatch, tmp_path)
+    monkeypatch.setattr(
+        cookbook_routes, "_resolve_ollama_registry_digest", lambda model_id: "e" * 64
+    )
 
     response = await endpoint(
         _admin_request(),
@@ -224,8 +227,23 @@ async def test_ollama_download_emits_digest_probe_and_reuses_digest_pin(monkeypa
     assert response["ok"] is True
     script = _latest_download_script(tmp_path)
     assert "ollama pull qwen2.5:7b" in script
+    # ollama rejects `name@sha256:` pull syntax (verified on 0.31.1): the pin
+    # is enforced by hashing the stored registry manifest after the pull.
+    assert "@sha256:" not in script.replace("expected sha256:", "")
+    assert "manifests/registry.ollama.ai/library/qwen2.5/7b" in script
+    assert "_odysseus_ollama_pin='" + "e" * 64 + "'" in script
+    assert "manifest digest mismatch" in script
     assert "OLLAMA_DIGEST qwen2.5:7b" in script
 
+    # the digest was locked BEFORE the pull ran (pin-before-pull, no TOFU)
+    locked = model_lock.get("qwen2.5:7b")
+    assert locked["kind"] == "ollama"
+    assert locked["digest"] == "e" * 64
+
+
+@pytest.mark.asyncio
+async def test_ollama_download_locked_digest_wins_over_registry(monkeypatch, tmp_path):
+    endpoint, _launched = _prepare_download_route(monkeypatch, tmp_path)
     model_lock.record(
         {
             "model_id": "qwen2.5:7b",
@@ -239,10 +257,16 @@ async def test_ollama_download_emits_digest_probe_and_reuses_digest_pin(monkeypa
         }
     )
 
+    def _must_not_resolve(model_id):
+        raise AssertionError("registry resolver must not be called for a locked model")
+
+    monkeypatch.setattr(cookbook_routes, "_resolve_ollama_registry_digest", _must_not_resolve)
+
     await endpoint(
         _admin_request(),
         ModelDownloadRequest(repo_id="qwen2.5:7b", backend="ollama"),
     )
 
     pinned_script = _latest_download_script(tmp_path)
-    assert "ollama pull qwen2.5:7b@sha256:" + ("d" * 64) in pinned_script
+    assert "ollama pull qwen2.5:7b" in pinned_script
+    assert "_odysseus_ollama_pin='" + "d" * 64 + "'" in pinned_script

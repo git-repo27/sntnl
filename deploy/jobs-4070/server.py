@@ -1,0 +1,425 @@
+from __future__ import annotations
+
+import hashlib
+import logging
+import os
+import re
+import secrets
+import subprocess
+import tempfile
+import threading
+import uuid
+from pathlib import Path
+from typing import Any, Callable
+
+from fastapi import FastAPI, Header, HTTPException
+
+
+TOKEN_PATH = Path(os.environ.get("SNTNL_JOBS_TOKEN_PATH", "~/.config/sntnl/jobs-token")).expanduser()
+PORT = int(os.environ.get("SNTNL_JOBS_PORT", "17015"))
+LOG_DIR = Path(os.environ.get("SNTNL_JOBS_LOG_DIR", "~/sntnl-jobs/logs")).expanduser()
+
+_REPO_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")
+_REVISION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_SHA256_RE = re.compile(r"^[A-Fa-f0-9]{64}$")
+_INCLUDE_RE = re.compile(r"^[A-Za-z0-9._\-*?/\[\]]+$")
+_PICKLE_INCLUDE_RE = re.compile(r"\.(?:bin|pt|pth|pkl|ckpt)(?:$|[*?\[\]/])", re.IGNORECASE)
+_SAFE_FILE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._\-/]{0,240}$")
+_OLLAMA_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,200}$")
+_LOCAL_DIR_RE = re.compile(r"^~?(?:/[\w. -]*)+$|^~$")
+
+logger = logging.getLogger("sntnl.jobs4070")
+
+
+def _detect_gpu() -> dict[str, Any]:
+    try:
+        proc = subprocess.run(
+            [
+                "nvidia-smi",
+                "--query-gpu=name,memory.total",
+                "--format=csv,noheader,nounits",
+            ],
+            timeout=2,
+            capture_output=True,
+            text=True,
+        )
+    except Exception:
+        return {"gpu": "", "vram_mb": 0}
+    if proc.returncode != 0:
+        return {"gpu": "", "vram_mb": 0}
+    line = (proc.stdout or "").splitlines()[0:1]
+    if not line:
+        return {"gpu": "", "vram_mb": 0}
+    parts = [p.strip() for p in line[0].split(",", 1)]
+    if len(parts) != 2:
+        return {"gpu": parts[0], "vram_mb": 0}
+    try:
+        vram_mb = int(float(parts[1]))
+    except ValueError:
+        vram_mb = 0
+    return {"gpu": parts[0], "vram_mb": vram_mb}
+
+
+def _token_matches(supplied: str | None) -> bool:
+    try:
+        expected = TOKEN_PATH.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        expected = ""
+    return bool(expected and supplied and secrets.compare_digest(expected, supplied))
+
+
+def _check_token(authorization: str | None) -> None:
+    supplied = (authorization or "").removeprefix("Bearer ").strip()
+    if not _token_matches(supplied):
+        raise HTTPException(401, "bad token")
+
+
+def _bad(detail: str) -> HTTPException:
+    return HTTPException(422, detail)
+
+
+def _validate_repo_id(value: Any) -> str:
+    if not isinstance(value, str) or not _REPO_ID_RE.fullmatch(value):
+        raise _bad("invalid repo_id")
+    return value
+
+
+def _validate_revision(value: Any) -> str:
+    if not isinstance(value, str) or not _REVISION_RE.fullmatch(value):
+        raise _bad("invalid revision")
+    return value
+
+
+def _validate_include(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        raise _bad("include must be a list")
+    out: list[str] = []
+    for item in value:
+        if not isinstance(item, str) or not item or not _INCLUDE_RE.fullmatch(item):
+            raise _bad("invalid include pattern")
+        if _PICKLE_INCLUDE_RE.search(item):
+            raise _bad("pickle-class weight formats are not allowed")
+        out.append(item)
+    return out
+
+
+def _validate_sha(value: Any) -> str:
+    if not isinstance(value, str) or not _SHA256_RE.fullmatch(value):
+        raise _bad("invalid sha256")
+    return value.lower()
+
+
+def _validate_file_path(value: Any) -> str:
+    if not isinstance(value, str) or not value or not _SAFE_FILE_RE.fullmatch(value):
+        raise _bad("invalid file path")
+    if value.startswith("/") or "/../" in f"/{value}/" or any(part.startswith("-") for part in value.split("/")):
+        raise _bad("invalid file path")
+    return value
+
+
+def _validate_cache_root(value: Any) -> str:
+    if value in (None, ""):
+        return ""
+    if not isinstance(value, str) or not _LOCAL_DIR_RE.fullmatch(value):
+        raise _bad("invalid cache_root")
+    if any(part.startswith("-") for part in value.split("/") if part):
+        raise _bad("invalid cache_root")
+    return value.rstrip("/") or "/"
+
+
+def _validate_ollama_model(value: Any) -> str:
+    if not isinstance(value, str) or not _OLLAMA_MODEL_ID_RE.fullmatch(value):
+        raise _bad("invalid model")
+    return value
+
+
+def _validate_hf_job(payload: dict[str, Any]) -> dict[str, Any]:
+    expected = {"kind", "repo_id", "revision", "include", "files", "cache_root"}
+    if set(payload) != expected:
+        raise _bad("invalid hf-download fields")
+    raw_files = payload.get("files")
+    if not isinstance(raw_files, dict):
+        raise _bad("files must be an object")
+    files = {_validate_file_path(path): _validate_sha(sha) for path, sha in raw_files.items()}
+    return {
+        "kind": "hf-download",
+        "repo_id": _validate_repo_id(payload.get("repo_id")),
+        "revision": _validate_revision(payload.get("revision")),
+        "include": _validate_include(payload.get("include")),
+        "files": files,
+        "cache_root": _validate_cache_root(payload.get("cache_root")),
+    }
+
+
+def _parse_ollama_registry_ref(model_id: str) -> tuple[str, str] | None:
+    """(repo_path, tag) for a registry.ollama.ai ref; None for anything else.
+
+    Mirrors the ThinkPad-side parser: "qwen2.5:7b" -> ("library/qwen2.5",
+    "7b"); "ns/name:tag" -> ("ns/name", "tag"); bare names get "latest";
+    domain-prefixed refs (hf.co/...) and @digest suffixes are rejected.
+    """
+    ref = (model_id or "").strip()
+    if not ref or "@" in ref:
+        return None
+    name, _, tag = ref.partition(":")
+    tag = tag or "latest"
+    if not tag or ":" in tag or "/" in tag:
+        return None
+    parts = name.split("/")
+    if len(parts) == 1 and parts[0]:
+        return f"library/{parts[0]}", tag
+    if len(parts) == 2 and all(parts) and "." not in parts[0]:
+        return name, tag
+    return None
+
+
+def _validate_ollama_job(payload: dict[str, Any]) -> dict[str, Any]:
+    expected = {"kind", "model", "digest"}
+    if set(payload) != expected:
+        raise _bad("invalid ollama-pull fields")
+    model = _validate_ollama_model(payload.get("model"))
+    # Digest is REQUIRED: pulls on this host are always pinned (the ThinkPad
+    # resolves the registry digest before dispatching the job) and verified
+    # against the stored manifest after the pull.
+    digest = _validate_sha(payload.get("digest"))
+    if _parse_ollama_registry_ref(model) is None:
+        raise _bad("model ref is not pinnable from registry.ollama.ai")
+    return {
+        "kind": "ollama-pull",
+        "model": model,
+        "digest": digest,
+    }
+
+
+def _validate_job(payload: Any) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        raise _bad("job payload must be an object")
+    kind = payload.get("kind")
+    if kind == "hf-download":
+        return _validate_hf_job(payload)
+    if kind == "ollama-pull":
+        return _validate_ollama_job(payload)
+    raise _bad("unknown job kind")
+
+
+JOB_TIMEOUT_S = int(os.environ.get("SNTNL_JOBS_TIMEOUT_S", "7200"))
+
+
+def _default_runner(argv: list[str], *, env: dict[str, str], log_path: Path) -> int:
+    with log_path.open("ab") as log:
+        try:
+            proc = subprocess.run(
+                argv,
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                env=env,
+                timeout=JOB_TIMEOUT_S,
+            )
+        except subprocess.TimeoutExpired:
+            # A hung transfer must not jam the single-job runner forever.
+            log.write(f"\nJOB TIMEOUT after {JOB_TIMEOUT_S}s\n".encode())
+            return 124
+    return int(proc.returncode)
+
+
+class JobManager:
+    def __init__(
+        self,
+        *,
+        runner: Callable[[list[str]], int] | Callable[..., int] | None = None,
+        log_dir: Path | None = None,
+    ):
+        self.runner = runner or _default_runner
+        self.log_dir = Path(log_dir or LOG_DIR)
+        self.log_dir.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+        self._running: str | None = None
+        self._jobs: dict[str, dict[str, Any]] = {}
+
+    def start(self, spec: dict[str, Any]) -> str:
+        with self._lock:
+            if self._running:
+                raise HTTPException(409, "job already running")
+            job_id = f"job-{uuid.uuid4().hex[:12]}"
+            log_path = self.log_dir / f"{job_id}.log"
+            self._jobs[job_id] = {
+                "status": "running",
+                "exit_code": None,
+                "log_path": log_path,
+                "spec": spec,
+            }
+            self._running = job_id
+        thread = threading.Thread(target=self._run, args=(job_id, spec), daemon=True)
+        thread.start()
+        return job_id
+
+    def status(self, job_id: str) -> dict[str, Any]:
+        job = self._jobs.get(job_id)
+        if not job:
+            raise HTTPException(404, "job not found")
+        log_path = Path(job["log_path"])
+        try:
+            tail = log_path.read_text(encoding="utf-8", errors="replace")[-4096:]
+        except OSError:
+            tail = ""
+        return {
+            "status": job["status"],
+            "exit_code": job["exit_code"],
+            "log_tail": tail,
+        }
+
+    def _run(self, job_id: str, spec: dict[str, Any]) -> None:
+        job = self._jobs[job_id]
+        log_path = Path(job["log_path"])
+        exit_code = 1
+        try:
+            if spec["kind"] == "hf-download":
+                exit_code = self._run_hf(spec, log_path)
+            elif spec["kind"] == "ollama-pull":
+                exit_code = self._run_ollama(spec, log_path)
+            else:
+                self._append(log_path, f"unknown job kind: {spec.get('kind')}\n")
+                exit_code = 1
+        except Exception as exc:
+            logger.exception("job %s failed", job_id)
+            self._append(log_path, f"JOB ERROR {exc}\n")
+            exit_code = 1
+        finally:
+            with self._lock:
+                job["exit_code"] = exit_code
+                job["status"] = "done" if exit_code == 0 else "failed"
+                if self._running == job_id:
+                    self._running = None
+
+    def _run_hf(self, spec: dict[str, Any], log_path: Path) -> int:
+        argv = ["hf", "download", spec["repo_id"], "--revision", spec["revision"]]
+        for pattern in spec["include"]:
+            argv.extend(["--include", pattern])
+        env = os.environ.copy()
+        cache_root = spec.get("cache_root") or ""
+        if cache_root:
+            env["HF_HOME"] = cache_root
+            env["HUGGINGFACE_HUB_CACHE"] = f"{cache_root}/hub"
+            env["HF_HUB_CACHE"] = f"{cache_root}/hub"
+        self._append(log_path, "RUN " + " ".join(argv) + "\n")
+        exit_code = int(self.runner(argv, env=env, log_path=log_path))
+        if exit_code != 0:
+            return exit_code
+        return self._verify_hf_manifest(spec["repo_id"], spec["files"], env, log_path)
+
+    def _run_ollama(self, spec: dict[str, Any], log_path: Path) -> int:
+        # Pull the TAG, then verify the stored manifest hash against the pin:
+        # `ollama pull name@sha256:...` is rejected by real ollama (verified
+        # on 0.31.1), so pull-then-verify is the only working pinned form.
+        model = spec["model"]
+        digest = spec["digest"]
+        argv = ["ollama", "pull", model]
+        self._append(log_path, "RUN " + " ".join(argv) + "\n")
+        exit_code = int(self.runner(argv, env=os.environ.copy(), log_path=log_path))
+        if exit_code != 0:
+            return exit_code
+        return self._verify_ollama_manifest(model, digest, log_path)
+
+    def _verify_ollama_manifest(self, model: str, digest: str, log_path: Path) -> int:
+        parsed = _parse_ollama_registry_ref(model)
+        if parsed is None:
+            self._append(log_path, f"VERIFY FAIL {model} not a registry.ollama.ai ref\n")
+            return 1
+        repo, tag = parsed
+        models_dir = Path(os.environ.get("OLLAMA_MODELS") or "~/.ollama/models").expanduser()
+        manifest = models_dir / "manifests" / "registry.ollama.ai" / repo / tag
+        if not manifest.is_file():
+            self._append(log_path, f"VERIFY FAIL {model} manifest not found at {manifest}\n")
+            return 1
+        actual = self._sha256_file(manifest)
+        if actual != digest.lower():
+            self._append(
+                log_path,
+                f"VERIFY FAIL {model} manifest digest mismatch (expected sha256:{digest} got sha256:{actual})\n",
+            )
+            return 1
+        self._append(log_path, f"VERIFY OK {model} digest pinned\n")
+        return 0
+
+    def _verify_hf_manifest(self, repo_id: str, files: dict[str, str], env: dict[str, str], log_path: Path) -> int:
+        if not files:
+            return 0
+        hub = Path(
+            env.get("HF_HUB_CACHE")
+            or env.get("HUGGINGFACE_HUB_CACHE")
+            or str(Path(env.get("HF_HOME") or "~/.cache/huggingface").expanduser() / "hub")
+        ).expanduser()
+        repo_cache = "models--" + repo_id.replace("/", "--")
+        count = 0
+        for rel_path, expected in sorted(files.items()):
+            blob = hub / repo_cache / "blobs" / expected
+            if not blob.is_file() or blob.stat().st_size <= 0:
+                blob = self._find_blob(hub, expected)
+            if blob is None or not blob.is_file() or blob.stat().st_size <= 0:
+                self._append(log_path, f"VERIFY FAIL {rel_path}\n")
+                return 1
+            actual = self._sha256_file(blob)
+            if actual != expected:
+                self._append(log_path, f"VERIFY FAIL {rel_path} sha256 mismatch\n")
+                return 1
+            count += 1
+        self._append(log_path, f"VERIFY OK {count} files\n")
+        return 0
+
+    def _find_blob(self, hub: Path, sha: str) -> Path | None:
+        try:
+            for candidate in hub.rglob(f"blobs/{sha}"):
+                if candidate.is_file() and candidate.stat().st_size > 0:
+                    return candidate
+        except OSError:
+            return None
+        return None
+
+    def _sha256_file(self, path: Path) -> str:
+        h = hashlib.sha256()
+        with path.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                h.update(chunk)
+        return h.hexdigest().lower()
+
+    def _append(self, log_path: Path, text: str) -> None:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        with log_path.open("a", encoding="utf-8") as fh:
+            fh.write(text)
+
+
+def create_app(*, runner=None, gpu_info: dict[str, Any] | None = None, log_dir: Path | None = None) -> FastAPI:
+    app = FastAPI()
+    app.state.gpu_info = dict(gpu_info or _detect_gpu())
+    app.state.manager = JobManager(runner=runner, log_dir=log_dir)
+
+    @app.get("/health")
+    def health(authorization: str | None = Header(default=None)):
+        _check_token(authorization)
+        info = app.state.gpu_info
+        return {"ok": True, "gpu": str(info.get("gpu") or ""), "vram_mb": int(info.get("vram_mb") or 0)}
+
+    @app.post("/jobs")
+    def create_job(payload: dict[str, Any], authorization: str | None = Header(default=None)):
+        _check_token(authorization)
+        spec = _validate_job(payload)
+        job_id = app.state.manager.start(spec)
+        return {"ok": True, "job_id": job_id}
+
+    @app.get("/jobs/{job_id}")
+    def job_status(job_id: str, authorization: str | None = Header(default=None)):
+        _check_token(authorization)
+        return app.state.manager.status(job_id)
+
+    return app
+
+
+app = create_app()
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"))
+    import uvicorn
+
+    uvicorn.run(app, host="127.0.0.1", port=PORT)

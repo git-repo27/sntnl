@@ -2,6 +2,7 @@
 
 import asyncio
 import fnmatch
+import hashlib
 import json
 import logging
 import os
@@ -88,6 +89,8 @@ _HF_PICKLE_WEIGHT_SUFFIXES = {".bin", ".pt", ".pth", ".pkl", ".ckpt"}
 _HF_SAFE_SIDECAR_SUFFIXES = {".json", ".txt", ".model"}
 _HF_SAFE_INCLUDE_PATTERNS = ("*.gguf", "*.safetensors", "*.json", "*.txt", "*.model")
 _CONTAINER_RUNTIMES = ("podman", "docker")
+_JOBS_4070_URL = "http://127.0.0.1:17014"
+_JOBS_4070_HEALTH_TTL_S = 10.0
 
 
 def _utc_pin_timestamp() -> str:
@@ -97,6 +100,22 @@ def _utc_pin_timestamp() -> str:
 def _settings_getter(key: str, default=None):
     from src.settings import get_setting
     return get_setting(key, default)
+
+
+def _read_jobs_token() -> str | None:
+    token_path = Path(_settings_getter("cookbook_jobs_token_path", "~/.config/sntnl/jobs-token")).expanduser()
+    try:
+        token = token_path.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    return token or None
+
+
+def _jobs_headers() -> dict[str, str] | None:
+    token = _read_jobs_token()
+    if not token:
+        return None
+    return {"Authorization": f"Bearer {token}"}
 
 
 def _resolved_container_runtime() -> str | None:
@@ -147,6 +166,95 @@ def _normalize_ollama_digest(digest: str | None) -> str:
     if value.lower().startswith("sha256:"):
         value = value.split(":", 1)[1]
     return value.lower() if _SHA256_RE.fullmatch(value) else ""
+
+
+_OLLAMA_REGISTRY_URL = "https://registry.ollama.ai"
+_OLLAMA_MANIFEST_ACCEPT = "application/vnd.docker.distribution.manifest.v2+json"
+
+
+def _parse_ollama_registry_ref(model_id: str) -> tuple[str, str] | None:
+    """Split a registry.ollama.ai model ref into (repo_path, tag).
+
+    "qwen2.5:7b-instruct" -> ("library/qwen2.5", "7b-instruct");
+    "ns/name:tag" -> ("ns/name", "tag"); a bare name gets tag "latest".
+    Returns None for refs this registry cannot serve: domain-prefixed pulls
+    (hf.co/...), @digest suffixes, or anything outside the safe token set.
+    """
+    ref = (model_id or "").strip()
+    if not ref or "@" in ref or not _SAFE_OLLAMA_MODEL_TOKEN_RE.fullmatch(ref):
+        return None
+    name, _, tag = ref.partition(":")
+    tag = tag or "latest"
+    if not tag or ":" in tag or "/" in tag:
+        return None
+    parts = name.split("/")
+    if len(parts) == 1 and parts[0]:
+        return f"library/{parts[0]}", tag
+    if len(parts) == 2 and all(parts) and "." not in parts[0]:
+        return name, tag
+    return None
+
+
+def _resolve_ollama_registry_digest(model_id: str) -> str:
+    """Resolve a model's manifest digest from registry.ollama.ai over TLS.
+
+    Pin-before-pull: tags are mutable, so the digest is fetched and locked
+    BEFORE the first pull ever runs (no trust-on-first-use). Returns "" for
+    refs outside this registry (caller keeps the post-pull probe for those);
+    raises 502 when the registry is unreachable — an unpinned pull is not an
+    acceptable fallback for a pinnable model.
+    """
+    parsed = _parse_ollama_registry_ref(model_id)
+    if parsed is None:
+        return ""
+    repo, tag = parsed
+    try:
+        with httpx.Client(timeout=10.0, follow_redirects=True) as client:
+            resp = client.get(
+                f"{_OLLAMA_REGISTRY_URL}/v2/{repo}/manifests/{tag}",
+                headers={"Accept": _OLLAMA_MANIFEST_ACCEPT},
+            )
+            if getattr(resp, "status_code", 0) != 200:
+                raise HTTPException(
+                    502,
+                    f"Unable to resolve Ollama digest for {model_id}: "
+                    f"registry returned HTTP {getattr(resp, 'status_code', 'unknown')}",
+                )
+            return hashlib.sha256(resp.content).hexdigest()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(502, f"Unable to resolve Ollama digest for {model_id}: {exc}") from exc
+
+
+def _append_ollama_manifest_verify_lines(lines: list[str], model_id: str, expected_digest: str) -> None:
+    """Post-pull digest gate: ollama stores the registry manifest verbatim,
+    so its sha256 must equal the pinned digest. (`ollama pull name@sha256:...`
+    is rejected by real ollama — verified 0.31.1 — so pull-tag-then-verify is
+    the only working pin.)"""
+    parsed = _parse_ollama_registry_ref(model_id)
+    digest = _normalize_ollama_digest(expected_digest)
+    if parsed is None or not digest:
+        return
+    repo, tag = parsed
+    manifest_rel = f"manifests/registry.ollama.ai/{repo}/{tag}"
+    lines.append('if [ $_ec -eq 0 ]; then')
+    lines.append(f"  _odysseus_ollama_pin='{_bash_squote(digest)}'")
+    lines.append(f'  _odysseus_ollama_manifest="${{OLLAMA_MODELS:-$HOME/.ollama/models}}/{manifest_rel}"')
+    lines.append('  _odysseus_ollama_actual=""')
+    lines.append('  if [ -f "$_odysseus_ollama_manifest" ]; then')
+    lines.append('    _odysseus_ollama_actual="$(sha256sum "$_odysseus_ollama_manifest" 2>/dev/null | awk \'{print tolower($1)}\')"')
+    for runtime in _container_runtime_order(_resolved_container_runtime()):
+        lines.append(f'  elif [ -n "${{ODYSSEUS_OLLAMA_CONTAINER:-}}" ] && command -v {runtime} >/dev/null 2>&1; then')
+        lines.append(f'    _odysseus_ollama_actual="$({runtime} exec "$ODYSSEUS_OLLAMA_CONTAINER" sha256sum /root/.ollama/models/{manifest_rel} 2>/dev/null | awk \'{{print tolower($1)}}\')"')
+    lines.append('  fi')
+    lines.append('  if [ "$_odysseus_ollama_actual" != "$_odysseus_ollama_pin" ]; then')
+    lines.append(f'    echo "VERIFY FAIL {model_id} manifest digest mismatch (expected sha256:$_odysseus_ollama_pin got ${{_odysseus_ollama_actual:-none}})"')
+    lines.append('    _ec=1')
+    lines.append('  else')
+    lines.append(f'    echo "VERIFY OK {model_id} digest pinned"')
+    lines.append('  fi')
+    lines.append("fi")
 
 
 def _resolve_hf_model_info(repo_id: str, hf_token: str | None = None) -> tuple[str, list[dict]]:
@@ -559,6 +667,7 @@ def setup_cookbook_routes() -> APIRouter:
     _state_get_cache = {"ts": 0.0, "mtime": 0.0, "value": None}
     _tasks_status_cache = {"ts": 0.0, "value": None}
     _tasks_status_inflight = {"task": None}
+    _jobs_4070_health_cache = {"ts": 0.0, "value": {"available": False, "gpu": "", "vram_mb": 0}}
 
     def _mask_secret(value: str) -> str:
         if not value:
@@ -575,6 +684,30 @@ def setup_cookbook_routes() -> APIRouter:
             return ""
         from src.secret_storage import decrypt
         return decrypt(value)
+
+    def _probe_jobs_4070_health() -> dict:
+        now = time.monotonic()
+        cached = _jobs_4070_health_cache.get("value")
+        if cached is not None and now - float(_jobs_4070_health_cache.get("ts") or 0) < _JOBS_4070_HEALTH_TTL_S:
+            return cached
+        result = {"available": False, "gpu": "", "vram_mb": 0}
+        headers = _jobs_headers()
+        if headers:
+            try:
+                with httpx.Client(timeout=0.5) as client:
+                    response = client.get(f"{_JOBS_4070_URL}/health", headers=headers)
+                if getattr(response, "status_code", 0) == 200:
+                    payload = response.json()
+                    if isinstance(payload, dict) and payload.get("ok") is True:
+                        result = {
+                            "available": True,
+                            "gpu": str(payload.get("gpu") or ""),
+                            "vram_mb": int(payload.get("vram_mb") or 0),
+                        }
+            except Exception:
+                result = {"available": False, "gpu": "", "vram_mb": 0}
+        _jobs_4070_health_cache.update({"ts": now, "value": result})
+        return result
 
     def _encrypt_secret(value: str) -> str:
         from src.secret_storage import encrypt
@@ -752,6 +885,15 @@ def setup_cookbook_routes() -> APIRouter:
             env["hfTokenMasked"] = _mask_secret(token)
             env["hostPlatform"] = _client_host_platform()
             env["containerRuntime"] = _resolved_container_runtime() or ""
+            jobs_health = _probe_jobs_4070_health()
+            env["target4070Available"] = bool(jobs_health.get("available"))
+            if jobs_health.get("available"):
+                env["target4070Gpu"] = {
+                    "gpu": str(jobs_health.get("gpu") or ""),
+                    "vram_mb": int(jobs_health.get("vram_mb") or 0),
+                }
+            else:
+                env.pop("target4070Gpu", None)
         return state
 
     def _state_for_storage(state, on_disk=None):
@@ -772,10 +914,31 @@ def setup_cookbook_routes() -> APIRouter:
             env.pop("hfTokenConfigured", None)
             env.pop("hostPlatform", None)
             env.pop("containerRuntime", None)
+            env.pop("target4070Available", None)
+            env.pop("target4070Gpu", None)
         return state
 
     def _load_stored_hf_token() -> str:
         return load_stored_hf_token(state_path=_cookbook_state_path)
+
+    async def _post_jobs_4070(job: dict) -> tuple[str | None, str | None]:
+        headers = _jobs_headers()
+        if not headers:
+            return None, "4070 jobs token not configured. Copy ~/.config/sntnl/jobs-token from the 4070 to this host."
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                response = await client.post(f"{_JOBS_4070_URL}/jobs", headers=headers, json=job)
+            if getattr(response, "status_code", 0) == 409:
+                return None, "4070 jobs server is busy"
+            if getattr(response, "status_code", 0) >= 400:
+                return None, (getattr(response, "text", "") or f"HTTP {response.status_code}")[-500:]
+            payload = response.json()
+            job_id = str((payload or {}).get("job_id") or "").strip()
+            if not job_id:
+                return None, "4070 jobs server returned no job_id"
+            return job_id, None
+        except Exception as exc:
+            return None, f"4070 jobs tunnel request failed: {exc}"
 
     def _normalize_minimax_m3_vllm_cmd(cmd: str) -> str:
         """Patch MiniMax M3 vLLM launches into the known-good local form.
@@ -1003,6 +1166,9 @@ def setup_cookbook_routes() -> APIRouter:
         # Defence-in-depth: even though this endpoint is admin-gated, refuse
         # values that would land in shell contexts with metacharacters.
         backend = (req.backend or "").strip().lower()
+        target = (req.target or "local").strip().lower()
+        if target not in {"local", "4070"}:
+            raise HTTPException(422, "Invalid target")
         is_ollama_download = backend == "ollama" or ("/" not in req.repo_id and ":" in req.repo_id)
         if is_ollama_download:
             _validate_serve_model_id(req.repo_id)
@@ -1033,13 +1199,32 @@ def setup_cookbook_routes() -> APIRouter:
         hf_include_patterns: list[str] = []
         hf_verify_files: dict[str, str] = {}
         ollama_pull_id = req.repo_id
+        ollama_digest = ""
+        lock_target_host = "4070" if target == "4070" else (req.remote_host or "local")
 
         if is_ollama_download:
             locked = model_lock.get(req.repo_id) or {}
             if locked.get("kind") == "ollama":
-                digest = _normalize_ollama_digest(str(locked.get("digest") or ""))
-                if digest:
-                    ollama_pull_id = f"{req.repo_id}@sha256:{digest}"
+                ollama_digest = _normalize_ollama_digest(str(locked.get("digest") or ""))
+            if not ollama_digest:
+                # Pin-before-pull: resolve the registry digest and lock it
+                # BEFORE the first pull (tags are mutable; TOFU is not a pin).
+                # "" means the ref lives outside registry.ollama.ai (hf.co/…)
+                # — those keep the post-pull probe as the recorder.
+                ollama_digest = await asyncio.to_thread(
+                    _resolve_ollama_registry_digest, req.repo_id
+                )
+                if ollama_digest:
+                    model_lock.record({
+                        "model_id": req.repo_id,
+                        "kind": "ollama",
+                        "repo_id": req.repo_id,
+                        "digest": ollama_digest,
+                        "files": {},
+                        "pinned_at": _utc_pin_timestamp(),
+                        "target_host": lock_target_host,
+                        "cache_root": "",
+                    })
         else:
             locked = model_lock.get(req.repo_id) or {}
             locked_revision = str(locked.get("revision") or "").strip() if locked.get("kind") == "hf" else ""
@@ -1065,9 +1250,53 @@ def setup_cookbook_routes() -> APIRouter:
                     "revision": hf_revision,
                     "files": hf_verify_files,
                     "pinned_at": _utc_pin_timestamp(),
-                    "target_host": req.remote_host or "local",
+                    "target_host": lock_target_host,
                     "cache_root": req.local_dir or "",
                 })
+
+        if target == "4070":
+            if is_ollama_download:
+                if not ollama_digest:
+                    # The jobs server requires a pinned digest on every pull;
+                    # refs outside registry.ollama.ai can't be pinned there.
+                    return {
+                        "ok": False,
+                        "error": (
+                            f"{req.repo_id} cannot be digest-pinned from registry.ollama.ai; "
+                            "4070 pulls require a pinnable model ref."
+                        ),
+                        "session_id": session_id,
+                        "target": "4070",
+                    }
+                job = {
+                    "kind": "ollama-pull",
+                    "model": req.repo_id,
+                    "digest": ollama_digest,
+                }
+            else:
+                job = {
+                    "kind": "hf-download",
+                    "repo_id": req.repo_id,
+                    "revision": hf_revision,
+                    "include": hf_include_patterns,
+                    "files": hf_verify_files,
+                    "cache_root": req.local_dir or "",
+                }
+            job_id, error = await _post_jobs_4070(job)
+            if error:
+                return {"ok": False, "error": error, "session_id": session_id, "target": "4070"}
+            try:
+                from src.assistant_log import log_to_assistant
+                from src.auth_helpers import get_current_user
+                owner = get_current_user(request)
+                log_to_assistant(
+                    owner,
+                    f"Started downloading {req.repo_id} to 4070",
+                    category="Download",
+                )
+            except Exception:
+                pass
+            return {"ok": True, "session_id": job_id, "job_id": job_id, "target": "4070"}
 
         _dl_pyarg = ""
         if not is_ollama_download and hf_revision:
@@ -1297,6 +1526,7 @@ def setup_cookbook_routes() -> APIRouter:
             runner_lines.append('  fi')
             runner_lines.append('done')
             if is_ollama_download:
+                _append_ollama_manifest_verify_lines(runner_lines, req.repo_id, ollama_digest)
                 _append_ollama_digest_probe_lines(runner_lines, req.repo_id)
             else:
                 _append_hf_verify_lines(runner_lines, req.repo_id, hf_verify_files)
@@ -1342,6 +1572,7 @@ def setup_cookbook_routes() -> APIRouter:
             lines.append('  fi')
             lines.append('done')
             if is_ollama_download:
+                _append_ollama_manifest_verify_lines(lines, req.repo_id, ollama_digest)
                 _append_ollama_digest_probe_lines(lines, req.repo_id)
             else:
                 _append_hf_verify_lines(lines, req.repo_id, hf_verify_files)
@@ -3918,6 +4149,40 @@ def setup_cookbook_routes() -> APIRouter:
             except Exception:
                 return False
 
+        def _jobs_4070_status(job_id: str) -> dict:
+            headers = _jobs_headers()
+            if not headers:
+                return {
+                    "status": "failed",
+                    "exit_code": None,
+                    "log_tail": "4070 jobs token is not configured on this host.",
+                }
+            try:
+                with httpx.Client(timeout=4.0) as client:
+                    response = client.get(f"{_JOBS_4070_URL}/jobs/{job_id}", headers=headers)
+                if getattr(response, "status_code", 0) == 404:
+                    return {"status": "failed", "exit_code": None, "log_tail": "4070 job not found"}
+                if getattr(response, "status_code", 0) >= 400:
+                    return {
+                        "status": "failed",
+                        "exit_code": None,
+                        "log_tail": (getattr(response, "text", "") or f"HTTP {response.status_code}")[-4096:],
+                    }
+                payload = response.json()
+                if not isinstance(payload, dict):
+                    raise RuntimeError("invalid JSON response")
+                return {
+                    "status": str(payload.get("status") or "failed"),
+                    "exit_code": payload.get("exit_code"),
+                    "log_tail": str(payload.get("log_tail") or ""),
+                }
+            except Exception as exc:
+                return {
+                    "status": "failed",
+                    "exit_code": None,
+                    "log_tail": f"4070 jobs tunnel status failed: {exc}",
+                }
+
         # Load saved tasks from cookbook state
         tasks = []
         state = {}
@@ -3975,6 +4240,48 @@ def setup_cookbook_routes() -> APIRouter:
             # isn't a benign session-id / hostname / port.
             if not _SESSION_ID_RE.match(session_id):
                 logger.warning(f"Skipping task with unsafe session_id: {session_id!r}")
+                continue
+            if _payload.get("target") == "4070":
+                job = _jobs_4070_status(session_id)
+                full_snapshot = str(job.get("log_tail") or "")
+                lines = [l.strip() for l in full_snapshot.split('\n') if l.strip()]
+                progress_text = _pick_download_progress(lines)
+                raw_status = str(job.get("status") or "").lower()
+                exit_code = job.get("exit_code")
+                if raw_status == "running":
+                    status = "running"
+                elif raw_status == "done":
+                    status = "completed"
+                    if not progress_text:
+                        progress_text = "Download complete"
+                elif raw_status == "failed":
+                    status = "error"
+                else:
+                    status = "error"
+                output_tail = error_aware_output_tail(full_snapshot, status)
+                if task_type == "download" and full_snapshot:
+                    _record_ollama_digest_from_output(
+                        model,
+                        full_snapshot,
+                        "4070",
+                        _payload.get("local_dir") or "",
+                    )
+                results.append({
+                    "session_id": session_id,
+                    "type": task_type,
+                    "model": model.split("/")[-1] if "/" in model else model,
+                    "status": status,
+                    "progress": progress_text[:120],
+                    "phase": "",
+                    "diagnosis": None,
+                    "output_tail": output_tail,
+                    "exit_code": exit_code,
+                    "cmd": _payload.get("_cmd") or "",
+                    "tps": None,
+                    "reqs": None,
+                    "pct": None,
+                    "remote": "4070",
+                })
                 continue
             if remote:
                 try:

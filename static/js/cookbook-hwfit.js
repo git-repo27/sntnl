@@ -324,6 +324,45 @@ function _manualHwState() {
   return null;
 }
 
+function _selectedDownloadTarget() {
+  const el = document.getElementById('cookbook-download-target');
+  const value = el?.value || _envState.downloadTarget || 'local';
+  return value === '4070' && _envState.target4070Available ? '4070' : 'local';
+}
+
+function _target4070ManualState() {
+  if (_selectedDownloadTarget() !== '4070') return null;
+  const gpu = _envState.target4070Gpu || {};
+  const vramMb = Number(gpu.vram_mb || 0);
+  if (!vramMb) return null;
+  return {
+    mode: 'gpu',
+    gpuCount: 1,
+    vramGb: Math.round((vramMb / 1024) * 10) / 10,
+    ramGb: null,
+    backend: 'cuda',
+    target4070: true,
+    gpuName: gpu.gpu || '4070 GPU',
+  };
+}
+
+function _systemForSelectedDownloadTarget(sys) {
+  const target = _target4070ManualState();
+  if (!target) return sys;
+  const base = { ...(sys || {}) };
+  base.manual_hardware = true;
+  base.target4070_hardware = true;
+  base.has_gpu = true;
+  base.gpu_name = target.gpuName;
+  base.gpu_vram_gb = target.vramGb;
+  base.gpu_count = 1;
+  base.detected_gpu_count = 1;
+  base.backend = 'cuda';
+  base.gpus = [{ index: 0, name: target.gpuName, vram_gb: target.vramGb }];
+  base.gpu_groups = [{ count: 1, name: target.gpuName, vram_each: target.vramGb, vram_total: target.vramGb }];
+  return base;
+}
+
 function _saveManualHwState(s) {
   try {
     if (!s || !s.mode) localStorage.removeItem(_MANUAL_HW_KEY);
@@ -332,7 +371,7 @@ function _saveManualHwState(s) {
 }
 
 function _manualHwParams() {
-  const s = _manualHwState();
+  const s = _manualHwState() || _target4070ManualState();
   if (!s) return {};
   return {
     manual_mode: s.mode,
@@ -592,7 +631,7 @@ export async function _hwfitFetch(fresh = false, opts = {}) {
   const list = document.getElementById('hwfit-list');
   const hw = document.getElementById('hwfit-hw');
   if (!list) return;
-  const hasManualOrDismissed = !!_manualHwState() || _dismissedHwChips.size > 0;
+  const hasManualOrDismissed = !!_manualHwState() || !!_target4070ManualState() || _dismissedHwChips.size > 0;
   if (hasManualOrDismissed) fresh = true;
   // Instant paint from the persisted cache (skipped on a forced Rescan), so a
   // reload shows the last result with no spinner. We still fetch fresh below and
@@ -607,8 +646,9 @@ export async function _hwfitFetch(fresh = false, opts = {}) {
   if (_cached) {
     // Tag the restored cache with its host too (scan-sig keys cache per
     // host, so a hit here is always for the current remoteHost).
-    _hwfitCache = { ..._cached, _scannedHost: remoteHost || '' };
-    _hwfitRenderHw(hw, _cached.system);
+    const displaySystem = _systemForSelectedDownloadTarget(_cached.system);
+    _hwfitCache = { ..._cached, system: displaySystem, _scannedHost: remoteHost || '' };
+    _hwfitRenderHw(hw, displaySystem);
     if (!remoteHost && _cached.system && _cached.system.platform) {
       _envState.platform = _cached.system.platform;
     }
@@ -828,8 +868,9 @@ export async function _hwfitFetch(fresh = false, opts = {}) {
     // code (_gpuEnvVarName, backend-aware command builders) can avoid
     // trusting a stale scan when the user switches the server picker
     // to a different target without re-running hwfit.
-    _hwfitCache = { ...data, _scannedHost: remoteHost || '' };
-    _hwfitRenderHw(hw, data.system);
+    const displaySystem = _systemForSelectedDownloadTarget(data.system);
+    _hwfitCache = { ...data, system: displaySystem, _scannedHost: remoteHost || '' };
+    _hwfitRenderHw(hw, displaySystem);
     // Propagate local platform from hardware probe so _isWindows(task) works
     // for local tasks (menu items, shell commands, etc.).
     if (!remoteHost && data.system && data.system.platform) {
