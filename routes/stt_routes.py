@@ -48,25 +48,32 @@ async def _close_websocket(websocket: WebSocket, code: int) -> None:
 
 
 async def _pump_client_to_remote(client_ws: WebSocket, remote_ws) -> None:
+    frames = 0
     while True:
         message = await client_ws.receive()
         if message.get("type") == "websocket.disconnect":
+            logger.info("STT stream: client disconnected after %d frames in", frames)
             return
         data = message.get("bytes")
         if data is not None:
+            frames += 1
             await remote_ws.send(data)
             continue
         text = message.get("text")
         if text is not None:
+            frames += 1
             await remote_ws.send(text)
 
 
 async def _pump_remote_to_client(client_ws: WebSocket, remote_ws) -> None:
+    frames = 0
     async for message in remote_ws:
+        frames += 1
         if isinstance(message, bytes):
             await client_ws.send_bytes(message)
         else:
             await client_ws.send_text(str(message))
+    logger.info("STT stream: remote finished after %d frames out", frames)
 
 
 def setup_stt_routes(stt_service, vad_probe=None):
@@ -160,19 +167,23 @@ def setup_stt_routes(stt_service, vad_probe=None):
             return
 
         await websocket.accept()
+        logger.info("STT stream: client accepted")
 
         if not stt_service._remote_ready():
+            logger.info("STT stream: remote not ready — closing 1013")
             await websocket.close(code=1013)
             return
 
         token = stt_service._read_remote_token()
         if not token:
+            logger.info("STT stream: no remote token — closing 1013")
             await websocket.close(code=1013)
             return
 
         remote_ws = None
         try:
             async with websockets.connect(_remote_stream_url(stt_service._remote_url())) as remote_ws:
+                logger.info("STT stream: remote connected")
                 await remote_ws.send(json.dumps({"type": "auth", "token": token}))
 
                 client_task = asyncio.create_task(_pump_client_to_remote(websocket, remote_ws))

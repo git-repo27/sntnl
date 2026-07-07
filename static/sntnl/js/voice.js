@@ -25,6 +25,10 @@ const TAP_TOGGLE_MAX_MS = 250;
 const VAD_CHUNK_MS = 400;
 const VAD_LEVEL_THRESHOLD = 0.08;
 const STREAM_FINAL_TIMEOUT_MS = 4000;
+// A filtering proxy/tunnel hop can complete the server-side upgrade but never
+// deliver the 101 back — the socket then sits in CONNECTING forever while
+// frames queue into it. Give up early so the POST fallback fires fast.
+const STREAM_CONNECT_TIMEOUT_MS = 1500;
 const TAP_SILENT_PROBES_TO_STOP = 3;
 const TAP_FALLBACK_MAX_MS = 8000;
 const DEFAULT_VOICE_HOTKEY = 'Space';
@@ -64,6 +68,8 @@ const state = {
   streamFinalResolve: null,
   streamFinalPayload: null,
   streamFailed: false,
+  streamConnectTimer: 0,
+  streamDebug: null,
   chunks: [],
   recordingStartedAt: 0,
   spaceHeld: false,
@@ -331,7 +337,15 @@ function showStreamingPartial(partialText) {
   refs.result.hidden = false;
 }
 
+function clearStreamConnectTimer() {
+  if (state.streamConnectTimer) {
+    window.clearTimeout(state.streamConnectTimer);
+    state.streamConnectTimer = 0;
+  }
+}
+
 function closeStreamSocket() {
+  clearStreamConnectTimer();
   const socket = state.streamSocket;
   state.streamSocket = null;
   if (!socket) return;
@@ -351,9 +365,14 @@ function resetStreamSession() {
   state.streamFailed = false;
 }
 
-function markStreamFailed() {
+function markStreamFailed(reason) {
   if (state.streamFinalPayload || state.streamFailed) return;
   state.streamFailed = true;
+  clearStreamConnectTimer();
+  if (state.streamDebug) state.streamDebug.failReason = reason || 'unknown';
+  // Deliberately console-visible: streaming degrading to the buffered POST
+  // path is otherwise invisible to the operator.
+  console.info('[voice] streaming unavailable, using buffered fallback:', reason || 'unknown');
   const resolve = state.streamFinalResolve;
   state.streamFinalResolve = null;
   if (resolve) resolve(null);
@@ -377,8 +396,9 @@ function flushStreamPendingFrames() {
   for (const frame of frames) {
     try {
       state.streamSocket.send(frame);
+      if (state.streamDebug) state.streamDebug.framesSent += 1;
     } catch (_) {
-      markStreamFailed();
+      markStreamFailed('send failed while flushing queued frames');
       return;
     }
   }
@@ -393,11 +413,30 @@ function openStreamSocket() {
   try {
     const socket = new WebSocket('/api/stt/stream');
     state.streamSocket = socket;
+    state.streamDebug = {
+      openedAt: Date.now(),
+      connected: false,
+      framesSent: 0,
+      messagesReceived: 0,
+      failReason: null
+    };
+    window.sntnlVoiceStream = state.streamDebug;
+    state.streamConnectTimer = window.setTimeout(() => {
+      state.streamConnectTimer = 0;
+      if (state.streamSocket === socket && socket.readyState === WebSocket.CONNECTING) {
+        markStreamFailed(`socket still CONNECTING after ${STREAM_CONNECT_TIMEOUT_MS}ms — proxy/tunnel likely swallowing the upgrade`);
+        try { socket.close(); } catch (_) {}
+      }
+    }, STREAM_CONNECT_TIMEOUT_MS);
     socket.addEventListener('open', () => {
-      if (state.streamSocket === socket) flushStreamPendingFrames();
+      if (state.streamSocket !== socket) return;
+      clearStreamConnectTimer();
+      if (state.streamDebug) state.streamDebug.connected = true;
+      flushStreamPendingFrames();
     });
     socket.addEventListener('message', (event) => {
       if (state.streamSocket !== socket) return;
+      if (state.streamDebug) state.streamDebug.messagesReceived += 1;
       let payload = null;
       try {
         payload = JSON.parse(event.data);
@@ -413,15 +452,15 @@ function openStreamSocket() {
       }
     });
     socket.addEventListener('error', () => {
-      if (state.streamSocket === socket) markStreamFailed();
+      if (state.streamSocket === socket) markStreamFailed('socket error');
     });
-    socket.addEventListener('close', () => {
+    socket.addEventListener('close', (event) => {
       if (state.streamSocket === socket) {
-        if (!state.streamFinalPayload) markStreamFailed();
+        if (!state.streamFinalPayload) markStreamFailed(`socket closed (code ${event.code}) before final`);
       }
     });
-  } catch (_) {
-    markStreamFailed();
+  } catch (err) {
+    markStreamFailed(`WebSocket constructor failed: ${err}`);
   }
 }
 
@@ -434,10 +473,10 @@ function sendStreamEnd() {
     } else if (state.streamSocket.readyState === WebSocket.CONNECTING) {
       state.streamPendingFrames.push(endFrame);
     } else {
-      markStreamFailed();
+      markStreamFailed('socket not open at end-of-utterance');
     }
   } catch (_) {
-    markStreamFailed();
+    markStreamFailed('end frame send failed');
   }
   return state.streamFinalPromise;
 }
@@ -649,13 +688,14 @@ async function startRecording() {
         try {
           if (state.streamSocket.readyState === WebSocket.OPEN) {
             state.streamSocket.send(event.data);
+            if (state.streamDebug) state.streamDebug.framesSent += 1;
           } else if (state.streamSocket.readyState === WebSocket.CONNECTING) {
             state.streamPendingFrames.push(event.data);
           } else {
-            markStreamFailed();
+            markStreamFailed('socket not open at chunk time');
           }
         } catch (_) {
-          markStreamFailed();
+          markStreamFailed('chunk send failed');
         }
       }
       if (state.recordingMode === 'tap') queueVadProbe(event.data);
@@ -839,7 +879,7 @@ async function onRecorderStop() {
         streamFinalPromise,
         new Promise((resolve) => window.setTimeout(() => resolve(null), STREAM_FINAL_TIMEOUT_MS))
       ]);
-      if (!streamPayload) markStreamFailed();
+      if (!streamPayload) markStreamFailed('final watchdog expired');
       if (streamPayload) {
         const latencyMs = performance.now() - transcribeStartedAt;
         await handleTranscriptionPayload(streamPayload, transcribeStartedAt, latencyMs);

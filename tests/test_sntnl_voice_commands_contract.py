@@ -253,8 +253,8 @@ def test_voice_js_streaming_sends_end_message_on_stop_and_skips_post_for_final()
 
 def test_voice_js_streaming_falls_back_to_buffered_post_before_final():
     src = _src(_VOICE_JS)
-    assert "function markStreamFailed()" in src
-    assert "if (!state.streamFinalPayload) markStreamFailed();" in src
+    assert "function markStreamFailed(reason)" in src
+    assert "markStreamFailed(`socket closed (code ${event.code}) before final`)" in src
     stream_idx = src.index("const streamPayload = await Promise.race([")
     fetch_idx = src.index("const response = await fetch(TRANSCRIBE_URL")
     stream_block = src[stream_idx:fetch_idx]
@@ -272,7 +272,24 @@ def test_voice_js_streaming_final_await_has_watchdog_timeout():
     stream_block = src[stream_idx:fetch_idx]
     assert "streamFinalPromise," in stream_block
     assert "window.setTimeout(() => resolve(null), STREAM_FINAL_TIMEOUT_MS)" in stream_block
-    assert "if (!streamPayload) markStreamFailed();" in stream_block
+    assert "if (!streamPayload) markStreamFailed('final watchdog expired');" in stream_block
+
+
+def test_voice_js_stream_connect_watchdog_fails_fast():
+    # A filtering proxy/tunnel hop can complete the server-side upgrade while
+    # never delivering the 101 to the browser — the socket then sits in
+    # CONNECTING forever. The connect watchdog must fail the stream early so
+    # the buffered POST fallback fires fast instead of eating the 4s final
+    # watchdog on every utterance.
+    src = _src(_VOICE_JS)
+    assert "const STREAM_CONNECT_TIMEOUT_MS = 1500;" in src
+    assert "state.streamConnectTimer = window.setTimeout(() => {" in src
+    assert "socket.readyState === WebSocket.CONNECTING" in src
+    assert "function clearStreamConnectTimer()" in src
+    # the timer must be disarmed once the socket opens
+    open_idx = src.index("socket.addEventListener('open'")
+    open_block = src[open_idx:src.index("socket.addEventListener('message'")]
+    assert "clearStreamConnectTimer();" in open_block
 
 
 def test_voice_command_module_does_not_call_chat_or_llm_paths():
