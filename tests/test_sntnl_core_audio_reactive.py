@@ -12,6 +12,7 @@ _REPO = Path(__file__).resolve().parent.parent
 _AUDIO_JS = _REPO / "static" / "sntnl" / "js" / "audioReactive.js"
 _CORE_JS = _REPO / "static" / "sntnl" / "js" / "core.js"
 _CORE2D_JS = _REPO / "static" / "sntnl" / "js" / "core2d.js"
+_VOICE_CORE_JS = _REPO / "static" / "shared" / "voiceCore.js"
 _VOICE_JS = _REPO / "static" / "sntnl" / "js" / "voice.js"
 
 
@@ -95,17 +96,20 @@ def test_audio_reactive_computes_three_bands():
 
 
 def test_voice_feeds_the_analyser_at_the_three_seams():
-    src = _src(_VOICE_JS)
+    voice = _src(_VOICE_JS)
+    core = _src(_VOICE_CORE_JS)
     assert (
         "import { watchMicStream, stopMicWatch, watchAckAudio, getMicLevel } "
-        "from './audioReactive.js';" in src
+        "from './audioReactive.js';" in voice
     )
-    # mic watch starts right after the stream exists…
-    stream_idx = src.index("state.stream = await navigator.mediaDevices.getUserMedia")
-    assert "watchMicStream(state.stream);" in src[stream_idx : stream_idx + 700]
-    # …and every stream teardown stops it
-    stop_idx = src.index("function stopTracks()")
-    assert "stopMicWatch();" in src[stop_idx : stop_idx + 300]
+    # mic watch starts when the shared core hands the adapter a live stream
+    assert "onRecordingStart(state.stream);" in core
+    start_idx = voice.index("function onRecordingStart(stream)")
+    assert "watchMicStream(stream);" in voice[start_idx : start_idx + 220]
+    # and every stream teardown notifies the adapter to stop it
+    assert "options.onRecordingStop();" in core
+    stop_idx = voice.index("function onRecordingStop()")
+    assert "stopMicWatch();" in voice[stop_idx : stop_idx + 220]
     # ack playback drives the orb while Jarvis speaks
-    ack_idx = src.index("const audio = new Audio(audioUrl);")
-    assert "watchAckAudio(audio);" in src[ack_idx : ack_idx + 300]
+    ack_idx = voice.index("const audio = new Audio(audioUrl);")
+    assert "watchAckAudio(audio);" in voice[ack_idx : ack_idx + 300]

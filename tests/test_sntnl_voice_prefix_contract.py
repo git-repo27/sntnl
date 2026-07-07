@@ -3,6 +3,7 @@ import re
 from pathlib import Path
 
 _REPO = Path(__file__).resolve().parent.parent
+_VOICE_CORE_JS = _REPO / "static" / "shared" / "voiceCore.js"
 _VOICE_JS = _REPO / "static" / "sntnl" / "js" / "voice.js"
 _VOICE_COMMANDS_JS = _REPO / "static" / "sntnl" / "js" / "voiceCommands.js"
 _BRAIN_SEARCH_JS = _REPO / "static" / "sntnl" / "js" / "brainSearch.js"
@@ -75,34 +76,35 @@ def test_brain_search_exports_voice_hook_and_command_runner_uses_it_immediately(
 
 
 def test_voice_js_uses_match_shape_and_renders_prefix_capture_before_async_result():
-    src = _src(_VOICE_JS)
-    assert "function showCommandResult(command, capture = null)" in src
-    assert "const suffix = capture ? ` · ${capture}` : '';" in src
-    assert "refs.resultText.textContent = `⌁ ${command.label}${suffix}`;" in src
+    voice = _src(_VOICE_JS)
+    core = _src(_VOICE_CORE_JS)
+    assert "function showCommandResult(command, capture = null)" in voice
+    assert "const suffix = capture ? ` · ${capture}` : '';" in voice
+    assert "refs.resultText.textContent = `⌁ ${command.label}${suffix}`;" in voice
 
-    command_idx = src.index("const voiceCommand = matchVoiceCommand(transcript);")
-    intent_idx = src.index("setVoiceStatusWithLatency('HEARD', latencyMs, payload.engine);")
-    command_block = src[command_idx:intent_idx]
+    command_idx = core.index("const voiceCommand = options.matchCommand(transcript);")
+    intent_idx = core.index("setStatusWithLatency('HEARD', latencyMs, payload.engine);")
+    command_block = core[command_idx:intent_idx]
 
-    assert "const commandResult = executeVoiceCommand(voiceCommand);" in command_block
-    assert "showCommandResult(voiceCommand.command, voiceCommand.capture);" in command_block
-    assert "speakAck(ackPhraseForCommand(voiceCommand.command));" in command_block
+    assert "const commandResult = options.runCommand(voiceCommand);" in command_block
+    assert "options.onCommandResult(voiceCommand.command, voiceCommand.capture);" in command_block
+    assert "options.speak(options.ackPhraseForCommand(voiceCommand.command));" in command_block
     assert "handleCommandRunResult(commandResult, voiceCommand);" in command_block
     assert "showCommandResult(voiceCommand);" not in command_block
     assert "ackPhraseForCommand(voiceCommand));" not in command_block
 
-    show_idx = command_block.index("showCommandResult(voiceCommand.command, voiceCommand.capture);")
+    show_idx = command_block.index("options.onCommandResult(voiceCommand.command, voiceCommand.capture);")
     async_idx = command_block.index("handleCommandRunResult(commandResult, voiceCommand);")
     assert show_idx < async_idx
 
 
 def test_voice_js_failure_result_from_prefix_runner_updates_strip_and_ack():
-    src = _src(_VOICE_JS)
+    src = _src(_VOICE_CORE_JS)
     assert "function handleCommandRunResult(commandResult, voiceCommand)" in src
     result_idx = src.index("function handleCommandRunResult(commandResult, voiceCommand)")
     result_block = src[result_idx:src.index("async function handleTranscriptionPayload")]
     assert "if (!voiceCommand.capture) return;" in result_block
     assert "if (result?.ok === false && result.label) {" in result_block
-    assert "setVoiceStatus(result.label);" in result_block
-    assert "showCommandResult({ label: result.label });" in result_block
-    assert "if (result?.ack) speakAck(result.ack);" in result_block
+    assert "setStatus(result.label);" in result_block
+    assert "options.onCommandResult({ label: result.label }, null);" in result_block
+    assert "if (result?.ack) options.speak(result.ack);" in result_block

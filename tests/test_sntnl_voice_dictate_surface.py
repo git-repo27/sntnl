@@ -7,6 +7,7 @@ from pathlib import Path
 
 _REPO = Path(__file__).resolve().parent.parent
 _VOICE_JS = _REPO / "static" / "sntnl" / "js" / "voice.js"
+_VOICE_CORE_JS = _REPO / "static" / "shared" / "voiceCore.js"
 _AUDIO_JS = _REPO / "static" / "sntnl" / "js" / "audioReactive.js"
 _TERM_JS = _REPO / "static" / "sntnl" / "js" / "term.js"
 _CODE_JS = _REPO / "static" / "sntnl" / "js" / "code.js"
@@ -19,19 +20,20 @@ def _src(path: Path) -> str:
 
 
 def test_ctrl_hotkey_dictates_into_focused_surface():
-    src = _src(_VOICE_JS)
-    ctrl_idx = src.index("if (event.ctrlKey && isConfiguredVoiceHotkey(event)")
-    typable_idx = src.index("if (keyTargetIsTypable(event.target)) return;")
+    core = _src(_VOICE_CORE_JS)
+    voice = _src(_VOICE_JS)
+    ctrl_idx = core.index("if (event.ctrlKey && isConfiguredVoiceHotkey(event)")
+    typable_idx = core.index("if (options.keyTargetIsTypable(event.target)) return;")
     # the combo branch must run BEFORE the typable lockout
     assert ctrl_idx < typable_idx
-    assert "function resolveDictationTarget(target)" in src
-    assert "function deliverDictation(target, transcript)" in src
+    assert "function resolveHudDictationTarget(target)" in voice
+    assert "export function deliverDictation(target, transcript" in core
     # raw transcript takes priority over command matching
-    capture_idx = src.index("if (state.captureTarget) {")
-    command_idx = src.index("const voiceCommand = matchVoiceCommand(transcript);")
+    capture_idx = core.index("if (state.captureTarget) {")
+    command_idx = core.index("const voiceCommand = options.matchCommand(transcript);")
     assert capture_idx < command_idx
     # plain-hotkey paths clear a stale target
-    assert src.count("state.captureTarget = null;") >= 3
+    assert core.count("state.captureTarget = null;") >= 3
 
 
 def test_surface_seams_exist_and_are_safe():
@@ -55,9 +57,10 @@ def test_waveform_vu_dynamics():
 
 def test_tap_silence_uses_local_analyser_first():
     voice = _src(_VOICE_JS)
+    core = _src(_VOICE_CORE_JS)
     assert "getMicLevel" in voice
-    assert "VAD_LEVEL_THRESHOLD" in voice
+    assert "VAD_LEVEL_THRESHOLD" in core
     # server probe remains only as fallback
-    assert "probeVadChunk" in voice
+    assert "probeVadChunk" in core
     audio = _src(_AUDIO_JS)
     assert "export function getMicLevel()" in audio
