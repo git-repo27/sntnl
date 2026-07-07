@@ -60,6 +60,10 @@ DEFAULT_SETTINGS = {
     "voice_hotkey_toggle": False,
     "voice_input_device": "",
     "voice_input_device_label": "",
+    # Voice conversation brain: explicit endpoint id, or "" = auto-resolve
+    # the first tunnel-local endpoint (the 4070). Local is primary; cloud
+    # only ever by explicit choice here.
+    "sntnl_converse_endpoint_id": "",
     "search_provider": "searxng",
     # Default fallback chain — when the primary provider fails or
     # rate-limits, we try DuckDuckGo next. Free, no API key required, so

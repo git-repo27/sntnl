@@ -69,7 +69,7 @@ def test_voice_js_consults_command_matcher_before_intent_match():
     src = _src(_VOICE_JS)
     assert "from './voiceCommands.js'" in src
     command_idx = src.index("const voiceCommand = matchVoiceCommand(transcript);")
-    intent_idx = src.index("showResult(transcript, matchIntent(transcript));")
+    intent_idx = src.index("const intentButton = matchIntent(transcript);")
     assert command_idx < intent_idx
     command_block = src[command_idx:intent_idx]
     assert "executeVoiceCommand(voiceCommand);" in command_block
@@ -92,7 +92,7 @@ def test_voice_js_checks_dictation_before_panel_commands_and_intents():
     src = _src(_VOICE_JS)
     dictation_idx = src.index("const dictatedNote = parseDictatedNote(transcript);")
     command_idx = src.index("const voiceCommand = matchVoiceCommand(transcript);")
-    intent_idx = src.index("showResult(transcript, matchIntent(transcript));")
+    intent_idx = src.index("const intentButton = matchIntent(transcript);")
     assert dictation_idx < command_idx < intent_idx
     dictation_block = src[dictation_idx:command_idx]
     assert "const captured = await captureDictatedNote(dictatedNote);" in dictation_block
@@ -306,3 +306,21 @@ def test_terminal_and_theme_public_hooks_exist():
     assert "isOpen: () => isDockOpen()" in term_src
     assert "window.sntnlTheme" in theme_src
     assert "apply: (theme) => {" in theme_src
+
+
+def test_voice_js_converses_with_local_brain_on_unmatched_speech():
+    """Voice conversation (operator 2026-07-07, local-first): speech that is
+    not a dictation, command, or deck intent goes to /api/sntnl/converse and
+    the reply is spoken through the TTS ack path."""
+    src = _src(_VOICE_JS)
+    assert "const CONVERSE_URL = '/api/sntnl/converse';" in src
+    assert "async function converse(text)" in src
+    # precedence: dictation → commands → deck intents → converse
+    intent_idx = src.index("const intentButton = matchIntent(transcript);")
+    converse_idx = src.index("converse(transcript);")
+    assert intent_idx < converse_idx
+    assert "fetch(CONVERSE_URL" in src
+    assert "speakAck(reply);" in src
+    assert "'NO LOCAL MODEL'" in src
+    assert "function showConverseReply(reply)" in src
+    assert ".innerHTML" not in src

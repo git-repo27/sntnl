@@ -15,6 +15,8 @@ const VAD_PROBE_URL = '/api/stt/vad-probe';
 const TTS_STATS_URL = '/api/tts/stats';
 const TTS_SYNTH_URL = '/api/tts/synthesize';
 const NOTE_CAPTURE_URL = '/api/notes';
+const CONVERSE_URL = '/api/sntnl/converse';
+const CONVERSE_RESET_MS = 9000;
 const DICTATION_TRIGGERS = ['note', 'capture', 'remember'];
 const NOTE_TITLE_MAX_CHARS = 60;
 const MIN_CAPTURE_MS = 300;
@@ -711,7 +713,65 @@ async function handleTranscriptionPayload(payload, transcribeStartedAt, latencyM
     return;
   }
   setVoiceStatusWithLatency('HEARD', latencyMs, payload.engine);
-  showResult(transcript, matchIntent(transcript));
+  const intentButton = matchIntent(transcript);
+  if (intentButton) {
+    showResult(transcript, intentButton);
+    return;
+  }
+  // No command, no dictation, no intent: talk to him. Unmatched speech goes
+  // to the LOCAL model (operator 2026-07-07) and the reply is spoken.
+  showResult(transcript, null);
+  converse(transcript);
+}
+
+async function converse(text) {
+  setCoreState('thinking');
+  setVoiceStatus('THINKING');
+  try {
+    const response = await fetch(CONVERSE_URL, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text })
+    });
+    if (!response.ok) {
+      setVoiceStatus(response.status === 503 ? 'NO LOCAL MODEL' : 'BRAIN ERROR');
+      resetSoon();
+      return;
+    }
+    const payload = await response.json();
+    const reply = String(payload.text || '').trim();
+    if (!reply) {
+      setVoiceStatus('NO REPLY');
+      resetSoon();
+      return;
+    }
+    flashCoreExecuting();
+    showConverseReply(reply);
+    speakAck(reply);
+    setVoiceStatus('SPOKE');
+  } catch (_) {
+    setVoiceStatus('BRAIN ERROR');
+    resetSoon();
+  } finally {
+    if (!state.coreFlashTimer) setCoreState('idle');
+  }
+}
+
+function showConverseReply(reply) {
+  if (!refs.result || !refs.resultText || !refs.resultAction) return;
+  clearResetTimer();
+  refs.resultText.textContent = reply;
+  state.matchedButton = null;
+  refs.resultAction.textContent = '';
+  refs.resultAction.hidden = true;
+  refs.resultAction.disabled = true;
+  refs.result.hidden = false;
+  // Replies linger longer than command echoes — they carry content.
+  state.resetTimer = window.setTimeout(() => {
+    hideResult();
+    setVoiceStatus(state.available ? 'READY' : 'OFFLINE');
+  }, CONVERSE_RESET_MS);
 }
 
 async function onRecorderStop() {

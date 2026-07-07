@@ -620,6 +620,80 @@ def setup_sntnl_hud_routes(task_scheduler=None) -> APIRouter:
         note_id = publish_brief(user, content)
         return {"status": "ok", "note_id": note_id, "title": content.splitlines()[0]}
 
+    @router.post("/api/sntnl/converse")
+    async def sntnl_converse(request: Request):
+        """Voice conversation: unmatched speech → LOCAL model (operator
+        2026-07-07: local is primary) → one short spoken-style reply.
+
+        Endpoint resolution: sntnl_converse_endpoint_id setting if set,
+        otherwise the first enabled endpoint in the reserved tunnel-local
+        range (127.0.0.1:170xx — the 4070). No silent cloud fallback: cloud
+        is an explicit choice via the setting, never a default.
+        """
+        user = require_user(request)
+        body = await request.json()
+        text = str(body.get("text", "")).strip()[:2000]
+        if not text:
+            raise HTTPException(400, "Empty text")
+
+        from routes.research.research_routes import (
+            _owned_enabled_endpoint,
+            _resolve_endpoint_runtime,
+        )
+        from src.database import ModelEndpoint
+        from src.auth_helpers import owner_filter
+        from src.settings import load_settings as _load_app_settings
+
+        endpoint_id = (_load_app_settings().get("sntnl_converse_endpoint_id") or "").strip()
+        db = SessionLocal()
+        try:
+            ep = _owned_enabled_endpoint(db, user, endpoint_id) if endpoint_id else None
+            if ep is None:
+                rows = owner_filter(
+                    db.query(ModelEndpoint).filter(ModelEndpoint.is_enabled == True),  # noqa: E712
+                    ModelEndpoint,
+                    user,
+                ).all()
+                ep = next(
+                    (row for row in rows if "127.0.0.1:170" in (row.base_url or "")),
+                    None,
+                )
+            if ep is None:
+                raise HTTPException(503, "No local model endpoint configured")
+            resolved = _resolve_endpoint_runtime(ep, owner=user)
+        finally:
+            db.close()
+        if not resolved:
+            raise HTTPException(503, "Model endpoint could not be resolved")
+        chat_url, model, headers = resolved
+
+        from src.llm_core import llm_call_async
+
+        system = (
+            "You are S.N.T.N.L, a calm and precise voice assistant in the "
+            "operator's heads-up display. Your replies are spoken aloud: "
+            "answer in one or two short sentences, plain words, no markdown, "
+            "no lists, no preamble."
+        )
+        try:
+            reply = await llm_call_async(
+                chat_url,
+                model,
+                [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": text},
+                ],
+                max_tokens=160,
+                timeout=45,
+            )
+        except Exception as exc:
+            logger.warning("Converse LLM call failed: %s", exc)
+            raise HTTPException(502, "Model call failed")
+        reply = (reply or "").strip()
+        if not reply:
+            raise HTTPException(502, "Model returned nothing")
+        return {"text": reply, "model": model}
+
     @router.post("/api/sntnl/brain/reindex")
     async def sntnl_brain_reindex(request: Request):
         """Admin: incremental vault reindex over sntnl_brain_vault_roots."""
