@@ -658,7 +658,8 @@ function clearCanvas(canvas) {
 function createCore(canvas) {
   const scene = new Scene();
   const camera = new PerspectiveCamera(45, 1, 0.1, 50);
-  camera.position.z = 2.6;
+  // 2.6 → 2.89: avatar ~10% smaller so the outer web clears the edge fades.
+  camera.position.z = 2.89;
 
   const rect = canvas.getBoundingClientRect();
   const width = Math.max(2, Math.floor(rect.width || 640));
