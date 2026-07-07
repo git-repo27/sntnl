@@ -145,9 +145,12 @@ vec3 displace(vec3 pos, float seed, vec4 w) {
   float interiorness = 1.0 - smoothstep(0.80, 0.92, length(pos));
 
   // The liquid slosh: coherent, unhurried, a little faster while thinking;
-  // speech energy stirs it harder. Liquid inside, crystal outside.
+  // speech energy stirs it harder. FULLY decoupled (operator 2026-07-06):
+  // the shell lattice carries NO liquid motion at all — it wobbled on exit
+  // when the audio stir released — while the interior keeps the whole
+  // ocean. Both share the object rotation, so they turn together.
   float stir = 0.10 * (0.85 + 0.5 * w.z + 0.6 * uAudio + 0.4 * uAudioMid);
-  displaced += liquidFlow(pos, timeScale) * stir * mix(0.45, 1.6, interiorness);
+  displaced += liquidFlow(pos, timeScale) * stir * (1.6 * interiorness);
   // The wave: interior material surges along a wandering direction and
   // crashes against the shell — bounded (pure sinusoids), so nothing winds.
   displaced += sloshDirection() * sloshSurge(pos) * 0.12 * interiorness;
@@ -159,7 +162,7 @@ vec3 displace(vec3 pos, float seed, vec4 w) {
   float shear = (0.55 + 0.9 * uAudio)
     * sin(uTime * 0.22 + length(pos) * 2.0)
     * (1.0 - abs(dir.y))
-    * mix(0.15, 1.0, interiorness);
+    * interiorness;
   float cs = cos(shear);
   float sn = sin(shear);
   displaced = vec3(
