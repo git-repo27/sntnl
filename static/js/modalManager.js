@@ -277,7 +277,7 @@ function _renderDock() {
   // currently restored (not in allIds). That way re-minimizing a chip lands
   // back in its original slot instead of being pushed to the right edge.
   // Ids only fall out of _dockOrder once the modal is fully closed
-  // (close() → _state.delete()).
+  // (close() → unregister()).
   _dockOrder = _dockOrder.filter(id => _state.has(id));
   for (const id of allIds) {
     if (!_dockOrder.includes(id)) _dockOrder.push(id);
@@ -1148,19 +1148,23 @@ export function register(id, { restoreFn, closeFn, railBtnId, sidebarBtnId, labe
   const btnIds = [];
   if (railBtnId) btnIds.push(...(Array.isArray(railBtnId) ? railBtnId : [railBtnId]));
   if (sidebarBtnId) btnIds.push(...(Array.isArray(sidebarBtnId) ? sidebarBtnId : [sidebarBtnId]));
-  _state.set(id, {
+  const registration = {
     restoreFn: restoreFn || (() => {}),
     closeFn:   closeFn   || (() => {}),
     btnIds,
     isMinimized: false,
     restoreMinHeight: '',
-  });
+    modalElement: null,
+    autoStackObs: null,
+  };
+  _state.set(id, registration);
   // Auto-stack: whichever modal becomes visible last sits on top of any
   // already-open modals. The various tool open() functions (gallery,
   // memory/brain, tasks, etc.) all just toggle `.hidden` or `display` —
   // observe both and bump the z-index on the visible→hidden→visible
   // transition. Idempotent on re-register.
   const _modalEl = document.getElementById(id);
+  if (_modalEl) registration.modalElement = _modalEl;
   if (_modalEl && !_modalEl._mmAutoStackObs) {
     const _isVisible = () => !_modalEl.classList.contains('hidden')
         && getComputedStyle(_modalEl).display !== 'none';
@@ -1176,6 +1180,7 @@ export function register(id, { restoreFn, closeFn, railBtnId, sidebarBtnId, labe
     });
     obs.observe(_modalEl, { attributes: true, attributeFilter: ['class', 'style'] });
     _modalEl._mmAutoStackObs = obs;
+    registration.autoStackObs = obs;
     // If it's already visible at register time (e.g. modal opened before
     // register completes), bump it once now too.
     if (_modalEl._mmAutoStackLast) {
@@ -1183,6 +1188,8 @@ export function register(id, { restoreFn, closeFn, railBtnId, sidebarBtnId, labe
       _applyRememberedDock(id);
       _emitModalOpened(id, _modalEl);
     }
+  } else if (_modalEl?._mmAutoStackObs) {
+    registration.autoStackObs = _modalEl._mmAutoStackObs;
   }
   // Allow callers to supply their own chip label/icon (path d="..." or
   // full <svg>...</svg>) so ephemeral things like FX popups can dock
@@ -1204,6 +1211,17 @@ export function register(id, { restoreFn, closeFn, railBtnId, sidebarBtnId, labe
 export function unregister(id) {
   const s = _state.get(id);
   if (s) _setBadge(s.btnIds, false);
+  // Keep observer/element references in registration state because closeFn
+  // may remove the element before this cleanup primitive runs.
+  const modal = s?.modalElement || document.getElementById(id);
+  const autoStackObs = s?.autoStackObs || modal?._mmAutoStackObs;
+  if (autoStackObs) {
+    try { autoStackObs.disconnect(); } catch (_) {}
+  }
+  if (modal) {
+    delete modal._mmAutoStackObs;
+    delete modal._mmAutoStackLast;
+  }
   _state.delete(id);
   _chipPositions.delete(id);
   // Drop any per-popup _LABELS entry created at register-time.
@@ -1298,7 +1316,7 @@ export function toggle(id) {
   const s = _state.get(id);
   if (!s) return false;
   const modal = document.getElementById(id);
-  if (!modal) { _state.delete(id); return false; }
+  if (!modal) { unregister(id); return false; }
   if (s.isMinimized) return restore(id);
   return false;
 }
@@ -1342,11 +1360,7 @@ export function close(id) {
       content.style.opacity = '';
     }
   }
-  _setBadge(s.btnIds, false);
-  _state.delete(id);
-  _chipPositions.delete(id);
-  _saveDockState();
-  _renderDock();
+  unregister(id);
 }
 
 /** Inject a minimize (`_`) button next to the close button in a modal.

@@ -2,27 +2,151 @@
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import re
-import urllib.request
+import ssl
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
+
+import httpcore
+import httpx
 
 try:  # Optional only; tests and runtime must work without it.
     import feedparser  # type: ignore
 except ImportError:  # pragma: no cover - depends on local venv contents
     feedparser = None
 
-from .security import sanitize_log, validate_url
+from .security import resolve_public_ips, sanitize_log, validate_url
 from .store import article_id
 
 logger = logging.getLogger(__name__)
 
 FEED_TIMEOUT = 15
+FEED_MAX_BYTES = 2_000_000
+MAX_FEED_REDIRECTS = 5
 USER_AGENT = "sntnl-briefing/1.0"
+_REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
+
+
+class _PinnedBackend(httpcore.NetworkBackend):
+    """Route TCP connections to one SSRF-approved address.
+
+    The original request URL remains unchanged, so httpcore still derives the
+    Host header and TLS server name from the feed hostname. Only the socket
+    destination is replaced with the already-validated address.
+    """
+
+    def __init__(self, ip: ipaddress.IPv4Address | ipaddress.IPv6Address):
+        self._ip = str(ip)
+        self._real = httpcore.SyncBackend()
+
+    def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options=None,
+    ):
+        return self._real.connect_tcp(
+            self._ip, port, timeout, local_address, socket_options
+        )
+
+    def connect_unix_socket(self, path, timeout=None, socket_options=None):
+        return self._real.connect_unix_socket(path, timeout, socket_options)
+
+    def sleep(self, seconds: float) -> None:
+        return self._real.sleep(seconds)
+
+
+_HTTPCORE_TO_HTTPX_EXC = {
+    httpcore.ConnectError: httpx.ConnectError,
+    httpcore.ConnectTimeout: httpx.ConnectTimeout,
+    httpcore.LocalProtocolError: httpx.LocalProtocolError,
+    httpcore.NetworkError: httpx.NetworkError,
+    httpcore.PoolTimeout: httpx.PoolTimeout,
+    httpcore.ProtocolError: httpx.ProtocolError,
+    httpcore.ProxyError: httpx.ProxyError,
+    httpcore.ReadError: httpx.ReadError,
+    httpcore.ReadTimeout: httpx.ReadTimeout,
+    httpcore.RemoteProtocolError: httpx.RemoteProtocolError,
+    httpcore.TimeoutException: httpx.TimeoutException,
+    httpcore.UnsupportedProtocol: httpx.UnsupportedProtocol,
+    httpcore.WriteError: httpx.WriteError,
+    httpcore.WriteTimeout: httpx.WriteTimeout,
+}
+
+
+class _PinnedTransport(httpx.BaseTransport):
+    """HTTP/1.1 transport whose TCP backend is pinned to a validated IP."""
+
+    def __init__(
+        self,
+        ip: ipaddress.IPv4Address | ipaddress.IPv6Address,
+        *,
+        max_bytes: int = FEED_MAX_BYTES,
+    ):
+        self._max_bytes = max_bytes
+        self._pool = httpcore.ConnectionPool(
+            ssl_context=ssl.create_default_context(),
+            http1=True,
+            http2=False,
+            network_backend=_PinnedBackend(ip),
+        )
+
+    def __enter__(self):
+        self._pool.__enter__()
+        return self
+
+    def __exit__(self, exc_type=None, exc_value=None, traceback=None) -> None:
+        self._pool.__exit__(exc_type, exc_value, traceback)
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        core_request = httpcore.Request(
+            method=request.method,
+            url=httpcore.URL(
+                scheme=request.url.raw_scheme,
+                host=request.url.raw_host,
+                port=request.url.port,
+                target=request.url.raw_path,
+            ),
+            headers=request.headers.raw,
+            content=request.stream,
+            extensions=request.extensions,
+        )
+        try:
+            core_response = self._pool.handle_request(core_request)
+            try:
+                chunks: list[bytes] = []
+                remaining = self._max_bytes
+                if core_response.status not in _REDIRECT_STATUSES:
+                    for chunk in core_response.iter_stream():
+                        if remaining <= 0:
+                            break
+                        chunks.append(chunk[:remaining])
+                        remaining -= len(chunks[-1])
+                content = b"".join(chunks)
+            finally:
+                core_response.close()
+        except Exception as exc:
+            mapped = _HTTPCORE_TO_HTTPX_EXC.get(type(exc))
+            if mapped is not None:
+                raise mapped(str(exc)) from exc
+            raise
+
+        return httpx.Response(
+            status_code=core_response.status,
+            headers=core_response.headers,
+            content=content,
+            extensions=core_response.extensions,
+        )
+
+    def close(self) -> None:
+        self._pool.close()
 
 
 def _strip_html(text: object, *, limit: int = 4000) -> str:
@@ -51,14 +175,44 @@ def _parse_date(value: object) -> datetime | None:
         return None
 
 
-def _fetch_bytes(url: str, *, timeout: int = FEED_TIMEOUT) -> bytes:
-    req = urllib.request.Request(
-        url,
-        headers={"User-Agent": USER_AGENT, "Connection": "close"},
-        method="GET",
-    )
-    with urllib.request.urlopen(req, timeout=timeout) as response:  # noqa: S310 - URL prevalidated.
-        return response.read(2_000_000)
+def _fetch_bytes(
+    url: str,
+    *,
+    timeout: int = FEED_TIMEOUT,
+    max_redirects: int = MAX_FEED_REDIRECTS,
+) -> bytes:
+    """Fetch a feed with DNS pinning and validation at every redirect hop."""
+
+    current = url
+    for hop in range(max_redirects + 1):
+        pinned_ips = resolve_public_ips(
+            current,
+            context=f"feed hop {hop + 1}",
+            require_https=True,
+        )
+        with httpx.Client(
+            headers={
+                "User-Agent": USER_AGENT,
+                "Connection": "close",
+                "Accept-Encoding": "identity",
+            },
+            timeout=timeout,
+            follow_redirects=False,
+            transport=_PinnedTransport(pinned_ips[0]),
+        ) as client:
+            response = client.get(current)
+
+        if response.status_code in _REDIRECT_STATUSES:
+            location = response.headers.get("location")
+            if not location:
+                raise ValueError("Feed redirect did not include a Location header")
+            current = urljoin(str(response.url), location)
+            continue
+
+        response.raise_for_status()
+        return response.content
+
+    raise ValueError("Too many feed redirects")
 
 
 def _local_name(tag: str) -> str:

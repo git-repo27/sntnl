@@ -23,9 +23,10 @@ def _route(router, name):
 
 
 @pytest.fixture
-def rename_endpoint(monkeypatch):
+def rename_endpoint(monkeypatch, tmp_path):
     import routes.auth_routes as ar
     import core.database as cdb
+    from services.market import watchlist
 
     # Neutralize the DB owner-rename loop (no real DB needed for this test).
     monkeypatch.setattr(cdb, "SessionLocal", lambda: MagicMock())
@@ -35,6 +36,8 @@ def rename_endpoint(monkeypatch):
     pr._load = lambda: {}
     pr._save = lambda d: None
     monkeypatch.setitem(sys.modules, "routes.prefs_routes", pr)
+    monkeypatch.setattr(watchlist, "WATCHLIST_FILE", tmp_path / "watchlist.json")
+    monkeypatch.setattr(watchlist, "AUTH_FILE", tmp_path / "auth.json")
 
     am = MagicMock()
     am.is_admin.return_value = True

@@ -6,8 +6,9 @@ import html
 import ipaddress
 import logging
 import re
+import socket
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +47,42 @@ def sanitize_log(value: object) -> str:
     return re.sub(r"[\r\n\x1b\x00-\x08\x0b\x0c\x0e-\x1f]", " ", str(value))[:200]
 
 
+def _is_non_public_address(
+    address: ipaddress.IPv4Address | ipaddress.IPv6Address,
+) -> bool:
+    """Return whether *address* is unsafe as an outbound HTTP target."""
+
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
+    # ``is_global`` rejects easy-to-miss non-public ranges such as
+    # documentation and carrier-grade NAT space. The stdlib reports multicast
+    # addresses as global, so exclude those explicitly as well.
+    return not address.is_global or address.is_multicast or address.is_unspecified
+
+
+def _resolve_hostname_ips(
+    hostname: str,
+) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
+    """Resolve every A/AAAA answer for *hostname*, failing closed on errors."""
+
+    try:
+        infos = socket.getaddrinfo(hostname, None)
+    except Exception:
+        return []
+
+    addresses: list[ipaddress.IPv4Address | ipaddress.IPv6Address] = []
+    seen: set[ipaddress.IPv4Address | ipaddress.IPv6Address] = set()
+    for info in infos:
+        try:
+            address = ipaddress.ip_address(info[4][0])
+        except (IndexError, ValueError):
+            continue
+        if address not in seen:
+            seen.add(address)
+            addresses.append(address)
+    return addresses
+
+
 def validate_url(url: str, *, context: str = "URL", require_https: bool = False) -> bool:
     """V-02/V-03/V-08: reject SSRF-prone URLs before any fetch."""
 
@@ -81,9 +118,9 @@ def validate_url(url: str, *, context: str = "URL", require_https: bool = False)
 
     try:
         ip = ipaddress.ip_address(hostname)
-        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
+        if _is_non_public_address(ip):
             logger.warning(
-                "[SECURITY] Blocked %s - private/reserved IP: %s",
+                "[SECURITY] Blocked %s - non-public IP: %s",
                 sanitize_log(context),
                 sanitize_log(hostname),
             )
@@ -102,6 +139,51 @@ def validate_url(url: str, *, context: str = "URL", require_https: bool = False)
     return True
 
 
+def resolve_public_ips(
+    url: str,
+    *,
+    context: str = "URL",
+    require_https: bool = False,
+) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
+    """Resolve and validate all addresses used for one outbound URL hop.
+
+    Callers must connect to one of the returned addresses without resolving the
+    hostname again. Rejecting the complete answer set prevents a public name
+    with one private A/AAAA answer from becoming an SSRF route.
+    """
+
+    if not validate_url(url, context=context, require_https=require_https):
+        raise ValueError(f"Blocked non-public {context}")
+
+    hostname = (urlparse(url).hostname or "").strip()
+    try:
+        literal = ipaddress.ip_address(hostname)
+    except ValueError:
+        literal = None
+
+    if literal is not None:
+        if _is_non_public_address(literal):
+            raise ValueError(f"Blocked non-public {context}")
+        return [literal]
+
+    addresses = _resolve_hostname_ips(hostname)
+    if not addresses:
+        logger.warning(
+            "[SECURITY] Blocked %s - hostname did not resolve: %s",
+            sanitize_log(context),
+            sanitize_log(hostname),
+        )
+        raise ValueError(f"Blocked unresolvable {context}")
+    if any(_is_non_public_address(address) for address in addresses):
+        logger.warning(
+            "[SECURITY] Blocked %s - hostname resolved to a non-public address: %s",
+            sanitize_log(context),
+            sanitize_log(hostname),
+        )
+        raise ValueError(f"Blocked non-public {context}")
+    return addresses
+
+
 def escape_md(text: object) -> str:
     """V-07: escape Markdown metacharacters in untrusted content."""
 
@@ -115,10 +197,13 @@ def sanitize_url_for_md(url: str) -> str:
 
     if not url:
         return "#"
-    parsed = urlparse(str(url))
+    value = str(url)
+    parsed = urlparse(value)
     if parsed.scheme not in ("http", "https"):
         return "#invalid-url"
-    return re.sub(r"[)\s]", "%29", str(url))
+    # Preserve URI delimiters and existing escapes, while encoding whitespace
+    # and the closing parenthesis that would terminate a Markdown destination.
+    return quote(value, safe="/:?#[]@!$&'(*+,;=%")
 
 
 def sanitize_frontmatter_value(value: object) -> str:

@@ -39,13 +39,19 @@ async def test_watchlist_routes_get_and_put_shapes(monkeypatch):
     get_watch = _find_route("GET", "/watchlist")
     put_watch = _find_route("PUT", "/watchlist")
 
-    monkeypatch.setattr(routes, "get_watchlist", lambda: ["SPY", "QQQ"])
+    seen = []
+
+    def fake_get_watchlist(owner):
+        seen.append(("get", owner))
+        return ["SPY", "QQQ"]
+
+    monkeypatch.setattr(routes, "get_watchlist", fake_get_watchlist)
     assert await get_watch(request=_request()) == {"symbols": ["SPY", "QQQ"]}
 
     monkeypatch.setattr(
         routes,
         "set_watchlist",
-        lambda symbols: ["SPY", "QQQ", "KRAKEN:XBTUSD"],
+        lambda symbols, owner: seen.append(("set", owner)) or ["SPY", "QQQ", "KRAKEN:XBTUSD"],
     )
     assert await put_watch(request=_request(), payload={"symbols": ["SPY", "QQQ", "KRAKEN:XBTUSD"]}) == {
         "symbols": ["SPY", "QQQ", "KRAKEN:XBTUSD"],
@@ -54,6 +60,7 @@ async def test_watchlist_routes_get_and_put_shapes(monkeypatch):
     with pytest.raises(HTTPException) as exc:
         await put_watch(request=_request(), payload={"symbols": "not-list"})
     assert exc.value.status_code == 400
+    assert seen == [("get", "alice"), ("set", "alice")]
 
 
 @pytest.mark.asyncio
@@ -71,7 +78,13 @@ async def test_quotes_returns_latest_and_partial_failures(monkeypatch):
             ],
         }
 
-    monkeypatch.setattr(routes, "get_watchlist", lambda: ["SPY", "KRAKEN:XBTUSD"])
+    owners = []
+
+    def fake_get_watchlist(owner):
+        owners.append(owner)
+        return ["SPY", "KRAKEN:XBTUSD"]
+
+    monkeypatch.setattr(routes, "get_watchlist", fake_get_watchlist)
     monkeypatch.setattr(routes, "fetch", fake_fetch)
 
     result = await quotes_route(request=_request())
@@ -79,6 +92,7 @@ async def test_quotes_returns_latest_and_partial_failures(monkeypatch):
     assert result["quotes"][0]["latest"]["c"] == 11.0
     assert result["quotes"][0]["delta_pct"] == 10.0
     assert result["quotes"][1] == {"symbol": "KRAKEN:XBTUSD", "error": "provider down"}
+    assert owners == ["alice"]
 
 
 @pytest.mark.asyncio
@@ -96,7 +110,7 @@ async def test_quotes_symbols_param_overrides_watchlist(monkeypatch):
             ],
         }
 
-    monkeypatch.setattr(routes, "get_watchlist", lambda: ["SHOULDNOTFETCH"])
+    monkeypatch.setattr(routes, "get_watchlist", lambda owner: ["SHOULDNOTFETCH"])
     monkeypatch.setattr(routes, "fetch", fake_fetch)
 
     result = await quotes_route(request=_request(), symbols="spy,QQQ,^VIX,GC=F,BTC-USD")
@@ -115,7 +129,7 @@ async def test_quotes_symbols_param_overrides_watchlist(monkeypatch):
 async def test_quotes_symbols_param_rejects_bad_symbol(monkeypatch):
     quotes_route = _find_route("GET", "/quotes")
 
-    monkeypatch.setattr(routes, "get_watchlist", lambda: ["SPY"])
+    monkeypatch.setattr(routes, "get_watchlist", lambda owner: ["SPY"])
 
     async def fake_fetch(symbol, range_="60d", interval="1d", client=None):
         raise AssertionError("bad symbols must fail before provider fetch")
@@ -133,7 +147,7 @@ async def test_quotes_symbols_param_rejects_more_than_twelve_symbols(monkeypatch
     quotes_route = _find_route("GET", "/quotes")
     symbols = ",".join(f"S{i:02d}" for i in range(13))
 
-    monkeypatch.setattr(routes, "get_watchlist", lambda: ["SPY"])
+    monkeypatch.setattr(routes, "get_watchlist", lambda owner: ["SPY"])
 
     async def fake_fetch(symbol, range_="60d", interval="1d", client=None):
         raise AssertionError("too many symbols must fail before provider fetch")

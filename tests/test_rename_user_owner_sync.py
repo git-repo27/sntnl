@@ -20,6 +20,9 @@ owner column, but three file-backed / in-memory stores are left stale:
 5. data/uploads/uploads.json — each upload row carries an `owner` field and
    owner-prefixed index key; stale metadata denies renamed users their uploads.
 
+6. data/watchlist.json — the ``_users`` mapping uses usernames as keys, so a
+   stale key hides the renamed user's market symbols.
+
 Regression coverage: these bugs are invisible in unit tests that mock the DB
 loop but don't exercise the file/cache patches added to the route.
 """
@@ -40,6 +43,14 @@ def _route(router, name):
         if getattr(getattr(r, "endpoint", None), "__name__", "") == name:
             return r.endpoint
     raise AssertionError(name)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_watchlist_store(monkeypatch, tmp_path):
+    from services.market import watchlist
+
+    monkeypatch.setattr(watchlist, "WATCHLIST_FILE", tmp_path / "watchlist.json")
+    monkeypatch.setattr(watchlist, "AUTH_FILE", tmp_path / "watchlist-auth.json")
 
 
 @pytest.fixture
@@ -140,6 +151,30 @@ def _force_sql_owner_migration_failure(monkeypatch):
         raising=False,
     )
     return db
+
+
+# ---------------------------------------------------------------------------
+# 0. Owner-keyed market watchlist JSON
+# ---------------------------------------------------------------------------
+
+def test_rename_updates_market_watchlist_owner(rename_endpoint):
+    endpoint, _am, tmp_path = rename_endpoint
+    path = tmp_path / "watchlist.json"
+    path.write_text(json.dumps({
+        "_users": {
+            "Alice": ["SPY", "AAPL"],
+            "alice2": ["STALE"],
+            "carol": ["QQQ"],
+        }
+    }), encoding="utf-8")
+
+    asyncio.run(endpoint("alice", SimpleNamespace(username="alice2"), _request(tmp_path)))
+
+    users = json.loads(path.read_text(encoding="utf-8"))["_users"]
+    assert users == {
+        "carol": ["QQQ"],
+        "alice2": ["SPY", "AAPL"],
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -634,12 +669,17 @@ def test_rename_usage_keys_case_insensitive(rename_endpoint):
 
 def test_owner_migration_failure_rolls_back_auth_rename(monkeypatch, tmp_path):
     import routes.auth_routes as ar
+    from services.market import watchlist
 
     db = _force_sql_owner_migration_failure(monkeypatch)
     am = _auth_manager_for_rollback_test(monkeypatch, tmp_path)
     admin_token = am.create_session_trusted("admin")
     alice_token = am.create_session_trusted("alice")
     endpoint = _route(ar.setup_auth_routes(am), "rename_user")
+    watchlist.WATCHLIST_FILE.write_text(
+        json.dumps({"_users": {"alice": ["SPY"]}}),
+        encoding="utf-8",
+    )
 
     with pytest.raises(HTTPException) as exc:
         asyncio.run(
@@ -659,6 +699,9 @@ def test_owner_migration_failure_rolls_back_auth_rename(monkeypatch, tmp_path):
     saved_users = json.loads((tmp_path / "auth.json").read_text(encoding="utf-8"))["users"]
     assert "alice" in saved_users
     assert "alice2" not in saved_users
+    assert json.loads(watchlist.WATCHLIST_FILE.read_text(encoding="utf-8")) == {
+        "_users": {"alice": ["SPY"]}
+    }
 
 
 def test_self_rename_owner_migration_failure_rolls_back_auth_session(monkeypatch, tmp_path):

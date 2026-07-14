@@ -124,7 +124,13 @@ async def test_sntnl_read_scope_allows_exact_tui_read_routes(monkeypatch):
     sntnl_intents = _route_endpoint(hud_router, "GET", "/api/sntnl/intents")
     sntnl_brain = _route_endpoint(hud_router, "GET", "/api/sntnl/brain/search")
 
-    monkeypatch.setattr(market_routes, "get_watchlist", lambda: ["SPY"])
+    market_owners = []
+
+    def _watchlist(owner):
+        market_owners.append(owner)
+        return ["SPY"]
+
+    monkeypatch.setattr(market_routes, "get_watchlist", _watchlist)
 
     async def _fetch(symbol, range_, interval):
         return {"symbol": symbol, "bars": [{"c": 100.0}, {"c": 101.0}]}
@@ -166,6 +172,7 @@ async def test_sntnl_read_scope_allows_exact_tui_read_routes(monkeypatch):
             }
         ]
     }
+    assert market_owners == ["alice"]
     assert await _call(stt_stats, request=request) == {"service": "stt"}
     assert await _call(tts_stats, request=request) == {"service": "tts"}
 
@@ -186,7 +193,7 @@ async def test_sntnl_read_routes_reject_api_token_without_scope(monkeypatch):
     monkeypatch.setattr(hud_routes, "_state_snapshot", lambda user: {"user": user})
     monkeypatch.setattr(hud_routes, "serialize_intents", lambda _session, user: [])
     monkeypatch.setattr(hud_routes, "_brain_search", lambda user, q: [])
-    monkeypatch.setattr(market_routes, "get_watchlist", lambda: [])
+    monkeypatch.setattr(market_routes, "get_watchlist", lambda owner: [])
 
     handlers = [
         (lambda request: _route_endpoint(monitoring_routes.setup_monitoring_routes(), "GET", "/api/monitoring/snapshot")(request=request), {}),

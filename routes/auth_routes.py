@@ -399,6 +399,17 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         except Exception as e:
             logger.warning("Failed to rename user prefs %s -> %s: %s", old_username, new_username, e)
 
+        # Market watchlists use the same JSON-backed owner-key pattern as
+        # prefs, so they are outside the SQL owner migration above. Keep this
+        # after the critical DB step: if SQL migration fails, auth is rolled
+        # back before any file-backed ownership keys are changed.
+        try:
+            from services.market.watchlist import rename_watchlist_owner
+
+            rename_watchlist_owner(old_username, new_username)
+        except Exception as e:
+            logger.warning("Failed to rename market watchlist %s -> %s: %s", old_username, new_username, e)
+
         # In-flight deep-research tasks live in the process-local
         # ResearchHandler registry. They are not covered by the persisted JSON
         # migration above, but the research routes filter and cancel by this

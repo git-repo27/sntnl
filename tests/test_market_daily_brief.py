@@ -46,9 +46,16 @@ def test_build_daily_brief_survives_provider_failures(monkeypatch):
         raise RuntimeError("offline")
 
     monkeypatch.setattr("services.market.providers.fetch", _boom)
-    monkeypatch.setattr("services.market.watchlist.get_watchlist", lambda: ["SPY"])
+    owners = []
 
-    text = asyncio.run(daily_brief.build_daily_brief())
+    def _watchlist(owner):
+        owners.append(owner)
+        return ["SPY"]
+
+    monkeypatch.setattr("services.market.watchlist.get_watchlist", _watchlist)
+
+    text = asyncio.run(daily_brief.build_daily_brief("alice"))
 
     assert "No watchlist data reachable" in text
     assert "SPY" in text  # listed as unreachable
+    assert owners == ["alice"]

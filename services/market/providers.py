@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import re
 import time
+from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterable, Optional
 
@@ -37,6 +38,14 @@ KRAKEN_BASE_URL = "https://api.kraken.com/0/public/OHLC"
 # 60s for intraday bars, 15m otherwise.
 INTRADAY_CACHE_SECONDS = 60.0
 _DAILY_CACHE_SECONDS = 900.0
+# Hard bound for distinct provider/query payloads retained in memory. Expired
+# entries are pruned first; when all entries are live, least-recently-used
+# payloads are evicted to stay within this cap.
+MARKET_CACHE_MAX_ENTRIES = 256
+# Single-flight uses transient hash stripes rather than retaining one lock per
+# arbitrary cache key. This bounds lock state even when more than the cache cap
+# of unique requests are in flight simultaneously. Same-key requests always
+# select the same stripe and therefore still coalesce through the cache check.
 
 _CLIENT_TIMEOUT = httpx.Timeout(timeout=10.0, connect=5.0, read=10.0, write=10.0)
 
@@ -64,10 +73,18 @@ class _CachedPayload:
     expires_at: float
 
 
+@dataclass
+class _FetchLockState:
+    lock: asyncio.Lock
+    users: int = 0
+
+
 # Cache: (provider, symbol, range, interval) -> payload+expiry.
-_MARKET_CACHE: Dict[tuple[str, str, str, str], _CachedPayload] = {}
-# Per-key lock for single-flight duplicate suppression.
-_FETCH_LOCKS: Dict[tuple[str, str, str, str], asyncio.Lock] = {}
+_MARKET_CACHE: OrderedDict[tuple[str, str, str, str], _CachedPayload] = OrderedDict()
+# Hash-striped locks exist only while callers are using/waiting on a stripe.
+# Reference counts make removal race-free: a stripe is dropped after its final
+# participant leaves, including when a provider fetch fails or is cancelled.
+_FETCH_LOCKS: Dict[int, _FetchLockState] = {}
 
 
 def resolve(symbol: str) -> str:
@@ -142,6 +159,68 @@ def _cache_ttl_for_interval_minutes(interval_minutes: int) -> float:
     if interval_minutes <= 0:
         raise MarketDataError("Invalid interval")
     return INTRADAY_CACHE_SECONDS if interval_minutes < 1440 else _DAILY_CACHE_SECONDS
+
+
+def _prune_market_cache(now: Optional[float] = None) -> None:
+    """Remove expired payloads, then enforce the documented LRU size cap."""
+    if now is None:
+        now = time.monotonic()
+
+    for key, cached in list(_MARKET_CACHE.items()):
+        if cached.expires_at <= now:
+            _MARKET_CACHE.pop(key, None)
+
+    cap = max(0, int(MARKET_CACHE_MAX_ENTRIES))
+    while len(_MARKET_CACHE) > cap:
+        _MARKET_CACHE.popitem(last=False)
+
+
+def _get_cached_payload(
+    key: tuple[str, str, str, str],
+    *,
+    now: float,
+) -> Optional[Dict[str, Any]]:
+    _prune_market_cache(now)
+    cached = _MARKET_CACHE.get(key)
+    if cached is None:
+        return None
+    _MARKET_CACHE.move_to_end(key)
+    return cached.data
+
+
+def _store_cached_payload(
+    key: tuple[str, str, str, str],
+    data: Dict[str, Any],
+    *,
+    expires_at: float,
+) -> None:
+    if MARKET_CACHE_MAX_ENTRIES <= 0:
+        _MARKET_CACHE.clear()
+        return
+    _MARKET_CACHE[key] = _CachedPayload(data=data, expires_at=expires_at)
+    _MARKET_CACHE.move_to_end(key)
+    _prune_market_cache()
+
+
+def _fetch_lock_stripe(key: tuple[str, str, str, str]) -> int:
+    stripe_count = max(1, int(MARKET_CACHE_MAX_ENTRIES))
+    return hash(key) % stripe_count
+
+
+def _join_fetch_lock(key: tuple[str, str, str, str]) -> tuple[int, _FetchLockState]:
+    stripe = _fetch_lock_stripe(key)
+    state = _FETCH_LOCKS.get(stripe)
+    if state is None:
+        state = _FetchLockState(lock=asyncio.Lock())
+        _FETCH_LOCKS[stripe] = state
+    state.users += 1
+    return stripe, state
+
+
+def _leave_fetch_lock(stripe: int, state: _FetchLockState) -> None:
+    state.users -= 1
+    if state.users == 0 and _FETCH_LOCKS.get(stripe) is state:
+        _FETCH_LOCKS.pop(stripe, None)
 
 
 def _to_payload(
@@ -293,22 +372,30 @@ async def _coalesce_cached_or_fetch(
     fetcher: Callable[[], Any],
 ) -> Any:
     now = time.monotonic()
-    cached = _MARKET_CACHE.get(key)
-    if cached is not None and cached.expires_at > now:
-        return cached.data
+    cached = _get_cached_payload(key, now=now)
+    if cached is not None:
+        return cached
 
-    lock = _FETCH_LOCKS.setdefault(key, asyncio.Lock())
-    async with lock:
-        now = time.monotonic()
-        cached = _MARKET_CACHE.get(key)
-        if cached is not None and cached.expires_at > now:
-            return cached.data
+    lock_stripe, lock_state = _join_fetch_lock(key)
+    try:
+        async with lock_state.lock:
+            now = time.monotonic()
+            cached = _get_cached_payload(key, now=now)
+            if cached is not None:
+                return cached
 
-        data = await fetcher()
-        if not isinstance(data, dict):
-            raise MarketDataError("Market provider returned an invalid payload")
-        _MARKET_CACHE[key] = _CachedPayload(expires_at=now + ttl_seconds, data=data)
-        return data
+            data = await fetcher()
+            if not isinstance(data, dict):
+                raise MarketDataError("Market provider returned an invalid payload")
+            completed_at = time.monotonic()
+            _store_cached_payload(
+                key,
+                data,
+                expires_at=completed_at + ttl_seconds,
+            )
+            return data
+    finally:
+        _leave_fetch_lock(lock_stripe, lock_state)
 
 
 def _extract_kraken_pair(symbol: str) -> str:

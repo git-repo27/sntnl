@@ -25,7 +25,7 @@ const TOP_FULL_STRIP_PX = 8;      // top strip → maximize
 
 let _ghost = null;
 let _activeZone = null;
-let _tracking = null; // { content, startRect }
+let _tracking = null; // { content, startX, startY, pointerId, captureTarget, willUnsnap }
 
 function _isDesktop() { return window.innerWidth > 768; }
 
@@ -246,18 +246,25 @@ document.addEventListener('pointerdown', (e) => {
   const content = _findDragTarget(e);
   if (!content) return;
 
-  // If we're already snapped, dragging away should unsnap immediately so the
-  // user can move freely.
-  if (content.dataset._tileZone) {
-    // Defer slightly so pointermove threshold is met before unsnap kicks in
-    _tracking = { content, startX: e.clientX, startY: e.clientY, willUnsnap: true };
-  } else {
-    _tracking = { content, startX: e.clientX, startY: e.clientY, willUnsnap: false };
-  }
+  // Capture the pointer so a release outside the header/window still reaches
+  // the shared finish handler. If already snapped, the first real move will
+  // restore its floating geometry before tracking zones.
+  const captureTarget = e.target.closest('.modal-header');
+  const tracking = {
+    content,
+    startX: e.clientX,
+    startY: e.clientY,
+    pointerId: e.pointerId,
+    captureTarget,
+    willUnsnap: !!content.dataset._tileZone,
+  };
+  _tracking = tracking;
+  try { captureTarget?.setPointerCapture(e.pointerId); } catch (_) {}
 });
 
 document.addEventListener('pointermove', (e) => {
   if (!_tracking) return;
+  if (e.pointerId !== _tracking.pointerId) return;
   if (!_isDesktop()) return;
   const dx = e.clientX - _tracking.startX;
   const dy = e.clientY - _tracking.startY;
@@ -280,16 +287,31 @@ document.addEventListener('pointermove', (e) => {
   }
 });
 
-document.addEventListener('pointerup', () => {
+function _finishTracking(e) {
   if (!_tracking) return;
+  if (e?.pointerId != null && e.pointerId !== _tracking.pointerId) return;
   const t = _tracking;
   _tracking = null;
-  _hideGhost();
-  if (_activeZone && _isDesktop()) {
-    _applySnap(t.content, _activeZone.rect, _activeZone.name);
-  }
+  const zone = _activeZone;
   _activeZone = null;
-});
+  _hideGhost();
+  try {
+    if (t.captureTarget?.hasPointerCapture?.(t.pointerId)) {
+      t.captureTarget.releasePointerCapture(t.pointerId);
+    }
+  } catch (_) {}
+  // Only a normal pointerup commits the previewed zone. Cancellation, lost
+  // capture, and focus loss must discard it so a later click cannot snap a
+  // different modal to stale state.
+  if (e?.type === 'pointerup' && zone && _isDesktop()) {
+    _applySnap(t.content, zone.rect, zone.name);
+  }
+}
+
+document.addEventListener('pointerup', _finishTracking, true);
+document.addEventListener('pointercancel', _finishTracking, true);
+document.addEventListener('lostpointercapture', _finishTracking, true);
+window.addEventListener('blur', _finishTracking);
 
 // Re-clamp every currently-snapped window so it keeps filling its zone after
 // the safe-rect changes (viewport resize, sidebar toggle, etc.).

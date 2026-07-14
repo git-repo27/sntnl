@@ -234,6 +234,7 @@ if AUTH_ENABLED:
         "/api/health",
         "/api/version",
         "/login",
+        "/sw.js",
     }
     AUTH_EXEMPT_PREFIXES = ["/static"]
     # Dynamic paths whose own handler proves identity via a path-embedded
@@ -470,6 +471,19 @@ class _RevalidatingStatic(StaticFiles):
 
 
 app.mount("/static", _RevalidatingStatic(directory=STATIC_DIR), name="static")
+
+
+@app.get("/sw.js", include_in_schema=False)
+async def serve_service_worker():
+    """Serve the PWA worker from the origin root so it can control ``/``."""
+    return FileResponse(
+        abs_join(STATIC_DIR, "sw.js"),
+        media_type="application/javascript",
+        headers={
+            "Cache-Control": "no-cache",
+            "Service-Worker-Allowed": "/",
+        },
+    )
 
 # ========= GENERATED IMAGES =========
 @app.get("/api/generated-image/{filename}")

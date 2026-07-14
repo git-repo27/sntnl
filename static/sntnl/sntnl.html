@@ -403,5 +403,10 @@
   <script type="module" src="/static/sntnl/js/voiceSettings.js"></script>
   <script type="module" src="/static/sntnl/js/code.js"></script>
   <script type="module" src="/static/sntnl/js/term.js"></script>
+  <script nonce="{{CSP_NONCE}}">
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
+    }
+  </script>
 </body>
 </html>

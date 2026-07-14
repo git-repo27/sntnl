@@ -47,7 +47,7 @@ async def publish_briefing(
 ) -> dict[str, Any]:
     now = now or datetime.now(timezone.utc)
     title = f"# SNTNL Market Brief - {now.strftime('%Y-%m-%d')}"
-    deterministic = (await build_daily_brief()).strip()
+    deterministic = (await build_daily_brief(user)).strip()
 
     lines = [title, "", deterministic, ""]
     for category, summary in category_summaries.items():

@@ -441,7 +441,8 @@ def test_summarize_prompts_scrub_injection_and_require_reduce_structure():
 async def test_publish_puts_deterministic_section_first_and_escapes_footer(monkeypatch):
     from services.briefing import publish
 
-    async def fake_daily_brief():
+    async def fake_daily_brief(owner):
+        assert owner == "alice"
         return "# MARKET BRIEF · 2026-07-07\n\n- **SPY** 500 · day +1.00%"
 
     published = {}

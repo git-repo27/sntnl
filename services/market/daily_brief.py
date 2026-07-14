@@ -89,14 +89,14 @@ def render_brief(rows: List[Dict[str, Any]], errors: List[str], now: Optional[da
     return "\n".join(lines)
 
 
-async def build_daily_brief() -> str:
-    """Fetch the watchlist and render the brief markdown."""
+async def build_daily_brief(owner: Optional[str] = None) -> str:
+    """Fetch one owner's watchlist and render the brief markdown."""
     from services.market.watchlist import get_watchlist
     from services.market import providers
 
     rows: List[Dict[str, Any]] = []
     errors: List[str] = []
-    for symbol in get_watchlist():
+    for symbol in get_watchlist(owner):
         try:
             payload = await providers.fetch(symbol, range_=BRIEF_RANGE, interval=BRIEF_INTERVAL)
             summary = summarize_bars(symbol, payload.get("bars") or [])

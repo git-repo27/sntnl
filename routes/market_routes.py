@@ -20,9 +20,9 @@ _QUOTE_SYMBOL_RE = re.compile(r"^[A-Za-z0-9.^=:-]{1,20}$")
 _MAX_QUOTE_SYMBOLS = 12
 
 
-def _parse_quote_symbols(raw_symbols: str | None) -> list[str]:
+def _parse_quote_symbols(raw_symbols: str | None, *, owner: str = "") -> list[str]:
     if raw_symbols is None:
-        return get_watchlist()
+        return get_watchlist(owner)
 
     symbols = [symbol.strip() for symbol in raw_symbols.split(",")]
     if not symbols or any(not symbol for symbol in symbols):
@@ -111,12 +111,12 @@ def setup_market_routes():
 
     @router.get("/watchlist")
     async def list_watchlist(request: Request):
-        require_user(request)
-        return {"symbols": get_watchlist()}
+        owner = require_user(request)
+        return {"symbols": get_watchlist(owner)}
 
     @router.put("/watchlist")
     async def update_watchlist(request: Request, payload: Dict[str, Any]):
-        require_user(request)
+        owner = require_user(request)
 
         if not isinstance(payload, dict):
             raise HTTPException(status_code=400, detail="Request body must be an object")
@@ -126,7 +126,7 @@ def setup_market_routes():
             raise HTTPException(status_code=400, detail="symbols must be a list")
 
         try:
-            symbols = set_watchlist(symbols)
+            symbols = set_watchlist(symbols, owner)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -134,8 +134,8 @@ def setup_market_routes():
 
     @router.get("/quotes")
     async def get_quotes(request: Request, symbols: str | None = None):
-        require_user_or_scope(request, "sntnl:read")
-        symbols = _parse_quote_symbols(symbols)
+        owner = require_user_or_scope(request, "sntnl:read")
+        symbols = _parse_quote_symbols(symbols, owner=owner)
 
         async def _entry(symbol: str):
             try:

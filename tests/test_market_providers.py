@@ -7,6 +7,7 @@ and by pointing persistence to a temporary path.
 from __future__ import annotations
 
 import asyncio
+import json
 from types import SimpleNamespace
 
 import httpx
@@ -227,6 +228,113 @@ async def test_provider_cache_ttl_and_no_network_when_warm(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_provider_cache_is_bounded_and_fetch_locks_are_released(monkeypatch):
+    monkeypatch.setattr(providers, "MARKET_CACHE_MAX_ENTRIES", 3)
+    monkeypatch.setattr(providers.time, "monotonic", lambda: 100.0)
+
+    async def payload(index):
+        return {"symbol": f"S{index}", "bars": []}
+
+    for index in range(20):
+        key = providers._cache_key("yahoo", f"S{index}", "60d", "1d")
+        await providers._coalesce_cached_or_fetch(
+            key,
+            ttl_seconds=60.0,
+            fetcher=lambda index=index: payload(index),
+        )
+
+    assert len(providers._MARKET_CACHE) == providers.MARKET_CACHE_MAX_ENTRIES
+    assert list(providers._MARKET_CACHE) == [
+        providers._cache_key("yahoo", "S17", "60d", "1d"),
+        providers._cache_key("yahoo", "S18", "60d", "1d"),
+        providers._cache_key("yahoo", "S19", "60d", "1d"),
+    ]
+    assert providers._FETCH_LOCKS == {}
+
+
+@pytest.mark.asyncio
+async def test_fetch_lock_stripes_stay_bounded_while_unique_fetches_are_blocked():
+    release = asyncio.Event()
+    task_count = providers.MARKET_CACHE_MAX_ENTRIES + 17
+
+    async def blocked_payload(index):
+        await release.wait()
+        return {"symbol": f"BLOCK{index}", "bars": []}
+
+    tasks = []
+    for index in range(task_count):
+        key = providers._cache_key("yahoo", f"BLOCK{index}", "60d", "1d")
+        tasks.append(asyncio.create_task(providers._coalesce_cached_or_fetch(
+            key,
+            ttl_seconds=60.0,
+            fetcher=lambda index=index: blocked_payload(index),
+        )))
+
+    try:
+        # Wait until every task is either fetching or queued on its stripe, so
+        # the size assertion observes the peak concurrent lock state.
+        for _ in range(100):
+            if sum(state.users for state in providers._FETCH_LOCKS.values()) == task_count:
+                break
+            await asyncio.sleep(0)
+        assert sum(state.users for state in providers._FETCH_LOCKS.values()) == task_count
+        assert len(providers._FETCH_LOCKS) <= providers.MARKET_CACHE_MAX_ENTRIES
+    finally:
+        release.set()
+        await asyncio.gather(*tasks)
+
+    assert providers._FETCH_LOCKS == {}
+    assert len(providers._MARKET_CACHE) <= providers.MARKET_CACHE_MAX_ENTRIES
+
+
+@pytest.mark.asyncio
+async def test_provider_cache_prunes_expired_entries(monkeypatch):
+    monkeypatch.setattr(providers.time, "monotonic", lambda: 50.0)
+    expired_key = providers._cache_key("yahoo", "OLD", "60d", "1d")
+    live_key = providers._cache_key("yahoo", "LIVE", "60d", "1d")
+    new_key = providers._cache_key("yahoo", "NEW", "60d", "1d")
+    providers._MARKET_CACHE[expired_key] = providers._CachedPayload(
+        data={"symbol": "OLD", "bars": []},
+        expires_at=49.0,
+    )
+    providers._MARKET_CACHE[live_key] = providers._CachedPayload(
+        data={"symbol": "LIVE", "bars": []},
+        expires_at=51.0,
+    )
+
+    async def fetch_new():
+        return {"symbol": "NEW", "bars": []}
+
+    await providers._coalesce_cached_or_fetch(
+        new_key,
+        ttl_seconds=60.0,
+        fetcher=fetch_new,
+    )
+
+    assert expired_key not in providers._MARKET_CACHE
+    assert live_key in providers._MARKET_CACHE
+    assert new_key in providers._MARKET_CACHE
+
+
+@pytest.mark.asyncio
+async def test_provider_fetch_failure_does_not_retain_key_lock():
+    async def fail():
+        raise RuntimeError("offline")
+
+    for index in range(20):
+        key = providers._cache_key("yahoo", f"FAIL{index}", "60d", "1d")
+        with pytest.raises(RuntimeError, match="offline"):
+            await providers._coalesce_cached_or_fetch(
+                key,
+                ttl_seconds=60.0,
+                fetcher=fail,
+            )
+
+    assert providers._FETCH_LOCKS == {}
+    assert providers._MARKET_CACHE == {}
+
+
+@pytest.mark.asyncio
 async def test_provider_single_flight_reuses_inflight_request():
     started = asyncio.Event()
     release = asyncio.Event()
@@ -255,34 +363,97 @@ async def test_provider_single_flight_reuses_inflight_request():
 
     assert len(calls) == 1
     assert client.get_calls == 1
+    assert providers._FETCH_LOCKS == {}
 
 
 def test_watchlist_get_returns_default_when_file_missing(tmp_path, monkeypatch):
     monkeypatch.setattr(watchlist, "WATCHLIST_FILE", tmp_path / "watchlist.json")
+    monkeypatch.setattr(watchlist, "AUTH_FILE", tmp_path / "auth.json")
     assert watchlist.get_watchlist() == watchlist.DEFAULT_WATCHLIST
 
 
 def test_watchlist_set_and_persists_with_validation(tmp_path, monkeypatch):
     monkeypatch.setattr(watchlist, "WATCHLIST_FILE", tmp_path / "watchlist.json")
-    saved = watchlist.set_watchlist(["spy", "qqq", "KRAKEN:xbtusd", "spy"])
+    monkeypatch.setattr(watchlist, "AUTH_FILE", tmp_path / "auth.json")
+    saved = watchlist.set_watchlist(["spy", "qqq", "KRAKEN:xbtusd", "spy"], "alice")
 
     assert saved == ["SPY", "QQQ", "KRAKEN:XBTUSD"]
-    assert watchlist.get_watchlist() == ["SPY", "QQQ", "KRAKEN:XBTUSD"]
+    assert watchlist.get_watchlist("alice") == ["SPY", "QQQ", "KRAKEN:XBTUSD"]
 
 
 @pytest.mark.parametrize("symbols", [["bad$"], ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n"]])
 def test_watchlist_validation_rejects_bad_input(symbols, tmp_path, monkeypatch):
     monkeypatch.setattr(watchlist, "WATCHLIST_FILE", tmp_path / "watchlist.json")
+    monkeypatch.setattr(watchlist, "AUTH_FILE", tmp_path / "auth.json")
     with pytest.raises(ValueError):
-        watchlist.set_watchlist(symbols)
+        watchlist.set_watchlist(symbols, "alice")
 
 
 def test_watchlist_malformed_file_falls_back_to_default(tmp_path, monkeypatch):
     path = tmp_path / "watchlist.json"
     path.write_text("not-json", encoding="utf-8")
     monkeypatch.setattr(watchlist, "WATCHLIST_FILE", path)
+    monkeypatch.setattr(watchlist, "AUTH_FILE", tmp_path / "auth.json")
 
-    assert watchlist.get_watchlist() == watchlist.DEFAULT_WATCHLIST
+    assert watchlist.get_watchlist("alice") == watchlist.DEFAULT_WATCHLIST
+
+
+def test_watchlists_are_independent_between_owners(tmp_path, monkeypatch):
+    monkeypatch.setattr(watchlist, "WATCHLIST_FILE", tmp_path / "watchlist.json")
+    monkeypatch.setattr(watchlist, "AUTH_FILE", tmp_path / "auth.json")
+
+    watchlist.set_watchlist(["SPY", "AAPL"], "alice")
+    watchlist.set_watchlist(["QQQ", "MSFT"], "bob")
+
+    assert watchlist.get_watchlist("alice") == ["SPY", "AAPL"]
+    assert watchlist.get_watchlist("bob") == ["QQQ", "MSFT"]
+
+
+def test_legacy_watchlist_migrates_only_to_first_admin(tmp_path, monkeypatch):
+    path = tmp_path / "watchlist.json"
+    path.write_text('["dia", "iwm"]', encoding="utf-8")
+    auth_path = tmp_path / "auth.json"
+    # The admin is deliberately second to prove the admin flag wins over file
+    # order; a normal user must never inherit the old machine-wide list.
+    auth_path.write_text(
+        '{"users": {"bob": {"is_admin": false}, "alice": {"is_admin": true}}}',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(watchlist, "WATCHLIST_FILE", path)
+    monkeypatch.setattr(watchlist, "AUTH_FILE", auth_path)
+
+    assert watchlist.get_watchlist("bob") == watchlist.DEFAULT_WATCHLIST
+    assert watchlist.get_watchlist("alice") == ["DIA", "IWM"]
+    assert json.loads(path.read_text(encoding="utf-8")) == {
+        "_users": {"alice": ["DIA", "IWM"]}
+    }
+
+
+def test_auth_disabled_legacy_watchlist_is_claimed_after_setup(tmp_path, monkeypatch):
+    path = tmp_path / "watchlist.json"
+    path.write_text('["dia", "iwm"]', encoding="utf-8")
+    auth_path = tmp_path / "auth.json"
+    monkeypatch.setattr(watchlist, "WATCHLIST_FILE", path)
+    monkeypatch.setattr(watchlist, "AUTH_FILE", auth_path)
+
+    # Before setup there is no named owner, so the migrated legacy value uses
+    # the local empty key.
+    assert watchlist.get_watchlist() == ["DIA", "IWM"]
+    assert json.loads(path.read_text(encoding="utf-8")) == {
+        "_users": {"": ["DIA", "IWM"]}
+    }
+
+    auth_path.write_text(
+        '{"users": {"alice": {"is_admin": true}, "bob": {"is_admin": false}}}',
+        encoding="utf-8",
+    )
+
+    assert watchlist.get_watchlist("bob") == watchlist.DEFAULT_WATCHLIST
+    assert watchlist.get_watchlist() == ["DIA", "IWM"]
+    assert watchlist.get_watchlist("alice") == ["DIA", "IWM"]
+    assert json.loads(path.read_text(encoding="utf-8")) == {
+        "_users": {"alice": ["DIA", "IWM"]}
+    }
 
 
 @pytest.mark.asyncio
