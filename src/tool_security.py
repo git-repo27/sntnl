@@ -75,6 +75,40 @@ NON_ADMIN_BLOCKED_TOOLS = BUILTIN_EMAIL_TOOLS | {
 }
 
 
+# Bearer-token capability gate (2026-07-13 audit P1-1). Scopes that
+# deliberately grant an API token the owner's full tool surface (shell,
+# files, admin tools). Every other scope combination — including the
+# companion "chat" scope — is treated as a NON-admin caller at tool-gating
+# time even when the token's owner is an admin, so a leaked phone-pairing
+# token cannot be escalated into a remote shell.
+SHELL_CAPABLE_SCOPES = frozenset({"shell"})
+
+
+def _scope_set(scopes) -> Set[str]:
+    if scopes is None:
+        return set()
+    if isinstance(scopes, str):
+        scopes = scopes.split(",")
+    return {str(s).strip() for s in scopes if str(s).strip()}
+
+
+def token_grants_full_tool_access(scopes) -> bool:
+    """True only when a bearer token's scopes include an explicit
+    shell-capable scope. Accepts a list or the comma-string DB form."""
+    return bool(_scope_set(scopes) & SHELL_CAPABLE_SCOPES)
+
+
+def scoped_token_blocked_tools(scopes) -> Set[str]:
+    """Tools to disable for a bearer-token request whose scopes lack a
+    shell-capable scope, regardless of the token owner's admin status.
+
+    NON_ADMIN_BLOCKED_TOOLS already contains every _ADMIN_TOOLS entry, so
+    one set covers both the shell/file surface and the admin-only tools."""
+    if token_grants_full_tool_access(scopes):
+        return set()
+    return set(NON_ADMIN_BLOCKED_TOOLS)
+
+
 # Plan mode: the agent may investigate but must not mutate anything. Only these
 # read-only/inspection tools stay enabled; everything else (writes, sends,
 # manage_*, model serving, MCP, etc.) is blocked. Allowlist rather than blocklist

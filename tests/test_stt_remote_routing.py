@@ -252,6 +252,14 @@ def test_transcribe_route_includes_engine_in_additive_response():
 
     service = FakeSTT()
     app = fastapi.FastAPI()
+
+    # The route requires an authenticated session (2026-07-13 P1-13 fix).
+    @app.middleware("http")
+    async def _stamp_session(request, call_next):
+        request.state.current_user = "tester"
+        request.state.api_token = False
+        return await call_next(request)
+
     app.include_router(setup_stt_routes(service))
 
     response = TestClient(app).post(

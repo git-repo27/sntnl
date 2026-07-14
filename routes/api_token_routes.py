@@ -14,6 +14,11 @@ MAX_NAME_LEN = 100
 DEFAULT_SCOPES = "chat"
 ALLOWED_SCOPES = {
     "chat",
+    # Full owner-level tool capability (shell/files/admin tools) for the
+    # agent surface. Never part of a profile or default — an operator must
+    # mint it deliberately. Without it, a token is tool-gated as non-admin
+    # even when its owner is an admin (2026-07-13 audit P1-1).
+    "shell",
     "todos:read",
     "todos:write",
     "documents:read",
@@ -29,6 +34,8 @@ ALLOWED_SCOPES = {
     "cookbook:launch",
     "sntnl:read",
     "sntnl:brief",
+    # Server-side STT/TTS inference (transcribe, VAD, synthesize).
+    "speech",
 }
 TOKEN_PROFILES = {
     "chat": ["chat"],

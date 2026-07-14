@@ -2344,6 +2344,7 @@ async def stream_agent_loop(
     forced_tools: Optional[Set[str]] = None,
     uploaded_files: Optional[List[Dict]] = None,
     _is_teacher_run: bool = False,
+    restricted_token: bool = False,
 ) -> AsyncGenerator[str, None]:
     """Streaming agent loop generator.
 
@@ -3616,6 +3617,7 @@ async def stream_agent_loop(
                             owner=owner,
                             progress_cb=_push_progress,
                             workspace=workspace,
+                            restricted_token=restricted_token,
                         )
                     finally:
                         # Sentinel so the drainer knows to stop.

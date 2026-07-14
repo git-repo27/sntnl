@@ -30,8 +30,9 @@ def setup_tts_routes(tts_service):
             raise HTTPException(status_code=500, detail=str(e))
 
     @router.post("/synthesize")
-    async def synthesize_speech(request: TTSRequest):
+    async def synthesize_speech(http_request: Request, request: TTSRequest):
         """Synthesize speech from text"""
+        require_user_or_scope(http_request, "speech")
         try:
             if not tts_service.available:
                 raise HTTPException(
@@ -77,8 +78,10 @@ def setup_tts_routes(tts_service):
             )
 
     @router.post("/clear-cache")
-    async def clear_tts_cache():
-        """Clear TTS cache"""
+    async def clear_tts_cache(request: Request):
+        """Clear the global TTS cache — admin only (shared across users)."""
+        from core.middleware import require_admin
+        require_admin(request)
         try:
             tts_service.clear_cache()
             return {"success": True, "message": "Cache cleared"}

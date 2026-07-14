@@ -1,8 +1,32 @@
 # S.N.T.N.L — HANDOFF
 
-Last updated: 2026-07-07 ~11:30 (marathon session: cookbook + market/briefing + classic-integration arcs)
+Last updated: 2026-07-13 (deep-review remediation arc, Chunk 1 shipped)
 
-## Where things stand
+## Deep-review remediation arc (CURRENT WORK)
+
+- Two 2026-07-13 reviews landed and were conductor-verified: Codex deep
+  code review (`docs/reviews/2026-07-13-deep-code-review.md`, 18 P1) and
+  the Opus security audit (workspace `40-Maintenance/`, 1 P1). Plan with
+  locked operator decisions:
+  `docs/superpowers/plans/2026-07-13-deep-review-remediation.md`.
+- **Chunk 1 COMPLETE on hud-shell** (gate 4977/4/0, QA-swept): scoped
+  bearer tokens are no longer remote shells. New token scopes: `shell`
+  (full agent capability, deliberate mint only) and `speech` (server
+  STT/TTS). Companion pairing stays `chat`-scoped → phone agent chats now
+  get the non-admin tool surface. Corrupt auth.json now locks setup +
+  all auth.json writes (503 on /api/auth/setup) instead of reopening
+  public first-run. New `src/media_security.py` fail-closed image
+  ownership. `restricted_token` flag threads chat_stream →
+  stream_agent_loop → execute_tool_block; the execution gates key on
+  `_effective_admin`, not bare owner admin status.
+- **Single next step:** dispatch Chunk 2 (DB migrations + CalDAV, plan
+  §Chunk 2) to Codex — sol pinned max, stdin-from-file, operator spend
+  approval required for the run.
+- Env note: full gate = `python -m pytest -q tests/` in the repo venv,
+  ~2min, 4977/4/0 at Chunk-1 close. Service untouched this session
+  (restart deferred to arc close).
+
+## Where things stand (previous arcs)
 
 - Branch: `hud-shell`; `main` fast-forwarded to it after every chunk.
   HEAD = 9d7fdf7 + docs (chunk 3: 4070 jobs runner + pin-before-pull).

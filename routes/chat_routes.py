@@ -833,6 +833,22 @@ def setup_chat_routes(
             if not _privs.get("can_use_agent", True):
                 _effective_mode = 'chat'
                 chat_mode = 'chat'
+        # Scoped bearer tokens (companion "chat", codex_* profiles) must not
+        # inherit the owner's admin tool capability: without an explicit
+        # shell-capable scope the run is gated as a non-admin caller, so a
+        # leaked phone-pairing token can't become a remote shell
+        # (2026-07-13 audit P1-1). restricted_token also rides into the
+        # agent loop so the execution-time admin/public gates agree.
+        restricted_token = False
+        if getattr(request.state, "api_token", False):
+            from src.tool_security import (
+                scoped_token_blocked_tools,
+                token_grants_full_tool_access,
+            )
+            _token_scopes = getattr(request.state, "api_token_scopes", None)
+            if not token_grants_full_tool_access(_token_scopes):
+                restricted_token = True
+                disabled_tools.update(scoped_token_blocked_tools(_token_scopes))
         # Global admin disabled tools
         from src.settings import get_setting
         _global_disabled = get_setting("disabled_tools", [])
@@ -1305,6 +1321,7 @@ def setup_chat_routes(
                         workspace=workspace or None,
                         forced_tools=_forced_tools,
                         uploaded_files=ctx.uploaded_files,
+                        restricted_token=restricted_token,
                     ):
                         if chunk.startswith("data: ") and not chunk.startswith("data: [DONE]"):
                             try:

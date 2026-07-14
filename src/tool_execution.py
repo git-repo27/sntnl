@@ -575,12 +575,17 @@ async def execute_tool_block(
     progress_cb: Optional[Callable[[Dict], Awaitable[None]]] = None,
     workspace: Optional[str] = None,
     tool_policy: Optional[Any] = None,
+    restricted_token: bool = False,
 ) -> Tuple[str, Dict]:
     """Execute a single tool block. Returns (description, result_dict).
 
     Thin wrapper: bind the per-turn workspace (so the path resolvers + subprocess
     cwd confine to it) for the duration of this call, then delegate. Reset on the
     way out so the binding never leaks to the next tool call.
+
+    `restricted_token=True` marks a run driven by a scoped bearer token
+    without a shell-capable scope: the admin/public tool gates treat it as a
+    non-admin caller even when `owner` is an admin (2026-07-13 audit P1-1).
     """
     token = _active_workspace.set(workspace or None)
     try:
@@ -591,6 +596,7 @@ async def execute_tool_block(
             owner=owner,
             progress_cb=progress_cb,
             tool_policy=tool_policy,
+            restricted_token=restricted_token,
         )
         return output
     finally:
@@ -604,6 +610,7 @@ async def _execute_tool_block_impl(
     owner: Optional[str] = None,
     progress_cb: Optional[Callable[[Dict], Awaitable[None]]] = None,
     tool_policy: Optional[Any] = None,
+    restricted_token: bool = False,
 ) -> Tuple[str, Dict]:
     """Execute a single tool block. Returns (description, result_dict).
 
@@ -693,13 +700,18 @@ async def _execute_tool_block_impl(
         logger.warning("Tool policy blocked tool=%s", tool)
         return desc, result
 
-    if tool in _ADMIN_TOOLS and not _owner_is_admin(owner):
+    # A scoped bearer token without a shell-capable scope is gated as a
+    # non-admin caller here regardless of the owner's admin flag, so a
+    # leaked companion/"chat" token can't reach shell/file/admin tools.
+    _effective_admin = (not restricted_token) and _owner_is_admin(owner)
+
+    if tool in _ADMIN_TOOLS and not _effective_admin:
         desc = f"{tool}: BLOCKED"
         result = {"error": f"Tool '{tool}' requires an admin user.", "exit_code": 1}
         logger.warning("Admin tool blocked for non-admin owner=%r tool=%s", owner, tool)
         return desc, result
 
-    if is_public_blocked_tool(tool) and not _owner_is_admin(owner):
+    if is_public_blocked_tool(tool) and not _effective_admin:
         desc = f"{tool}: BLOCKED"
         result = {
             "error": (

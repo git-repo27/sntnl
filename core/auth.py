@@ -112,6 +112,12 @@ class AuthManager:
         # Guards the first-run setup check-and-write so concurrent requests
         # cannot both observe is_configured==False and both create admin accounts.
         self._setup_lock = threading.Lock()
+        # True when auth.json EXISTS but could not be read/parsed. That state
+        # must not look like a fresh install: first-run setup is publicly
+        # exempt from auth, so treating a damaged store as "unconfigured"
+        # would let anyone claim admin — and any save would overwrite a file
+        # the operator could otherwise recover (2026-07-13 review P1-03).
+        self.load_failed = False
         self._load()
         self._load_sessions()
         self._migrate_single_user()
@@ -137,8 +143,14 @@ class AuthManager:
                 self._config = {}
                 logger.info("No auth config found — first-run setup required")
         except Exception as e:
-            logger.error(f"Failed to load auth config: {e}")
+            logger.error(
+                "Failed to load existing auth config %s: %s — locking auth "
+                "store: first-run setup and all auth.json writes are refused "
+                "until the file is restored from backup or removed manually.",
+                self.auth_path, e,
+            )
             self._config = {}
+            self.load_failed = True
 
     def _load_sessions(self):
         """Load persisted session tokens from disk, pruning expired ones."""
@@ -226,6 +238,11 @@ class AuthManager:
             self._save()
 
     def _save(self):
+        if self.load_failed:
+            raise RuntimeError(
+                "auth.json exists but failed to load; refusing to overwrite it. "
+                "Restore the file from backup or remove it, then restart."
+            )
         _atomic_write_json(self.auth_path, self._config, indent=2)
 
     @property
@@ -262,12 +279,18 @@ class AuthManager:
     def setup(self, username: str, password: str) -> bool:
         """First-run admin setup. Only works if no users exist."""
         with self._setup_lock:
+            if self.load_failed:
+                logger.error("Refused first-run setup: existing auth.json failed to load")
+                return False
             if self.is_configured:
                 return False
             return self.create_user(username, password, is_admin=True)
 
     def create_user(self, username: str, password: str, is_admin: bool = False) -> bool:
         """Create a new user account."""
+        if self.load_failed:
+            logger.error("Refused to create user: existing auth.json failed to load")
+            return False
         username = username.strip().lower()
         if not username:
             return False
@@ -523,8 +546,10 @@ class AuthManager:
             self._config["users"][username]["totp_secret"] = secret
             self._config["users"][username]["totp_enabled"] = True
             self._config["users"][username].pop("totp_secret_pending", None)
-            # Generate backup codes
-            backup = [secrets.token_hex(4) for _ in range(8)]
+            # Generate backup codes. token_hex(8) = 64 bits per code — a
+            # single-use recovery secret needs more than the 32 bits the
+            # original token_hex(4) gave (2026-07-13 audit P3-2).
+            backup = [secrets.token_hex(8) for _ in range(8)]
             self._config["users"][username]["totp_backup_codes"] = backup
             self._save()
         logger.info(f"2FA enabled for '{username}'")
@@ -542,11 +567,17 @@ class AuthManager:
             # auth.json). Fail closed — returning True here bypassed the second
             # factor entirely.
             return False
-        # Check backup codes first
+        # Check backup codes first. Compare every stored code with
+        # compare_digest so the membership test doesn't leak timing
+        # information about stored codes (2026-07-13 audit P3-2).
         backup = user.get("totp_backup_codes", [])
-        if code in backup:
+        matched = None
+        for candidate in backup:
+            if secrets.compare_digest(str(candidate), str(code)):
+                matched = candidate
+        if matched is not None:
             with self._config_lock:
-                backup.remove(code)
+                backup.remove(matched)
                 self._config["users"][username]["totp_backup_codes"] = backup
                 self._save()
             logger.info(f"Backup code used for '{username}' ({len(backup)} remaining)")

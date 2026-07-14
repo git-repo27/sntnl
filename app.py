@@ -471,24 +471,18 @@ async def serve_generated_image(filename: str, request: Request):
     # SECURITY: filename is the only key, so anyone who knows / guesses a
     # 12-hex content hash could pull another user's image bytes. Require
     # auth and verify ownership via the gallery row (when one exists).
-    try:
-        from src.auth_helpers import get_current_user
-        from core.database import SessionLocal as _SL, GalleryImage as _GI
-        _user = get_current_user(request)
-        if _user:
-            _db = _SL()
-            try:
-                _row = _db.query(_GI).filter(_GI.filename == filename).first()
-                # Generated-but-not-yet-imported images have no row → allow.
-                # Row exists with a different owner → 404 (don't confirm existence).
-                if _row is not None and _row.owner and _row.owner != _user:
-                    raise HTTPException(status_code=404, detail="Image not found")
-            finally:
-                _db.close()
-    except HTTPException:
-        raise
-    except Exception as _e:
-        logger.warning("Image ownership verification failed for %r", filename, exc_info=_e)
+    # Fail-closed: an error during verification denies access rather than
+    # serving another user's bytes (2026-07-13 audit P2-2).
+    from src.auth_helpers import get_current_user
+    from src.media_security import generated_image_access_allowed
+    from core.database import SessionLocal as _SL, GalleryImage as _GI
+    _user = get_current_user(request)
+    if _user and not generated_image_access_allowed(
+        filename, _user, session_factory=_SL, gallery_model=_GI
+    ):
+        # Row exists with a different owner, or verification failed →
+        # 404 (don't confirm existence).
+        raise HTTPException(status_code=404, detail="Image not found")
     ext = filename.rsplit('.', 1)[-1].lower()
     mime = {
         "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg",

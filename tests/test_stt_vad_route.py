@@ -13,16 +13,32 @@ class FakeVad:
         return type("Result", (), {"speech": self.speech, "prob": self.prob})()
 
 
+def _session_app(fastapi, vad):
+    """App with the STT router and a stamped browser session — the routes
+    require an authenticated user (or "speech"-scoped token) since the
+    2026-07-13 P1-13 fix."""
+    from routes.stt_routes import setup_stt_routes
+
+    app = fastapi.FastAPI()
+
+    @app.middleware("http")
+    async def _stamp_session(request, call_next):
+        request.state.current_user = "tester"
+        request.state.api_token = False
+        return await call_next(request)
+
+    app.include_router(setup_stt_routes(stt_service=object(), vad_probe=vad))
+    return app
+
+
 def test_vad_probe_route_returns_speech_probability():
     fastapi = pytest.importorskip("fastapi")
     pytest.importorskip("fastapi.testclient")
 
     from fastapi.testclient import TestClient
-    from routes.stt_routes import setup_stt_routes
 
     vad = FakeVad(speech=True, prob=0.73)
-    app = fastapi.FastAPI()
-    app.include_router(setup_stt_routes(stt_service=object(), vad_probe=vad))
+    app = _session_app(fastapi, vad)
 
     response = TestClient(app).post(
         "/api/stt/vad-probe",
@@ -39,10 +55,8 @@ def test_vad_probe_route_503_when_vad_unavailable():
     pytest.importorskip("fastapi.testclient")
 
     from fastapi.testclient import TestClient
-    from routes.stt_routes import setup_stt_routes
 
-    app = fastapi.FastAPI()
-    app.include_router(setup_stt_routes(stt_service=object(), vad_probe=FakeVad(available=False)))
+    app = _session_app(fastapi, FakeVad(available=False))
 
     response = TestClient(app).post(
         "/api/stt/vad-probe",
@@ -58,10 +72,8 @@ def test_vad_probe_route_rejects_empty_upload():
     pytest.importorskip("fastapi.testclient")
 
     from fastapi.testclient import TestClient
-    from routes.stt_routes import setup_stt_routes
 
-    app = fastapi.FastAPI()
-    app.include_router(setup_stt_routes(stt_service=object(), vad_probe=FakeVad()))
+    app = _session_app(fastapi, FakeVad())
 
     response = TestClient(app).post(
         "/api/stt/vad-probe",

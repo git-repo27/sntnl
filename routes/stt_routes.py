@@ -91,8 +91,9 @@ def setup_stt_routes(stt_service, vad_probe=None):
             raise HTTPException(status_code=500, detail=str(e))
 
     @router.post("/transcribe")
-    async def transcribe_audio(file: UploadFile = File(...)):
+    async def transcribe_audio(request: Request, file: UploadFile = File(...)):
         """Transcribe uploaded audio file to text"""
+        require_user_or_scope(request, "speech")
         try:
             if not stt_service.available:
                 raise HTTPException(
@@ -123,8 +124,9 @@ def setup_stt_routes(stt_service, vad_probe=None):
             )
 
     @router.post("/vad-probe")
-    async def vad_probe_audio(file: UploadFile = File(...)):
+    async def vad_probe_audio(request: Request, file: UploadFile = File(...)):
         """Probe a short uploaded audio chunk for local speech activity."""
+        require_user_or_scope(request, "speech")
         try:
             probe = vad_probe
             if probe is None:

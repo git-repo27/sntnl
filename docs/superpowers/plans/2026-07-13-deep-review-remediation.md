@@ -57,7 +57,16 @@ Chunks are disjoint by file seam except where noted; execute serially.
 
 ## Chunks
 
-### Chunk 1: Token scope + auth fail-closed (SECURITY)
+### Chunk 1: Token scope + auth fail-closed (SECURITY) — ✅ COMPLETE 2026-07-13
+Gate 4977/4/0, QA-swept (P0/P1: none). Implemented locally (Claude), TDD.
+New scopes: `shell` (full agent capability, deliberate mint) + `speech`
+(server STT/TTS). `restricted_token` threads chat_stream → agent loop →
+execution gates. Corrupt auth.json locks setup AND all auth.json writes.
+New `src/media_security.py`. All acceptance criteria below met; tests in
+tests/test_scoped_token_tool_gate.py, test_speech_route_authz.py,
+test_auth_fail_closed.py, test_generated_image_fail_closed.py,
+test_totp_failclosed.py.
+
 Findings: **sec P1-1**, **Codex P1-13**, **Codex P1-03**, **sec P2-2**, **sec P3-2**
 
 - Thread token scope into tool gating: a bearer token whose scopes lack an

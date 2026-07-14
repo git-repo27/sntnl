@@ -1,10 +1,38 @@
 # S.N.T.N.L — TODO
 
-Last updated: 2026-07-07 ~11:30 — cookbook hardening chunks 1-3 ALL
-shipped (main == hud-shell == 9d7fdf7 + docs), voice streaming fix
-shipped, 4070 converse stack installed by operator (ollama 0.31.1 pinned
-qwen2.5:7b-instruct, tunnel 17012 live, digest verified 3 ways); next =
-arc-close QA sweep + operator jobs-4070 install + endpoint row.
+Last updated: 2026-07-13 — deep-review remediation arc STARTED: Chunk 1
+(token scope + auth fail-closed) COMPLETE on hud-shell, gate 4977/4/0,
+QA-swept; next = dispatch Chunk 2 (DB migrations + CalDAV) to Codex
+(operator go required per run).
+
+## Deep-review remediation arc (2026-07-13) — IN PROGRESS
+
+Plan: `docs/superpowers/plans/2026-07-13-deep-review-remediation.md`
+Reviews: `docs/reviews/2026-07-13-deep-code-review.md` (Codex, 18 P1/14 P2)
++ workspace `40-Maintenance/2026-07-13-sntnl-security-audit.md` (1 P1/2 P2/3 P3).
+
+- [x] Chunk 1 — token scope + auth fail-closed — gate 4977/4/0, QA-swept.
+      Fixes: sec P1-1 (bearer tokens without new `shell` scope are
+      tool-gated non-admin at route + schema + execution layers), Codex
+      P1-13 (`speech` scope on STT/TTS inference, cache-clear admin-only),
+      Codex P1-03 (corrupt auth.json = locked recovery state, never
+      first-run, never overwritten), sec P2-2 (generated-image ownership
+      fail-closed via src/media_security.py), sec P3-2 (64-bit TOTP backup
+      codes, constant-time compare). THREAT_MODEL gap #4 rewritten.
+- [ ] Chunk 2 — DB migrations + CalDAV schema (Codex; P1-01, P1-02, P1-15, P2-11)
+- [ ] Chunk 3 — session persistence honesty (Codex; P1-04/05/16/17, P2-02/12;
+      incognito legacy-row purge APPROVED by operator 2026-07-13)
+- [ ] Chunk 4 — agent events + cancellation (Codex; P1-06/07/08, P2-01/14)
+- [ ] Chunk 5 — voice correctness incl. streaming-partials root cause
+      (Codex; P1-09/10, P2-07/13); OWNER: 4070 STT redeploy at arc close
+- [ ] Chunk 6 — async hygiene + shell robustness (Codex; P1-11/12/18, P2-03/04)
+- [ ] CHECKPOINT after Chunk 6 (all P1s done) — reassess 7/8 with operator
+- [ ] Chunk 7 — service + frontend hardening sweep (Codex; P1-14 + P2/P3 tail)
+- [ ] Chunk 8 — hash-pinned requirements (local, OWNER-assisted, needs network)
+- P2 notes from Chunk 1 sweep: only `shell` grants full tool access (a
+  hand-edited DB scope "admin" row would be restricted — fail-closed, fine);
+  mutating auth routes 500 (not friendly 503) while auth.json is damaged —
+  intended lockout, cosmetic.
 
 ## Classic integration arc (2026-07-07) — COMPLETE
 

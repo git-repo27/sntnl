@@ -100,6 +100,16 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         """Create initial admin account. Only works if no accounts exist."""
         if not _setup_limiter.check(request.client.host):
             raise HTTPException(429, "Too many requests — try again later")
+        # A damaged auth.json must not look like a fresh install: this route
+        # is publicly exempt from auth, so failing open here would hand admin
+        # to whoever asks first (2026-07-13 review P1-03).
+        if getattr(auth_manager, "load_failed", False):
+            raise HTTPException(
+                503,
+                "Authentication store is damaged: auth.json exists but could "
+                "not be read. Restore it from backup or remove it on the "
+                "server, then restart.",
+            )
         if auth_manager.is_configured:
             raise HTTPException(400, "Already configured")
         if len(body.password) < PASSWORD_MIN_LENGTH:
