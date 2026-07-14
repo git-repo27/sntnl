@@ -1,30 +1,45 @@
 # S.N.T.N.L — HANDOFF
 
-Last updated: 2026-07-13 (deep-review remediation arc, Chunk 1 shipped)
+Last updated: 2026-07-13 night (deep-review remediation arc: chunks 1-7
+COMPLETE + QA-swept; chunk 8 + arc close pending operator)
 
 ## Deep-review remediation arc (CURRENT WORK)
 
-- Two 2026-07-13 reviews landed and were conductor-verified: Codex deep
-  code review (`docs/reviews/2026-07-13-deep-code-review.md`, 18 P1) and
-  the Opus security audit (workspace `40-Maintenance/`, 1 P1). Plan with
-  locked operator decisions:
-  `docs/superpowers/plans/2026-07-13-deep-review-remediation.md`.
-- **Chunk 1 COMPLETE on hud-shell** (gate 4977/4/0, QA-swept): scoped
-  bearer tokens are no longer remote shells. New token scopes: `shell`
-  (full agent capability, deliberate mint only) and `speech` (server
-  STT/TTS). Companion pairing stays `chat`-scoped → phone agent chats now
-  get the non-admin tool surface. Corrupt auth.json now locks setup +
-  all auth.json writes (503 on /api/auth/setup) instead of reopening
-  public first-run. New `src/media_security.py` fail-closed image
-  ownership. `restricted_token` flag threads chat_stream →
-  stream_agent_loop → execute_tool_block; the execution gates key on
-  `_effective_admin`, not bare owner admin status.
-- **Single next step:** dispatch Chunk 2 (DB migrations + CalDAV, plan
-  §Chunk 2) to Codex — sol pinned max, stdin-from-file, operator spend
-  approval required for the run.
-- Env note: full gate = `python -m pytest -q tests/` in the repo venv,
-  ~2min, 4977/4/0 at Chunk-1 close. Service untouched this session
-  (restart deferred to arc close).
+- Two 2026-07-13 reviews, conductor-verified: Codex deep review
+  (`docs/reviews/2026-07-13-deep-code-review.md`, 18 P1/14 P2/1 P3) +
+  Opus security audit (workspace `40-Maintenance/`, 1 P1). Plan with
+  locked decisions: `docs/superpowers/plans/2026-07-13-deep-review-remediation.md`.
+- **Chunks 1-7 ALL COMPLETE on hud-shell @ 399f603** — every chunk
+  conductor-diff-reviewed + independently gate-run (never trusting the
+  implementer's numbers). Gates: 4977 → 4987 → 5011 → 5034 → 5054 →
+  5086 → 5103, all /4 skipped/0 failed. **ALL 19 P1s fixed.** Arc QA
+  sweep over the whole diff (131 files, +10908/-1958): P0/P1 none.
+  Per-chunk detail in docs/TODO.md; commits 534a3ce → 2c172c6 → 3a770ee
+  → f5072c4 → 13bb9f3 → 4993443 → 399f603.
+- Chunks 2-7 implemented by headless Codex (gpt-5.6-sol @ ultra —
+  operator lifted all spend gates 2026-07-13: "no gates on codex free
+  use on all sol efforts"). Prompts + run logs:
+  `~/ai-workspace/codex/scratch/remediation-c*-{prompt.txt,codex-run.log}`.
+- New seams a cold session should know: `src/agent_events.py` (single
+  SSE event contract, producer+proxy import it), `src/media_security.py`
+  (fail-closed image ownership), token scopes `shell` + `speech`
+  (`restricted_token` threads chat_stream → agent loop → tool gates),
+  sessions have a `transient` column (incognito = memory-only messages),
+  calendar_events uses surrogate PK + (calendar_id, uid) unique,
+  `init_db()` is explicit at startup (no import-time DB), shell commands
+  run in process groups with TERM→KILL cleanup, briefing fetches are
+  DNS-pinned with per-hop redirect validation, SW registered at /sw.js
+  scope "/" (served by app.py with Service-Worker-Allowed).
+- **Single next step:** Chunk 8 with the operator (hash-pinned
+  requirements: pip-compile --generate-hashes in the venv, document
+  --require-hashes in docs/setup.md, fresh-venv verify). Then arc close:
+  restart sntnl.service onto 399f603 + live smoke (phone-token agent
+  block, incognito, Stop-kills-tool, HUD voice providers) + operator
+  redeploys deploy/stt-4070/server.py on the 4070 (streaming-partials
+  root-cause fix is code-complete but not live until then).
+- Env note: full gate = `PYTHONDONTWRITEBYTECODE=1 .venv/bin/pytest -q
+  -p no:cacheprovider`, ~2:15 at 5103 tests. Service NOT restarted this
+  arc (still runs pre-arc build; deliberate, restart at close).
 
 ## Where things stand (previous arcs)
 

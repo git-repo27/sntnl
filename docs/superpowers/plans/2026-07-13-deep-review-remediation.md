@@ -55,6 +55,15 @@ events, voice — includes the root cause of the open streaming-partials
 bug), then robustness (async hygiene, shell), then hardening/polish.
 Chunks are disjoint by file seam except where noted; execute serially.
 
+## Status (2026-07-13 night)
+
+Chunks 1-7 COMPLETE on hud-shell @ 399f603, each independently gate-verified
+(final 5103/4/0), arc QA-swept P0/P1 none — ALL 19 P1s fixed. Chunk 1 local
+(534a3ce, parallel session); chunks 2-7 Codex sol/ultra (2c172c6, 3a770ee,
+f5072c4, 13bb9f3, 4993443, 399f603) under the operator's 2026-07-13 no-gates
+authorization. REMAINING: Chunk 8 (operator-assisted) + arc close (service
+restart, live smoke, 4070 STT redeploy). Tracking: docs/TODO.md + HANDOFF.md.
+
 ## Chunks
 
 ### Chunk 1: Token scope + auth fail-closed (SECURITY) — ✅ COMPLETE 2026-07-13

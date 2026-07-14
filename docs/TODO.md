@@ -1,9 +1,10 @@
 # S.N.T.N.L — TODO
 
-Last updated: 2026-07-13 eve — remediation chunks 1-4 COMPLETE on
-hud-shell (each conductor-reviewed + independently gate-verified); Chunk 5
-(voice) IN FLIGHT on Codex; operator lifted ALL Codex spend gates for this
-arc (free sol use at any effort). Chunk 6 prompt staged.
+Last updated: 2026-07-13 night — remediation chunks 1-7 ALL COMPLETE on
+hud-shell @ 399f603 + QA-swept (P0/P1: none); ALL 19 P1s from both reviews
+fixed; gate 5103/4/0. REMAINING: chunk 8 (hash-pinned requirements, needs
+operator + network), then arc close = service restart + live smoke +
+operator 4070 STT redeploy.
 
 ## Deep-review remediation arc (2026-07-13) — IN PROGRESS
 
@@ -48,8 +49,25 @@ Reviews: `docs/reviews/2026-07-13-deep-code-review.md` (Codex, 18 P1/14 P2)
       incremental log tailing, dead ShellService removed.
 - [x] CHECKPOINT after Chunk 6 — **ALL 19 P1s (18 review + 1 audit) FIXED**;
       chunk 7 dispatched under the operator's all-8 + no-spend-gates go
-- [ ] Chunk 7 — service + frontend hardening sweep (Codex; P1-14 + P2/P3 tail)
-- [ ] Chunk 8 — hash-pinned requirements (local, OWNER-assisted, needs network)
+- [x] Chunk 7 — hardening sweep — 399f603, gate 5103/4/0 verified.
+      Briefing SSRF: pinned-IP fetch + per-hop redirect revalidation
+      (webhook_manager pattern); owner-scoped watchlists w/ legacy
+      migration; bounded market cache/locks; service worker root-scoped
+      (/sw.js + Service-Worker-Allowed, waitUntil-tied writes); modal
+      close funnels through unregister; tile drag pointer-capture +
+      shared cancel; concrete CGNAT IP literal scrubbed; URL sanitizer
+      encodes %20 correctly.
+- [x] ARC QA SWEEP (chunks 1-7 diff, 131 files / +10908 -1958) — P0/P1
+      none. Verified cross-chunk: scope gates survived route rewrites,
+      restricted_token threading, persistence-error events, migration
+      ordering, no secrets/debug/out-of-scope files.
+- [ ] Chunk 8 — hash-pinned requirements (local, OWNER-assisted, needs
+      network): pip-compile --generate-hashes in venv, --require-hashes
+      path in docs/setup.md, fresh-venv verify.
+- [ ] OWNER (arc close): restart sntnl.service onto 399f603 + live smoke
+      (phone-token agent block, incognito, Stop-kills-tool, HUD voice
+      providers); redeploy deploy/stt-4070/server.py on the 4070 for the
+      streaming-partials fix.
 - P2 notes from Chunk 1 sweep: only `shell` grants full tool access (a
   hand-edited DB scope "admin" row would be restricted — fail-closed, fine);
   mutating auth routes 500 (not friendly 503) while auth.json is damaged —
