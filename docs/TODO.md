@@ -1,9 +1,9 @@
 # S.N.T.N.L — TODO
 
-Last updated: 2026-07-13 — deep-review remediation arc STARTED: Chunk 1
-(token scope + auth fail-closed) COMPLETE on hud-shell, gate 4977/4/0,
-QA-swept; next = dispatch Chunk 2 (DB migrations + CalDAV) to Codex
-(operator go required per run).
+Last updated: 2026-07-13 eve — remediation chunks 1-4 COMPLETE on
+hud-shell (each conductor-reviewed + independently gate-verified); Chunk 5
+(voice) IN FLIGHT on Codex; operator lifted ALL Codex spend gates for this
+arc (free sol use at any effort). Chunk 6 prompt staged.
 
 ## Deep-review remediation arc (2026-07-13) — IN PROGRESS
 
@@ -19,12 +19,24 @@ Reviews: `docs/reviews/2026-07-13-deep-code-review.md` (Codex, 18 P1/14 P2)
       first-run, never overwritten), sec P2-2 (generated-image ownership
       fail-closed via src/media_security.py), sec P3-2 (64-bit TOTP backup
       codes, constant-time compare). THREAT_MODEL gap #4 rewritten.
-- [ ] Chunk 2 — DB migrations + CalDAV schema (Codex; P1-01, P1-02, P1-15, P2-11)
-- [ ] Chunk 3 — session persistence honesty (Codex; P1-04/05/16/17, P2-02/12;
-      incognito legacy-row purge APPROVED by operator 2026-07-13)
-- [ ] Chunk 4 — agent events + cancellation (Codex; P1-06/07/08, P2-01/14)
+- [x] Chunk 2 — DB migrations + CalDAV schema — 2c172c6, gate 4987/4/0
+      verified. FK-safe transactional rebuilds (also repairs DBs damaged by
+      the old migration), url→base_url row copy, surrogate calendar-event
+      IDs + (calendar_id, uid) uniqueness, explicit startup init_db().
+- [x] Chunk 3 — session persistence honesty — 3a770ee, gate 5011/4/0
+      verified. Transient incognito (memory-only messages, owner-scoped
+      lease purge, legacy rows scrubbed per operator approval), DB-backed
+      sidebar, locked+unique-temp 0600 auth/session writes, persistence
+      failures surfaced on-stream, single compact endpoint.
+- [x] Chunk 4 — agent events + cancellation — f5072c4, gate 5034/4/0
+      verified. Tool tasks cancelled+awaited with the run, ui_control
+      delivered exactly once (live event only), shared event allowlist in
+      src/agent_events.py (agent_prep/tool_progress/budget_exceeded now
+      forwarded), AI UI commands use real controls or fail honestly,
+      replay capped 2000 events/4MiB + bounded subscriber queues.
 - [ ] Chunk 5 — voice correctness incl. streaming-partials root cause
-      (Codex; P1-09/10, P2-07/13); OWNER: 4070 STT redeploy at arc close
+      (Codex IN FLIGHT; P1-09/10, P2-07/13); OWNER: 4070 STT redeploy at
+      arc close (deploy/stt-4070/server.py)
 - [ ] Chunk 6 — async hygiene + shell robustness (Codex; P1-11/12/18, P2-03/04)
 - [ ] CHECKPOINT after Chunk 6 (all P1s done) — reassess 7/8 with operator
 - [ ] Chunk 7 — service + frontend hardening sweep (Codex; P1-14 + P2/P3 tail)
