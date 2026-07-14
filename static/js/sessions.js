@@ -6,7 +6,7 @@ import uiModule, { autoResize, styledPrompt } from './ui.js';
 import markdownModule from './markdown.js';
 import chatRenderer from './chatRenderer.js';
 import { providerLogo } from './providers.js';
-import { initModelPicker, updateModelPicker } from './modelPicker.js';
+import { initModelPicker, syncModelSelection, updateModelPicker } from './modelPicker.js';
 import themeModule from './theme.js';
 import spinnerModule from './spinner.js';
 
@@ -3482,6 +3482,7 @@ const sessionModule = {
   getCurrentModel,
   getCurrentEndpointUrl,
   setCurrentSessionId,
+  syncModelSelection,
   initDragSort,
   updateModelPicker,
   markResearching,
@@ -3499,6 +3500,6 @@ const sessionModule = {
   setSortMode
 };
 
-export { updateModelPicker };
+export { syncModelSelection, updateModelPicker };
 
 export default sessionModule;

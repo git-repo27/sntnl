@@ -3,11 +3,52 @@
 // Handles: ui_control events, background stream management
 
 import uiModule from './ui.js';
-import Storage from './storage.js';
 import themeModule from './theme.js';
-import markdownModule from './markdown.js';
 import sessionModule from './sessions.js';
 import documentModule from './document.js';
+import memoryModule from './memory.js';
+
+// These are the same concrete controls/functions used by real user clicks.
+// The server emits only these canonical names; aliases are resolved server-side.
+const UI_TOGGLE_CONTROLS = Object.freeze({
+  web: { checkboxId: 'web-toggle', buttonId: 'web-toggle-btn' },
+  bash: { checkboxId: 'bash-toggle', buttonId: 'bash-toggle-btn' },
+  rag: { checkboxId: 'rag-toggle', buttonId: 'overflow-rag-btn' },
+  research: { checkboxId: 'research-toggle', buttonId: 'research-toggle-btn' },
+  incognito: { checkboxId: 'incognito-toggle', buttonId: 'incognito-btn' },
+});
+
+function applyToggleThroughControl(name, state) {
+  const target = UI_TOGGLE_CONTROLS[name];
+  if (!target) return false;
+  const checkbox = document.getElementById(target.checkboxId);
+  const button = document.getElementById(target.buttonId);
+  if (!checkbox || !button) return false;
+  if (!!checkbox.checked !== !!state) button.click();
+  return !!checkbox.checked === !!state;
+}
+
+const UI_PANEL_OPENERS = Object.freeze({
+  documents: () => sessionModule.openLibrary('documents'),
+  sessions: () => sessionModule.openLibrary('chats'),
+  memories: () => memoryModule.openPanel(),
+  skills: () => memoryModule.openPanel('skills'),
+  gallery: () => import('./gallery.js').then((mod) => mod.openGallery()),
+  email: () => import('./emailLibrary.js').then((mod) => mod.openEmailLibrary()),
+  notes: () => import('./notes.js').then((mod) => mod.openPanel()),
+  settings: () => import('./settings.js').then((mod) => mod.open()),
+  cookbook: () => import('./cookbook.js').then((mod) => mod.open()),
+});
+
+function openUIPanel(panel) {
+  const opener = UI_PANEL_OPENERS[panel];
+  if (!opener) return false;
+  const result = opener();
+  if (result && typeof result.catch === 'function') {
+    result.catch((error) => console.warn('open_panel failed:', panel, error));
+  }
+  return true;
+}
 
 /**
  * Handle a ui_control SSE event — AI-driven UI manipulation.
@@ -15,53 +56,22 @@ import documentModule from './document.js';
  */
 export function handleUIControl(uiData) {
   var uiEvent = uiData.ui_event || uiData;
-  var esc = uiModule.esc;
 
   try {
     if (uiEvent === 'toggle' || uiData.ui_event === 'toggle') {
-      var toggleMap = {
-        web: 'web-toggle', bash: 'bash-toggle', rag: 'rag-toggle',
-        research: 'research-toggle', incognito: 'incognito-toggle',
-      };
-      var btnMap = {
-        web: 'web-toggle-btn', bash: 'bash-toggle-btn', rag: 'rag-indicator-btn',
-      };
-      var chkId = toggleMap[uiData.toggle_name];
-      var btnId = btnMap[uiData.toggle_name];
-      if (uiData.toggle_name === 'rag' && window._syncRagIndicator) {
-        window._syncRagIndicator(!!uiData.state);
-      } else {
-        if (chkId) {
-          var chk = document.getElementById(chkId);
-          if (chk) chk.checked = !!uiData.state;
-        }
-        if (btnId) {
-          var btn = document.getElementById(btnId);
-          if (btn) btn.classList.toggle('active', !!uiData.state);
-        }
+      if (!applyToggleThroughControl(uiData.toggle_name, uiData.state)) {
+        console.warn('ui_control toggle target unavailable:', uiData.toggle_name);
       }
-      var ts = Storage.getJSON(Storage.KEYS.TOGGLES, {});
-      ts[uiData.toggle_name] = !!uiData.state;
-      Storage.setJSON(Storage.KEYS.TOGGLES, ts);
 
     } else if (uiEvent === 'set_mode' || uiData.ui_event === 'set_mode') {
       var modeVal = uiData.mode;
-      var agentBtn = document.getElementById('mode-agent-btn');
-      var chatBtn = document.getElementById('mode-chat-btn');
-      if (agentBtn && chatBtn) {
-        agentBtn.classList.toggle('active', modeVal === 'agent');
-        chatBtn.classList.toggle('active', modeVal !== 'agent');
-      }
-      var ts2 = Storage.getJSON(Storage.KEYS.TOGGLES, {});
-      ts2.mode = modeVal;
-      Storage.setJSON(Storage.KEYS.TOGGLES, ts2);
-      document.querySelectorAll('[data-mode-tool]').forEach(function(b) {
-        b.style.display = modeVal === 'agent' ? '' : 'none';
-      });
+      var modeBtn = document.getElementById(modeVal === 'agent' ? 'mode-agent-btn' : 'mode-chat-btn');
+      if (modeBtn && !modeBtn.classList.contains('active')) modeBtn.click();
 
     } else if (uiEvent === 'switch_model' || uiData.ui_event === 'switch_model') {
-      var modelDisplay = document.querySelector('.current-model-name, #current-model');
-      if (modelDisplay) modelDisplay.textContent = uiData.model;
+      if (!sessionModule.syncModelSelection(uiData.model, uiData.endpoint_url)) {
+        console.warn('ui_control model target unavailable:', uiData.model);
+      }
 
     } else if (uiEvent === 'set_theme' || uiData.ui_event === 'set_theme') {
       var tm = themeModule;
@@ -144,44 +154,7 @@ export function handleUIControl(uiData) {
       }
 
     } else if (uiEvent === 'open_panel' || uiData.ui_event === 'open_panel') {
-      var panel = uiData.panel;
-      if (panel === 'documents') {
-        import('./documentLibrary.js').then(function(mod) {
-          var fn = mod.openLibrary || (mod.default && mod.default.openLibrary);
-          if (fn) fn();
-        }).catch(function(){});
-      } else if (panel === 'gallery') {
-        import('./gallery.js').then(function(mod) {
-          var fn = mod.openGallery || (mod.default && mod.default.openGallery);
-          if (fn) fn();
-        }).catch(function(){});
-      } else if (panel === 'email') {
-        import('./emailLibrary.js').then(function(mod) {
-          var fn = mod.openEmailLibrary || (mod.default && mod.default.openEmailLibrary);
-          if (fn) fn();
-        }).catch(function(){});
-      } else if (panel === 'sessions') {
-        import('./sessions.js').then(function(mod) {
-          var fn = mod.openLibrary || (mod.default && mod.default.openLibrary);
-          if (fn) fn();
-        }).catch(function(){});
-      } else if (panel === 'cookbook') {
-        import('./cookbook.js').then(function(mod) {
-          var fn = mod.open || (mod.default && mod.default.open);
-          if (fn) fn();
-        }).catch(function(){});
-      } else if (panel === 'notes') {
-        import('./notes.js').then(function(mod) {
-          var fn = mod.openPanel || mod.openNotes || (mod.default && (mod.default.openPanel || mod.default.openNotes));
-          if (fn) fn();
-        }).catch(function(){});
-      } else if (panel === 'memories' || panel === 'skills' || panel === 'settings') {
-        // These live in the sidebar / settings drawer — most just need
-        // an existing button click.
-        var ids = { memories: 'tool-memory-btn', skills: 'skills-btn', settings: 'open-settings-btn' };
-        var btn = document.getElementById(ids[panel]);
-        if (btn) btn.click();
-      }
+      if (!openUIPanel(uiData.panel)) console.warn('ui_control panel target unavailable:', uiData.panel);
 
     } else if (uiEvent === 'open_email_reply' || uiData.ui_event === 'open_email_reply') {
       try {

@@ -20,6 +20,7 @@ from src.llm_core import (
     stream_llm_with_fallback,
     _is_ollama_native_url,
 )
+from src.agent_events import AGENT_STREAM_EVENT_TYPES, agent_sse_event
 from src.model_context import estimate_tokens
 from src.settings import get_setting
 from src.prompt_security import untrusted_context_message
@@ -131,7 +132,7 @@ _API_AGENT_RULES = """\
 - YOU DECLARE WHEN THE JOB IS DONE — not a timer. Keep taking concrete steps while the task still needs them; don't quit early just because you've made a few calls. Three ways to end a turn: (1) DONE — before declaring it, verify every concrete deliverable the user asked for actually exists or succeeded; then stop calling tools and write the final answer (that IS your "done" signal); (2) BLOCKED — you can't proceed (missing capability, permission denied, unobtainable data), so state plainly what's blocking you and stop; (3) keep going with the single most useful next step. Never trail off mid-task without (1) or (2), and never repeat a call you already ran.
 - Calendar: call `manage_calendar` with `action=list_calendars` FIRST before create/update/delete operations.
 - "Create/add/write a note" / "notes" / "todos" / "remind me to X at <time>" → use `manage_notes`. Do NOT store notes in `manage_memory`; memory is for persistent facts/preferences about the user, not note content. For reminders, include a `due_date`; for todos, use `note_type=checklist` when appropriate. `manage_tasks` is for RECURRING background AI jobs, NOT for one-off user reminders.
-- "Disable/turn off/enable/turn on <tool>" (shell, search, research, browser, documents, incognito, etc.) → call `ui_control` with `toggle <name> <on|off>`. Aliases accepted: shell→bash, search→web, deepresearch→research, documents→document_editor. NEVER record this as a memory — the user wants the toggle flipped, not a note about preferring it.
+- "Disable/turn off/enable/turn on <tool>" (shell, search, research, browser, incognito, etc.) → call `ui_control` with `toggle <name> <on|off>`. Aliases accepted: shell→bash, search→web, deepresearch→research, private→incognito. The document editor has no on/off toggle; use `open_panel documents` to open its library. NEVER record this as a memory — the user wants the toggle flipped, not a note about preferring it.
 - "Research X" / "do research on X" / "look into Y" / "deep dive on Z" → call `trigger_research` with `topic`. This starts a live job that appears in the Deep Research sidebar (streams progress + final report). **Do NOT use `web_search` for these** — saw the agent do a plain web_search for "do research on X" when the user wanted the deep-research job. "research X" is a deep-research request, not a quick lookup. (web_search is only for a single quick fact mid-task.) Do NOT POST /api/research/start via app_api either — blocked. After starting, tell the user it's running in the Deep Research sidebar. Only if the user explicitly wants it inline/quick should you fall back to web_search.
 - "Open/show <panel>" (documents, library, gallery, email, inbox, sessions, brain/memories, skills, settings, notes, cookbook) → call `ui_control` with `open_panel <name>`. Panel aliases: library/doc/docs/document→documents, images→gallery, mail/inbox/emails→email, chats/history→sessions, memory/memories→brain, preferences→settings, models/serve/serving→cookbook. CRITICAL: "open memory/memories/brain" / "open skills" / "open notes" / "open documents" / "open cookbook" means OPEN THE PANEL — call `ui_control`, NOT a manage/list tool. The "manage_*" tools list contents in chat; `ui_control open_panel` opens the visual modal the user is asking for.
 - "Write/draft a reply saying X" for an open/read email → call `ui_control` with `action="open_email_reply"`, the email `uid`/`folder`, `mode="reply"`, and `body` containing the drafted reply. This opens the same email compose document as clicking Reply and DOES NOT send. Do NOT call `reply_to_email` unless the user explicitly says to send immediately.
@@ -482,7 +483,7 @@ If the user asks for a reminder/alarm before the event, pass `reminder_minutes` 
     "send_to_session": "- ```send_to_session``` — Send a message to another session. Line 1 = session_id, rest = message. Use for orchestrating work across sessions.",
     "search_chats": "- ```search_chats``` — Search past session transcripts for direct conversation evidence. Use when user asks 'did we discuss X?', 'find the conversation about Y', or when prior chat context is more appropriate than persistent memory.",
     "pipeline": "- ```pipeline``` — Run a multi-step AI pipeline. Args (JSON) with ordered steps, each specifying a model and prompt. Use for complex workflows.",
-    "ui_control": "- ```ui_control``` — Control the UI: toggle tools on/off, OPEN PANELS, open email reply drafts, switch models, change themes. Commands: `toggle <name> on/off` (names: bash/shell, web/search, research, incognito, document_editor/documents), `open_panel <name>` (panels: documents, gallery, email, sessions, notes, memories/brain, skills, settings, cookbook), `open_email_reply <uid> <folder> <reply|reply-all|ai-reply> <body text>` (opens an email compose document pre-filled with body, DOES NOT send; use this for normal “write/draft a reply saying X” requests), `set_mode agent/chat`, `switch_model <name>`, `set_theme <preset>`, `create_theme <name> <bg> <fg> <panel> <border> <accent>` (optional key=val for advanced colors AND background effects: bgPattern=<none|dots|synapse|rain|constellations|perlin-flow|petals|sparkles|embers>, bgEffectColor=#RRGGBB, bgEffectIntensity=<num>, bgEffectSize=<num>, frosted=true|false). \"open documents\" / \"open library\" / \"show gallery\" / \"open inbox\" / \"open notes\" / \"open cookbook\" all map to `open_panel <name>`. Built-in theme presets: dark, light, midnight, paper, cyberpunk, retrowave, forest, ocean, ume, copper, terminal, organs, lavender, gpt, claude, cute. For any other vibe/name, use create_theme.",
+    "ui_control": "- ```ui_control``` — Control the UI: toggle tools on/off, OPEN PANELS, open email reply drafts, switch models, change themes. Commands: `toggle <name> on/off` (names: bash/shell, web/search, rag, research, incognito/private), `open_panel <name>` (panels: documents, gallery, email, sessions, notes, memories/brain, skills, settings, cookbook), `open_email_reply <uid> <folder> <reply|reply-all|ai-reply> <body text>` (opens an email compose document pre-filled with body, DOES NOT send; use this for normal “write/draft a reply saying X” requests), `set_mode agent/chat`, `switch_model <name>`, `set_theme <preset>`, `create_theme <name> <bg> <fg> <panel> <border> <accent>` (optional key=val for advanced colors AND background effects: bgPattern=<none|dots|synapse|rain|constellations|perlin-flow|petals|sparkles|embers>, bgEffectColor=#RRGGBB, bgEffectIntensity=<num>, bgEffectSize=<num>, frosted=true|false). The document editor has no on/off toggle; use `open_panel documents`. \"open documents\" / \"open library\" / \"show gallery\" / \"open inbox\" / \"open notes\" / \"open cookbook\" all map to `open_panel <name>`. Built-in theme presets: dark, light, midnight, paper, cyberpunk, retrowave, forest, ocean, ume, copper, terminal, organs, lavender, gpt, claude, cute. For any other vibe/name, use create_theme.",
     "ask_user": "- ```ask_user``` — Ask the user a multiple-choice question when the task is genuinely ambiguous and the answer changes what you do next (pick an approach, confirm an assumption, choose a target). Args (JSON): {\"question\": \"...\", \"options\": [{\"label\": \"...\", \"description\": \"...\"?}, ...], \"multi\": false?}. 2-6 options. The user gets clickable buttons; calling this ENDS your turn and their choice comes back as your next message. Prefer sensible defaults — only ask when you truly can't proceed well without their input.",
     "update_plan": "- ```update_plan``` — While executing an approved plan, write the plan back: tick steps done or revise them. Args (JSON): {\"plan\": \"- [x] done step\\n- [ ] next step\"}. Always pass the COMPLETE checklist, not a diff. Call it after finishing each step (mark it `- [x]`) and whenever the user asks to change the plan. The user's docked plan window updates live. Does nothing if there's no active plan.",
     "list_served_models": "- ```list_served_models``` — Show what the Cookbook (LLM-serving subsystem) is currently running. NO args. Use this for ANY 'what's running' / 'what's serving' / 'show my cookbook' / 'is anything up' query. DO NOT shell out (`ps aux`, `docker ps`, etc.) — this tool is the source of truth. Failed serve tasks include recent logs plus diagnosis/retry suggestions; use those suggestions to call `serve_model` again with an adjusted command when appropriate.",
@@ -2451,18 +2452,25 @@ async def stream_agent_loop(
                     if data.get("type") == "model_actual":
                         direct_actual_model = data.get("model") or direct_actual_model
                         data["requested_model"] = model
-                        yield f"data: {json.dumps(data)}\n\n"
+                        yield agent_sse_event(
+                            "model_actual",
+                            **{key: value for key, value in data.items() if key != "type"},
+                        )
                         continue
                     if data.get("type") == "fallback":
                         direct_actual_model = data.get("answered_by") or direct_actual_model
-                        yield chunk
+                        yield agent_sse_event(
+                            "fallback",
+                            **{key: value for key, value in data.items() if key != "type"},
+                        )
                         continue
                     if "delta" in data:
                         if not data.get("thinking"):
                             direct_response += data.get("delta", "")
                         yield chunk
                         continue
-                    yield chunk
+                    if data.get("type") in AGENT_STREAM_EVENT_TYPES:
+                        yield chunk
                 elif chunk.startswith("event: "):
                     yield chunk
         except Exception as _direct_err:
@@ -2488,7 +2496,7 @@ async def stream_agent_loop(
             "tool_calls": 0,
             "direct_low_signal": True,
         }
-        yield f"data: {json.dumps({'type': 'metrics', 'data': metrics})}\n\n"
+        yield agent_sse_event("metrics", data=metrics)
         yield "data: [DONE]\n\n"
         return
 
@@ -2874,7 +2882,10 @@ async def stream_agent_loop(
         context_length,
         {k: round(v, 3) for k, v in prep_timings.items()},
     )
-    yield f"data: {json.dumps({'type': 'agent_prep', 'data': {k: round(v, 3) for k, v in prep_timings.items()}})}\n\n"
+    yield agent_sse_event(
+        "agent_prep",
+        data={k: round(v, 3) for k, v in prep_timings.items()},
+    )
 
     full_response = ""
     total_start = time.time()
@@ -3098,7 +3109,9 @@ async def stream_agent_loop(
                                     except Exception:
                                         lang = lm.group(1)
                                 logger.info(f"Doc streaming: open title={title!r} lang={lang!r}")
-                                yield f'data: {json.dumps({"type": "doc_stream_open", "title": title, "language": lang})}\n\n'
+                                yield agent_sse_event(
+                                    "doc_stream_open", title=title, language=lang
+                                )
                         if _doc_opened:
                             cm = re.search(r'"content"\s*:\s*"', _doc_acc)
                             if cm:
@@ -3113,7 +3126,9 @@ async def stream_agent_loop(
                                         decoded = raw.replace('\\n', '\n').replace('\\t', '\t').replace('\\"', '"').replace('\\\\', '\\')
                                 if len(decoded) > _doc_last_len:
                                     _doc_last_len = len(decoded)
-                                    yield f'data: {json.dumps({"type": "doc_stream_delta", "content": decoded})}\n\n'
+                                    yield agent_sse_event(
+                                        "doc_stream_delta", content=decoded
+                                    )
                     elif data.get("type") == "tool_calls":
                         native_tool_calls = data.get("calls", [])
                         logger.info(f"Agent round {round_num}: received {len(native_tool_calls)} native tool call(s)")
@@ -3139,11 +3154,17 @@ async def stream_agent_loop(
                         actual_model = data.get("answered_by") or actual_model
                         logger.warning(f"[agent] round {round_num} fell back: "
                                        f"{data.get('selected_model')} -> {data.get('answered_by')}")
-                        yield chunk
+                        yield agent_sse_event(
+                            "fallback",
+                            **{key: value for key, value in data.items() if key != "type"},
+                        )
                     elif data.get("type") == "model_actual":
                         actual_model = data.get("model") or actual_model
                         data["requested_model"] = requested_model
-                        yield f"data: {json.dumps(data)}\n\n"
+                        yield agent_sse_event(
+                            "model_actual",
+                            **{key: value for key, value in data.items() if key != "type"},
+                        )
                     elif "delta" in data:
                         if not first_token_received:
                             time_to_first_token = time.time() - total_start
@@ -3211,7 +3232,9 @@ async def stream_agent_loop(
                                     if _flang:
                                         _doc_fence_offset += len(_fl[1]) + 1
                                     _doc_last_len = 0
-                                    yield f'data: {json.dumps({"type": "doc_stream_open", "title": _ft, "language": _flang})}\n\n'
+                                    yield agent_sse_event(
+                                        "doc_stream_open", title=_ft, language=_flang
+                                    )
                             if _doc_opened:
                                 _rc = round_response[_doc_fence_offset:]
                                 _ci = _rc.find('\n```')
@@ -3219,7 +3242,9 @@ async def stream_agent_loop(
                                     _rc = _rc[:_ci]
                                 if len(_rc) > _doc_last_len:
                                     _doc_last_len = len(_rc)
-                                    yield f'data: {json.dumps({"type": "doc_stream_delta", "content": _rc})}\n\n'
+                                    yield agent_sse_event(
+                                        "doc_stream_delta", content=_rc
+                                    )
                                 # If the closing fence has arrived, finalise
                                 # this block and arm detection of the NEXT
                                 # one. The model can emit multiple
@@ -3360,8 +3385,10 @@ async def stream_agent_loop(
                 tb = ToolBlock("create_document", f"{doc_title}\n{doc_lang}\n{code_body}")
                 tool_blocks.append(tb)
                 # Stream the document open event
-                yield f'data: {json.dumps({"type": "doc_stream_open", "title": doc_title, "language": doc_lang})}\n\n'
-                yield f'data: {json.dumps({"type": "doc_stream_delta", "content": code_body})}\n\n'
+                yield agent_sse_event(
+                    "doc_stream_open", title=doc_title, language=doc_lang
+                )
+                yield agent_sse_event("doc_stream_delta", content=code_body)
                 logger.info(f"Auto-created document from {lang_tag} code block ({code_body.count(chr(10))+1} lines)")
                 break  # only auto-create one document per round
 
@@ -3393,7 +3420,7 @@ async def stream_agent_loop(
                     # effectful turn. Opt-in via setting for strong models.
                     and get_setting("agent_verifier_subagent", False)):
                 # Brief "working" indicator while the verifier runs.
-                yield f'data: {json.dumps({"type": "agent_step", "round": round_num})}\n\n'
+                yield agent_sse_event("agent_step", round=round_num)
                 _vfail = await _run_verifier_subagent(
                     _verifier_instruction,
                     _build_actions_snapshot(tool_events),
@@ -3467,7 +3494,7 @@ async def stream_agent_loop(
                     ),
                 })
                 # Visible signal in the stream so the user knows we caught it.
-                yield f'data: {json.dumps({"type": "agent_step", "round": round_num + 1})}\n\n'
+                yield agent_sse_event("agent_step", round=round_num + 1)
                 continue
             break  # no tools — done
 
@@ -3526,7 +3553,7 @@ async def stream_agent_loop(
                 ),
             })
             full_response += "\n\n"
-            yield f'data: {json.dumps({"type": "agent_step", "round": round_num + 1})}\n\n'
+            yield agent_sse_event("agent_step", round=round_num + 1)
             continue
 
         # Pre-stream document content for fenced tool blocks (non-native path)
@@ -3553,15 +3580,19 @@ async def stream_agent_loop(
                         lang = lines[1].strip()
                         content_start = 2
                     content = "\n".join(lines[content_start:]) if len(lines) > content_start else ""
-                    yield f'data: {json.dumps({"type": "doc_stream_open", "title": title, "language": lang})}\n\n'
+                    yield agent_sse_event(
+                        "doc_stream_open", title=title, language=lang
+                    )
                     if content:
-                        yield f'data: {json.dumps({"type": "doc_stream_delta", "content": content})}\n\n'
+                        yield agent_sse_event("doc_stream_delta", content=content)
                     break
                 elif block.tool_type == "update_document":
                     # Pre-stream the full replacement content so user sees it immediately
                     content = block.content.strip()
-                    yield f'data: {json.dumps({"type": "doc_stream_open", "title": "", "language": ""})}\n\n'
-                    yield f'data: {json.dumps({"type": "doc_stream_delta", "content": content})}\n\n'
+                    yield agent_sse_event(
+                        "doc_stream_open", title="", language=""
+                    )
+                    yield agent_sse_event("doc_stream_delta", content=content)
                     break
 
         # Execute each tool block
@@ -3571,7 +3602,9 @@ async def stream_agent_loop(
         for i, block in enumerate(tool_blocks):
             # --- Tool budget check ---
             if max_tool_calls > 0 and total_tool_calls >= max_tool_calls:
-                yield f'data: {json.dumps({"type": "budget_exceeded", "limit": max_tool_calls, "used": total_tool_calls})}\n\n'
+                yield agent_sse_event(
+                    "budget_exceeded", limit=max_tool_calls, used=total_tool_calls
+                )
                 budget_hit = True
                 break
 
@@ -3594,8 +3627,12 @@ async def stream_agent_loop(
                 }
                 logger.info("Tool blocked before start by policy: %s", block.tool_type)
             else:
-                yield (
-                    f'data: {json.dumps({"type": "tool_start", "tool": block.tool_type, "command": cmd_display, "full_command": full_command, "round": round_num})}\n\n'
+                yield agent_sse_event(
+                    "tool_start",
+                    tool=block.tool_type,
+                    command=cmd_display,
+                    full_command=full_command,
+                    round=round_num,
                 )
 
                 # Streaming progress for long-running tools (bash, python).
@@ -3624,16 +3661,42 @@ async def stream_agent_loop(
                         await _progress_q.put(None)
 
                 _tool_task = asyncio.create_task(_run_tool())
-                # Drain progress events as they arrive — block until the
-                # next event OR the tool finishes (sentinel = None).
-                while True:
-                    evt = await _progress_q.get()
-                    if evt is None:
-                        break
-                    yield (
-                        f'data: {json.dumps({"type": "tool_progress", "tool": block.tool_type, "round": round_num, **evt})}\n\n'
-                    )
-                desc, result = await _tool_task
+                try:
+                    # Drain progress events as they arrive — block until the
+                    # next event OR the tool finishes (sentinel = None).
+                    while True:
+                        evt = await _progress_q.get()
+                        if evt is None:
+                            break
+                        progress_payload = {
+                            "tool": block.tool_type,
+                            "round": round_num,
+                            **evt,
+                        }
+                        progress_payload.pop("type", None)
+                        yield agent_sse_event(
+                            "tool_progress",
+                            **progress_payload,
+                        )
+                    desc, result = await _tool_task
+                finally:
+                    # This generator owns the child task. A Stop request,
+                    # consumer cancellation, or ``aclose()`` while the progress
+                    # drainer is waiting must not leave the tool running after
+                    # the agent stream has ended.
+                    if not _tool_task.done():
+                        _tool_task.cancel()
+                        try:
+                            await _tool_task
+                        except asyncio.CancelledError:
+                            pass
+                        except Exception:
+                            # Cleanup failure must not replace the outer
+                            # cancellation/GeneratorExit that stopped the run.
+                            logger.exception(
+                                "Tool task failed while being cancelled: %s",
+                                block.tool_type,
+                            )
 
             # A skill the model just loaded can prescribe tools that weren't
             # RAG-selected this turn (declared via requires_toolsets in its
@@ -3688,7 +3751,9 @@ async def stream_agent_loop(
                     if _src_end >= 0:
                         try:
                             _extracted_sources = json.loads(_src_text[_src_idx + len(_src_marker):_src_end])
-                            yield f'data: {json.dumps({"type": "web_sources", "data": _extracted_sources})}\n\n'
+                            yield agent_sse_event(
+                                "web_sources", data=_extracted_sources
+                            )
                             # Strip the marker from the result so it doesn't show in chat
                             _clean = _src_text[:_src_idx].rstrip()
                             if "output" in result:
@@ -3704,19 +3769,24 @@ async def stream_agent_loop(
             # document panel handles this; no need to show content in chat.
             if is_doc_tool and "action" in result:
                 if result["action"] == "suggest":
-                    yield (
-                        f'data: {json.dumps({"type": "doc_suggestions", "doc_id": result["doc_id"], "suggestions": result["suggestions"]})}\n\n'
+                    yield agent_sse_event(
+                        "doc_suggestions",
+                        doc_id=result["doc_id"],
+                        suggestions=result["suggestions"],
                     )
                 else:
-                    yield (
-                        f'data: {json.dumps({"type": "doc_update", "doc_id": result["doc_id"], "content": result["content"], "version": result["version"], "title": result.get("title", ""), "language": result.get("language")})}\n\n'
+                    yield agent_sse_event(
+                        "doc_update",
+                        doc_id=result["doc_id"],
+                        content=result["content"],
+                        version=result["version"],
+                        title=result.get("title", ""),
+                        language=result.get("language"),
                     )
 
             # Emit ui_control event for frontend to apply UI changes
             if "ui_event" in result:
-                yield (
-                    f'data: {json.dumps({"type": "ui_control", "data": result})}\n\n'
-                )
+                yield agent_sse_event("ui_control", data=result)
 
             # ask_user: remember the payload now, but emit the interactive event
             # only *after* tool_output below.  Emitting it before tool_output let
@@ -3745,9 +3815,7 @@ async def stream_agent_loop(
             # Push it to the frontend so the stored plan + docked window update
             # live. Does NOT end the turn — the agent keeps working.
             if "plan_update" in result:
-                yield (
-                    f'data: {json.dumps({"type": "plan_update", "data": result["plan_update"]})}\n\n'
-                )
+                yield agent_sse_event("plan_update", data=result["plan_update"])
 
             # Build output for frontend tool bubble.
             # Document tools get a short summary — content goes to the editor panel.
@@ -3791,8 +3859,10 @@ async def stream_agent_loop(
             elif "error" in result:
                 output_text = _truncate(result["error"])
 
-            # Emit tool_output (include ui_event data if present)
-            tool_output_data = {"type": "tool_output", "tool": block.tool_type, "command": cmd_display, "output": output_text, "exit_code": result.get("exit_code")}
+            # Emit the settled tool trace. UI actions travel only in the
+            # standalone ui_control event above so live clients apply them once;
+            # replay/history must not re-run side effects from a tool trace.
+            tool_output_data = {"tool": block.tool_type, "command": cmd_display, "output": output_text, "exit_code": result.get("exit_code")}
             if is_doc_tool and "action" in result:
                 tool_output_data.update({
                     "doc_id": result.get("doc_id"),
@@ -3806,23 +3876,6 @@ async def stream_agent_loop(
                 # Keep enough state in the streamed tool result for alternate
                 # clients to render the prompt without depending on event order.
                 tool_output_data["ask_user"] = _pending_ask_user_event
-            if "ui_event" in result:
-                tool_output_data["ui_event"] = result["ui_event"]
-                for k in (
-                    "toggle_name", "state", "mode", "model", "endpoint_url",
-                    "theme_name", "colors",
-                    # ui_control open_email_reply payload — without these the
-                    # frontend openReplyDraft bails on undefined uid and the
-                    # reply window silently never opens.
-                    "uid", "folder", "account_id",
-                    # Optional pre-filled body for open_email_reply so the
-                    # agent can compose-and-open in one tool call.
-                    "body",
-                    # ui_control open_panel payload
-                    "panel",
-                ):
-                    if k in result:
-                        tool_output_data[k] = result[k]
             # Forward image data from generate_image tool
             for k in ("image_url", "image_prompt", "image_model", "image_size", "image_quality"):
                 if k in result:
@@ -3834,30 +3887,26 @@ async def stream_agent_loop(
             # Forward a file-write diff for inline before/after rendering
             if "diff" in result:
                 tool_output_data["diff"] = result["diff"]
-            yield f'data: {json.dumps(tool_output_data)}\n\n'
+            yield agent_sse_event("tool_output", **tool_output_data)
 
             # This must be the final UI event for ask_user: the frontend appends
             # the card below the now-settled tool node and cancels any between-
             # round spinner.  The turn ends after the current tool batch.
             if _pending_ask_user_event:
-                yield (
-                    f'data: {json.dumps({"type": "ask_user", "data": _pending_ask_user_event})}\n\n'
-                )
+                yield agent_sse_event("ask_user", data=_pending_ask_user_event)
 
             # Native document tools open in the editor + carry the REAL doc id.
             # Emit a doc_update so the frontend opens/activates it and sends it
             # back as active_doc_id next turn (otherwise the agent can't "see"
             # the document it just created on the follow-up message).
             if block.tool_type in ("create_document", "update_document", "edit_document") and result.get("doc_id"):
-                yield (
-                    'data: ' + json.dumps({
-                        "type": "doc_update",
-                        "doc_id": result["doc_id"],
-                        "title": result.get("title", ""),
-                        "language": result.get("language", ""),
-                        "content": result.get("content", ""),
-                        "version": result.get("version", 1),
-                    }) + '\n\n'
+                yield agent_sse_event(
+                    "doc_update",
+                    doc_id=result["doc_id"],
+                    title=result.get("title", ""),
+                    language=result.get("language", ""),
+                    content=result.get("content", ""),
+                    version=result.get("version", 1),
                 )
 
             # Inline research: emit the open-link as part of the assistant's
@@ -3962,9 +4011,7 @@ async def stream_agent_loop(
                              round_reasoning=round_reasoning)
 
         # Emit agent_step event
-        yield (
-            f'data: {json.dumps({"type": "agent_step", "round": round_num + 1})}\n\n'
-        )
+        yield agent_sse_event("agent_step", round=round_num + 1)
 
         # Separator in accumulated response
         full_response += "\n\n"
@@ -3981,7 +4028,7 @@ async def stream_agent_loop(
     # can show a "Continue" affordance instead of the turn just stopping.
     if _exhausted_rounds:
         logger.info("[agent] round cap (%d) reached mid-task — emitting rounds_exhausted", max_rounds)
-        yield f'data: {json.dumps({"type": "rounds_exhausted", "rounds": max_rounds})}\n\n'
+        yield agent_sse_event("rounds_exhausted", rounds=max_rounds)
 
     # If the response is completely empty and no tools were executed,
     # yield a fallback message so the user is not left hanging.
@@ -4003,7 +4050,7 @@ async def stream_agent_loop(
         backend_prefill_tps=backend_prefill_tps,
     )
     metrics["requested_model"] = requested_model
-    yield f"data: {json.dumps({'type': 'metrics', 'data': metrics})}\n\n"
+    yield agent_sse_event("metrics", data=metrics)
 
     # Teacher-escalation: inline takeover visible in the chat stream.
     # The student just finished; if Tier 1 flags failure, the teacher

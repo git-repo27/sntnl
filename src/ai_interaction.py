@@ -560,6 +560,15 @@ async def do_manage_rag(content: str, session_id: Optional[str] = None) -> Dict:
 # UI control tool (returns events for frontend to apply)
 # ---------------------------------------------------------------------------
 
+# Canonical names emitted to the browser. Keep aliases at this boundary so the
+# frontend only has to implement one handler for each supported target.
+UI_CONTROL_TOGGLES = frozenset({"web", "bash", "rag", "research", "incognito"})
+UI_CONTROL_PANELS = frozenset({
+    "documents", "gallery", "email", "sessions", "notes", "memories",
+    "skills", "settings", "cookbook",
+})
+
+
 async def do_ui_control(content: str, session_id: Optional[str] = None, owner: Optional[str] = None) -> Dict:
     """Control frontend UI: toggle settings, switch model, change theme.
 
@@ -568,7 +577,7 @@ async def do_ui_control(content: str, session_id: Optional[str] = None, owner: O
       Line 2+: action-specific params
 
     Actions:
-      toggle <name> <on|off>  — Toggle a setting (web, bash, rag, research, incognito, document_editor)
+      toggle <name> <on|off>  — Toggle a setting (web, bash, rag, research, incognito)
       set_mode <agent|chat>   — Switch between agent and chat mode
       switch_model <model>    — Change the model for the current session
       set_theme <preset>      — Apply a built-in theme preset (dark, light, midnight, paper, cyberpunk, retrowave, forest, ocean, ume, copper, terminal, organs, lavender, gpt, claude, cute)
@@ -587,7 +596,7 @@ async def do_ui_control(content: str, session_id: Optional[str] = None, owner: O
     if action == "toggle":
         if len(parts) < 3:
             return {"error": "toggle needs: toggle <name> <on|off>"}
-        toggle_name = parts[1].lower()
+        requested_toggle = parts[1].lower()
         state = parts[2].lower() in ("on", "true", "1", "yes", "enable", "enabled")
         # Friendly aliases — users say "shell" / "search" naturally.
         _toggle_aliases = {
@@ -598,15 +607,18 @@ async def do_ui_control(content: str, session_id: Optional[str] = None, owner: O
             "web_search": "web",
             "deepresearch": "research",
             "deep_research": "research",
-            "documents": "document_editor",
-            "doc": "document_editor",
-            "docs": "document_editor",
             "private": "incognito",
         }
-        toggle_name = _toggle_aliases.get(toggle_name, toggle_name)
-        valid_toggles = {"web", "bash", "rag", "research", "incognito", "document_editor"}
-        if toggle_name not in valid_toggles:
-            return {"error": f"Unknown toggle '{toggle_name}'. Valid: {', '.join(sorted(valid_toggles))}"}
+        if requested_toggle in {"document_editor", "documents", "document", "doc", "docs"}:
+            return {
+                "error": (
+                    "The document editor has no on/off UI control. "
+                    "Use 'open_panel documents' to open the document library."
+                )
+            }
+        toggle_name = _toggle_aliases.get(requested_toggle, requested_toggle)
+        if toggle_name not in UI_CONTROL_TOGGLES:
+            return {"error": f"Unknown toggle '{toggle_name}'. Valid: {', '.join(sorted(UI_CONTROL_TOGGLES))}"}
         return {
             "ui_event": "toggle",
             "toggle_name": toggle_name,
@@ -809,8 +821,8 @@ async def do_ui_control(content: str, session_id: Optional[str] = None, owner: O
             "serving": "cookbook",
         }
         target = _panel_aliases.get(panel)
-        if not target:
-            return {"error": f"Unknown panel '{panel}'. Valid: documents, gallery, email, sessions, notes, memories, skills, settings, cookbook."}
+        if not target or target not in UI_CONTROL_PANELS:
+            return {"error": f"Unknown panel '{panel}'. Valid: {', '.join(sorted(UI_CONTROL_PANELS))}."}
         return {
             "ui_event": "open_panel",
             "panel": target,
@@ -871,7 +883,7 @@ async def do_ui_control(content: str, session_id: Optional[str] = None, owner: O
         return {
             "results": (
                 "Toggle states are managed client-side in localStorage. "
-                "Available toggles: web, bash, rag, research, incognito, document_editor. "
+                "Available toggles: web, bash, rag, research, incognito. "
                 "Use 'toggle <name> <on|off>' to change them."
             )
         }

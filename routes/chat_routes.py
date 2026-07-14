@@ -16,6 +16,7 @@ from core.models import ChatMessage
 from src.request_models import ChatRequest
 from src.llm_core import llm_call_async, stream_llm, stream_llm_with_fallback
 from src.agent_loop import stream_agent_loop
+from src.agent_events import AGENT_STREAM_EVENT_TYPES
 from src import agent_runs
 from src.model_context import estimate_tokens
 from src.chat_helpers import coerce_message_and_session
@@ -1435,41 +1436,33 @@ def setup_chat_routes(
                                         full_response += data["delta"]
                                         _stream_set(session, partial=full_response)
                                     yield chunk
-                                elif data.get("type") == "web_sources":
-                                    web_sources = data.get("data", [])
-                                    yield chunk
-                                elif data.get("type") in (
-                                    "tool_start", "tool_output", "agent_step",
-                                    "doc_stream_open", "doc_stream_delta",
-                                    "doc_update", "doc_suggestions", "ui_control",
-                                    "rounds_exhausted",
-                                    "ask_user",
-                                    "plan_update",
-                                ):
-                                    if data.get("type") == "agent_step":
+                                elif data.get("type") in AGENT_STREAM_EVENT_TYPES:
+                                    event_type = data["type"]
+                                    if event_type == "web_sources":
+                                        web_sources = data.get("data", [])
+                                    elif event_type == "agent_step":
                                         _agent_rounds = max(_agent_rounds, data.get("round", 1))
-                                    elif data.get("type") == "tool_start":
+                                    elif event_type == "tool_start":
                                         _agent_tool_calls += 1
+                                    elif event_type == "fallback":
+                                        # Selected model failed; a fallback answered.
+                                        # Forward the notice and remember the real
+                                        # model so metrics reflect it, not the masked
+                                        # selected model.
+                                        _answered_by = data.get("answered_by") or _answered_by
+                                        _actual_model = _actual_model or _answered_by
+                                        data["selected_model"] = data.get("selected_model") or _requested_model
+                                    elif event_type == "model_actual":
+                                        _actual_model = data.get("model") or _actual_model
+                                        data["requested_model"] = _requested_model
+                                        chunk = f'data: {json.dumps(data)}\n\n'
+                                    elif event_type == "metrics":
+                                        last_metrics = data.get("data", {})
+                                        _reported_model = last_metrics.get("model")
+                                        last_metrics["requested_model"] = last_metrics.get("requested_model") or _requested_model
+                                        last_metrics["model"] = _reported_model or _actual_model or _answered_by or _requested_model
+                                        chunk = f'data: {json.dumps({"type": "metrics", "data": last_metrics})}\n\n'
                                     yield chunk
-                                elif data.get("type") == "fallback":
-                                    # Selected model failed; a fallback answered.
-                                    # Forward the notice and remember the real
-                                    # model so metrics reflect it, not the masked
-                                    # selected model.
-                                    _answered_by = data.get("answered_by") or _answered_by
-                                    _actual_model = _actual_model or _answered_by
-                                    data["selected_model"] = data.get("selected_model") or _requested_model
-                                    yield chunk
-                                elif data.get("type") == "model_actual":
-                                    _actual_model = data.get("model") or _actual_model
-                                    data["requested_model"] = _requested_model
-                                    yield f'data: {json.dumps(data)}\n\n'
-                                elif data.get("type") == "metrics":
-                                    last_metrics = data.get("data", {})
-                                    _reported_model = last_metrics.get("model")
-                                    last_metrics["requested_model"] = last_metrics.get("requested_model") or _requested_model
-                                    last_metrics["model"] = _reported_model or _actual_model or _answered_by or _requested_model
-                                    yield f'data: {json.dumps({"type": "metrics", "data": last_metrics})}\n\n'
                             except json.JSONDecodeError:
                                 yield chunk
                         elif chunk.startswith("event: "):

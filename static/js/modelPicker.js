@@ -166,6 +166,33 @@ export function initModelPicker(deps) {
   _initModelPickerDropdown();
 }
 
+/**
+ * Commit an already-validated model choice to the browser's current session
+ * state, then repaint the real picker. The picker click path calls this after
+ * its PATCH succeeds; server-driven UI events call it after their server-side
+ * session update succeeds.
+ */
+export function syncModelSelection(modelId, url, endpointId) {
+  if (!_deps || !modelId) return false;
+  const currentSessionId = _deps.getCurrentSessionId();
+  const pending = _deps.getPendingChat();
+  if (currentSessionId) {
+    const session = _deps.getSessions().find((item) => item.id === currentSessionId);
+    if (!session) return false;
+    session.model = modelId;
+    if (url) session.endpoint_url = url;
+    if (endpointId) session.endpoint_id = endpointId;
+  } else {
+    _deps.setPendingChat({
+      url: url || (pending && pending.url) || '',
+      modelId,
+      endpointId: endpointId || (pending && pending.endpointId) || '',
+    });
+  }
+  updateModelPicker();
+  return true;
+}
+
 function _initModelPickerDropdown() {
   const wrap = document.getElementById('model-picker-wrap');
   const btn = document.getElementById('model-picker-btn');
@@ -564,9 +591,8 @@ function _initModelPickerDropdown() {
     }
     if (!currentSessionId && _pendingChat) {
       // Already have a deferred session — just update the model
-      _deps.setPendingChat({ url: m.url, modelId: m.mid, endpointId: m.endpointId });
+      syncModelSelection(m.mid, m.url, m.endpointId);
       // Header stays as session name — model switch only updates picker
-      updateModelPicker();
       uiModule.showToast(`Using ${m.display}`);
       return;
     } else if (!currentSessionId) {
@@ -584,17 +610,15 @@ function _initModelPickerDropdown() {
           uiModule.showError('Failed to set model');
           return;
         }
-        const sessions = _deps.getSessions();
-        const s = sessions.find(x => x.id === currentSessionId);
-        if (s) { s.model = m.mid; s.endpoint_url = m.url; }
+        syncModelSelection(m.mid, m.url, m.endpointId);
         // Header stays as session name — model info shown in picker only
       } catch (e) {
         uiModule.showError('Failed to set model: ' + e);
         return;
       }
     }
-    // Update picker visibility — model is now set
-    updateModelPicker();
+    // createDirectChat owns its pending-state update; existing/pending sessions
+    // were updated through syncModelSelection above.
     uiModule.showToast(`Using ${m.display}`);
   }
 

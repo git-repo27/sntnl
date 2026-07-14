@@ -1445,6 +1445,23 @@ async function handleImportFile(file) {
 var showToast = uiModule.showToast;
 var showError = uiModule.showError;
 
+// Canonical opener used by both the Brain sidebar click and AI UI commands.
+// Passing a tab selects the same real tab control a user would click.
+export function openPanel(tab) {
+  const modal = document.getElementById('memory-modal');
+  if (!modal) return false;
+  let tabButton = null;
+  if (tab) {
+    tabButton = document.querySelector(`.memory-tab[data-memory-tab="${tab}"]`);
+    if (!tabButton) return false;
+  }
+  modal.classList.remove('hidden');
+  renderMemoryList();
+  updateMemoryCount();
+  if (tabButton) tabButton.click();
+  return true;
+}
+
 // Event listeners
 document.addEventListener('DOMContentLoaded', () => {
   _wireMemoryDrag();
@@ -1515,6 +1532,7 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 const memoryModule = {
+  openPanel,
   loadMemories,
   renderMemoryList,
   updateMemoryCount,
