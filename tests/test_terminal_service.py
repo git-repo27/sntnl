@@ -1,14 +1,18 @@
 """Tests for the interactive terminal PTY service."""
 
 import asyncio
+import errno
 import os
 import shutil
+import threading
+import time
 
 import pytest
 
 from services.terminal import (
     PTY_SUPPORTED,
     TerminalCapacityError,
+    TerminalInputError,
     TerminalSession,
     TerminalSessionManager,
     ssh_argv,
@@ -91,6 +95,193 @@ async def test_terminal_manager_enforces_concurrent_session_cap_and_releases_slo
     await manager.close_session(first)
     second = await manager.create_session(discard, argv=_cat_argv())
     await manager.close_session(second)
+
+
+@pytest.mark.asyncio
+async def test_terminal_write_retries_eagain_and_partial_writes(monkeypatch):
+    import services.terminal as terminal_module
+
+    session = TerminalSession(lambda _data: None)
+    session.master_fd = 123456
+    received = bytearray()
+    write_calls = 0
+    writable_waits = 0
+
+    def fake_write(fd, data):
+        nonlocal write_calls
+        assert fd == 123456
+        write_calls += 1
+        if write_calls == 2:
+            raise BlockingIOError(errno.EAGAIN, "try again")
+        chunk = bytes(data[:3])
+        received.extend(chunk)
+        return len(chunk)
+
+    def fake_wait_writable(fd, timeout_s=0.2):
+        nonlocal writable_waits
+        assert fd == 123456
+        assert timeout_s == 0.2
+        writable_waits += 1
+        return True
+
+    monkeypatch.setattr(terminal_module.os, "write", fake_write)
+    monkeypatch.setattr(terminal_module, "_wait_writable", fake_wait_writable)
+
+    payload = b"the complete terminal payload"
+    await session.write(payload)
+
+    assert bytes(received) == payload
+    assert write_calls > 2
+    assert writable_waits == 1
+    assert session.closed is False
+    assert session.master_fd == 123456
+    assert session.pending_input_bytes == 0
+    session.master_fd = None
+
+
+@pytest.mark.asyncio
+async def test_terminal_write_serializes_concurrent_writers(monkeypatch):
+    import services.terminal as terminal_module
+
+    session = TerminalSession(lambda _data: None)
+    session.master_fd = 123456
+    received = bytearray()
+    state_lock = threading.Lock()
+    active = 0
+    max_active = 0
+
+    def slow_partial_write(_fd, data):
+        nonlocal active, max_active
+        with state_lock:
+            active += 1
+            max_active = max(max_active, active)
+        try:
+            time.sleep(0.005)
+            chunk = bytes(data[:1])
+            received.extend(chunk)
+            return len(chunk)
+        finally:
+            with state_lock:
+                active -= 1
+
+    monkeypatch.setattr(terminal_module.os, "write", slow_partial_write)
+
+    await asyncio.gather(session.write(b"AAAA"), session.write(b"BBBB"))
+
+    assert max_active == 1
+    assert bytes(received) in (b"AAAABBBB", b"BBBBAAAA")
+    assert session.pending_input_bytes == 0
+    session.master_fd = None
+
+
+@pytest.mark.asyncio
+async def test_terminal_write_cancellation_joins_worker_before_unlocking(monkeypatch):
+    import services.terminal as terminal_module
+
+    session = TerminalSession(lambda _data: None)
+    session.master_fd = 123456
+    first_payload = b"first-write"
+    second_payload = b"second-write"
+    first_entered = threading.Event()
+    release_writes = threading.Event()
+    state_lock = threading.Lock()
+    received: list[bytes] = []
+    active = 0
+    max_active = 0
+
+    def held_write(_fd, data):
+        nonlocal active, max_active
+        payload = bytes(data)
+        with state_lock:
+            active += 1
+            max_active = max(max_active, active)
+        try:
+            if payload == first_payload:
+                first_entered.set()
+            if not release_writes.wait(timeout=2.0):
+                raise AssertionError("timed out waiting to release fake PTY write")
+            received.append(payload)
+            return len(payload)
+        finally:
+            with state_lock:
+                active -= 1
+
+    monkeypatch.setattr(terminal_module.os, "write", held_write)
+    first = asyncio.create_task(session.write(first_payload))
+    second = None
+    try:
+        assert await asyncio.to_thread(first_entered.wait, 1.0)
+        assert session.pending_input_bytes == len(first_payload)
+
+        first.cancel()
+        second = asyncio.create_task(session.write(second_payload))
+        await _wait_for(
+            lambda: session.pending_input_bytes
+            == len(first_payload) + len(second_payload)
+        )
+
+        with state_lock:
+            assert active == 1
+            assert max_active == 1
+
+        release_writes.set()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        await second
+
+        assert received == [first_payload, second_payload]
+        assert session.pending_input_bytes == 0
+        with state_lock:
+            assert max_active == 1
+    finally:
+        release_writes.set()
+        tasks = [task for task in (first, second) if task is not None]
+        await asyncio.gather(*tasks, return_exceptions=True)
+        session.master_fd = None
+
+
+@pytest.mark.asyncio
+async def test_terminal_write_rejects_oversized_frame_without_closing():
+    session = TerminalSession(lambda _data: None, max_input_frame_bytes=4)
+    session.master_fd = 123456
+
+    with pytest.raises(TerminalInputError, match="4-byte limit"):
+        await session.write("abcde")
+
+    assert session.closed is False
+    assert session.master_fd == 123456
+    assert session.pending_input_bytes == 0
+    session.master_fd = None
+
+
+@pytest.mark.asyncio
+async def test_terminal_write_bounds_concurrent_pending_input(monkeypatch):
+    session = TerminalSession(
+        lambda _data: None,
+        max_input_frame_bytes=4,
+        max_pending_input_bytes=5,
+    )
+    session.master_fd = 123456
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow_write_all(_fd, _payload):
+        started.set()
+        await release.wait()
+
+    monkeypatch.setattr(session, "_write_all", slow_write_all)
+    first = asyncio.create_task(session.write(b"1234"))
+    await started.wait()
+
+    with pytest.raises(TerminalInputError, match="input buffer exceeds 5-byte limit"):
+        await session.write(b"56")
+
+    assert session.pending_input_bytes == 4
+    assert session.closed is False
+    release.set()
+    await first
+    assert session.pending_input_bytes == 0
+    session.master_fd = None
 
 
 # ── ssh_argv (sub-project E) ──

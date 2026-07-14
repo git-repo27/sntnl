@@ -19,6 +19,72 @@ logger = logging.getLogger(__name__)
 BROWSER_STT_SERVER_MESSAGE = (
     "Browser STT is client-side only; STT server endpoints are unavailable"
 )
+STT_SERVICE_CALL_TIMEOUT_SECONDS = 65.0
+STT_STREAM_SETUP_TIMEOUT_SECONDS = 5.0
+
+
+def _consume_task_result(task: asyncio.Task) -> None:
+    """Retrieve a detached timed-out worker result to avoid task warnings."""
+
+    try:
+        task.result()
+    except BaseException:
+        pass
+
+
+async def _call_sync(
+    func,
+    *args,
+    timeout: float | None = None,
+    lock: asyncio.Lock | None = None,
+):
+    """Run one synchronous STT/VAD service call without blocking the loop."""
+
+    if timeout is None:
+        timeout = STT_SERVICE_CALL_TIMEOUT_SECONDS
+    state = {"started": False}
+
+    async def _run():
+        if lock is None:
+            state["started"] = True
+            return await asyncio.to_thread(func, *args)
+        async with lock:
+            state["started"] = True
+            return await asyncio.to_thread(func, *args)
+
+    # Shield the worker-owning task so a request timeout/disconnect does not
+    # release the serialization lock while uncancellable thread work is still
+    # touching the lazy model instance.
+    task = asyncio.create_task(_run())
+    try:
+        return await asyncio.wait_for(asyncio.shield(task), timeout=timeout)
+    except BaseException:
+        # A call still queued on the lock has not touched the service and can
+        # be cancelled. Once its thread starts, leave the task alive so the
+        # lock remains held until that uncancellable work really finishes.
+        if not state["started"]:
+            task.cancel()
+        task.add_done_callback(_consume_task_result)
+        raise
+
+
+def _server_state(stt_service) -> tuple[bool, bool]:
+    """Read provider readiness in one worker-thread settings snapshot."""
+
+    browser_mode = bool(getattr(stt_service, "browser_mode", False))
+    if browser_mode:
+        return True, False
+    server_available = getattr(stt_service, "server_available", None)
+    if server_available is None:
+        server_available = getattr(stt_service, "available", False)
+    return False, bool(server_available)
+
+
+def _transcribe_with_engine(stt_service, audio_bytes: bytes):
+    """Capture mutable engine state before releasing the service-call lock."""
+
+    text = stt_service.transcribe(audio_bytes)
+    return text, stt_service.last_engine
 
 
 def _reject_cross_site(request: Request):
@@ -83,13 +149,37 @@ async def _pump_remote_to_client(client_ws: WebSocket, remote_ws) -> None:
 def setup_stt_routes(stt_service, vad_probe=None):
     """Setup STT routes with the provided STT service"""
     router = APIRouter(prefix="/api/stt", tags=["stt"])
+    stt_call_lock = asyncio.Lock()
+    vad_call_lock = asyncio.Lock()
+
+    async def _call_stt(func, *args, timeout: float | None = None):
+        return await _call_sync(
+            func,
+            *args,
+            timeout=timeout,
+            lock=stt_call_lock,
+        )
+
+    async def _call_vad(func, *args, timeout: float | None = None):
+        return await _call_sync(
+            func,
+            *args,
+            timeout=timeout,
+            lock=vad_call_lock,
+        )
 
     @router.get("/stats")
     async def get_stt_stats(request: Request):
         """Get STT service statistics"""
         require_user_or_scope(request, "sntnl:read")
         try:
-            return stt_service.get_stats()
+            return await _call_stt(stt_service.get_stats)
+        except asyncio.TimeoutError as e:
+            logger.warning("STT stats timed out")
+            raise HTTPException(
+                status_code=504,
+                detail={"message": "STT service status timed out"},
+            ) from e
         except Exception as e:
             logger.error(f"Failed to get STT stats: {e}")
             raise HTTPException(status_code=500, detail=str(e))
@@ -99,14 +189,15 @@ def setup_stt_routes(stt_service, vad_probe=None):
         """Transcribe uploaded audio file to text"""
         require_user_or_scope(request, "speech")
         try:
-            if getattr(stt_service, "browser_mode", False):
+            browser_mode, server_available = await _call_stt(
+                _server_state,
+                stt_service,
+            )
+            if browser_mode:
                 raise HTTPException(
                     status_code=503,
                     detail={"message": BROWSER_STT_SERVER_MESSAGE},
                 )
-            server_available = getattr(stt_service, "server_available", None)
-            if server_available is None:
-                server_available = getattr(stt_service, "available", False)
             if not server_available:
                 raise HTTPException(
                     status_code=503,
@@ -117,15 +208,25 @@ def setup_stt_routes(stt_service, vad_probe=None):
             if not audio_bytes:
                 raise HTTPException(status_code=400, detail={"message": "Empty audio file"})
 
-            text = stt_service.transcribe(audio_bytes)
+            text, engine = await _call_stt(
+                _transcribe_with_engine,
+                stt_service,
+                audio_bytes,
+            )
             if text is None:
                 raise HTTPException(
                     status_code=500,
                     detail={"message": "Transcription failed"}
                 )
 
-            return {"text": text, "engine": stt_service.last_engine}
+            return {"text": text, "engine": engine}
 
+        except asyncio.TimeoutError as e:
+            logger.warning("STT transcription timed out")
+            raise HTTPException(
+                status_code=504,
+                detail={"message": "STT transcription timed out"},
+            ) from e
         except HTTPException:
             raise
         except Exception as e:
@@ -140,7 +241,10 @@ def setup_stt_routes(stt_service, vad_probe=None):
         """Probe a short uploaded audio chunk for local speech activity."""
         require_user_or_scope(request, "speech")
         try:
-            if getattr(stt_service, "browser_mode", False):
+            browser_mode = await _call_stt(
+                lambda: bool(getattr(stt_service, "browser_mode", False))
+            )
+            if browser_mode:
                 raise HTTPException(
                     status_code=503,
                     detail={"message": BROWSER_STT_SERVER_MESSAGE},
@@ -148,8 +252,8 @@ def setup_stt_routes(stt_service, vad_probe=None):
             probe = vad_probe
             if probe is None:
                 from services.stt.vad import get_vad_probe
-                probe = get_vad_probe()
-            if not probe.available:
+                probe = await _call_vad(get_vad_probe)
+            if not await _call_vad(lambda: probe.available):
                 raise HTTPException(
                     status_code=503,
                     detail={"message": "VAD service not available"}
@@ -159,9 +263,15 @@ def setup_stt_routes(stt_service, vad_probe=None):
             if not audio_bytes:
                 raise HTTPException(status_code=400, detail={"message": "Empty audio file"})
 
-            result = probe.probe_audio(audio_bytes)
+            result = await _call_vad(probe.probe_audio, audio_bytes)
             return {"speech": bool(result.speech), "prob": float(result.prob)}
 
+        except asyncio.TimeoutError as e:
+            logger.warning("VAD probe timed out")
+            raise HTTPException(
+                status_code=504,
+                detail={"message": "VAD probe timed out"},
+            ) from e
         except HTTPException:
             raise
         except Exception as e:
@@ -188,12 +298,33 @@ def setup_stt_routes(stt_service, vad_probe=None):
         await websocket.accept()
         logger.info("STT stream: client accepted")
 
-        if not stt_service._remote_ready():
+        try:
+            remote_ready = await _call_stt(
+                stt_service._remote_ready,
+                timeout=STT_STREAM_SETUP_TIMEOUT_SECONDS,
+            )
+        except Exception:
+            logger.warning("STT stream: remote readiness check failed", exc_info=True)
+            await websocket.close(code=1013)
+            return
+        if not remote_ready:
             logger.info("STT stream: remote not ready — closing 1013")
             await websocket.close(code=1013)
             return
 
-        token = stt_service._read_remote_token()
+        try:
+            token = await _call_stt(
+                stt_service._read_remote_token,
+                timeout=STT_STREAM_SETUP_TIMEOUT_SECONDS,
+            )
+            remote_url = await _call_stt(
+                stt_service._remote_url,
+                timeout=STT_STREAM_SETUP_TIMEOUT_SECONDS,
+            )
+        except Exception:
+            logger.warning("STT stream: remote setup failed", exc_info=True)
+            await websocket.close(code=1013)
+            return
         if not token:
             logger.info("STT stream: no remote token — closing 1013")
             await websocket.close(code=1013)
@@ -201,7 +332,7 @@ def setup_stt_routes(stt_service, vad_probe=None):
 
         remote_ws = None
         try:
-            async with websockets.connect(_remote_stream_url(stt_service._remote_url())) as remote_ws:
+            async with websockets.connect(_remote_stream_url(remote_url)) as remote_ws:
                 logger.info("STT stream: remote connected")
                 await remote_ws.send(json.dumps({"type": "auth", "token": token}))
 

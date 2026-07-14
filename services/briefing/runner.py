@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 
 _RUN_LOCK = asyncio.Lock()
 _CURRENT: dict[str, Any] | None = None
+_OWNED_RUN_TASKS: set[asyncio.Task] = set()
 
 
 class BriefingBusyError(RuntimeError):
@@ -28,6 +29,28 @@ class BriefingRunError(RuntimeError):
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _fetch_and_extract(config: dict[str, Any]) -> list[dict[str, Any]]:
+    """Run the blocking, timeout-bounded web ingestion pipeline."""
+
+    articles = fetcher.fetch_feeds(
+        config,
+        per_feed_timeout=fetcher.FEED_TIMEOUT,
+    )
+    return [
+        extractor.extract_full_text(
+            article,
+            timeout=extractor.ARTICLE_FETCH_TIMEOUT,
+        )
+        for article in articles
+    ]
+
+
+async def _fetch_and_extract_async(config: dict[str, Any]) -> list[dict[str, Any]]:
+    """Offload the complete synchronous ingestion stage."""
+
+    return await asyncio.to_thread(_fetch_and_extract, config)
 
 
 def _set_current(
@@ -110,10 +133,36 @@ async def run_full(*, user: str | None) -> dict[str, Any]:
     if _RUN_LOCK.locked():
         raise BriefingBusyError("briefing run already in progress")
     await _RUN_LOCK.acquire()
+
+    async def _owned_run() -> dict[str, Any]:
+        try:
+            return await _execute_run(run_id=str(uuid.uuid4()), user=user)
+        finally:
+            _RUN_LOCK.release()
+
     try:
-        return await _execute_run(run_id=str(uuid.uuid4()), user=user)
-    finally:
+        run_task = asyncio.create_task(_owned_run())
+    except BaseException:
         _RUN_LOCK.release()
+        raise
+    _OWNED_RUN_TASKS.add(run_task)
+    run_task.add_done_callback(_OWNED_RUN_TASKS.discard)
+    try:
+        # The request-facing task may be cancelled by the 45s HTTP timeout,
+        # but the already-started briefing owns its DB connection and run lock
+        # until it reaches a real done/failed terminal state.
+        return await asyncio.shield(run_task)
+    except asyncio.CancelledError:
+        def _consume_detached_result(task: asyncio.Task) -> None:
+            try:
+                task.result()
+            except asyncio.CancelledError:
+                logger.info("Detached briefing run was cancelled during shutdown")
+            except Exception as exc:
+                logger.warning("Detached briefing run failed: %s", sanitize_log(exc))
+
+        run_task.add_done_callback(_consume_detached_result)
+        raise
 
 
 async def _background_run(*, run_id: str, user: str | None) -> None:
@@ -139,8 +188,10 @@ async def _execute_run(*, run_id: str, user: str | None) -> dict[str, Any]:
         _record(conn, run_id=run_id, user=user, state="fetching", status="running", started_at=started_at, counts=counts)
         cfg = briefing_config.load_config()
         qualify.resolve_local_runtime(user=user)
-        articles = fetcher.fetch_feeds(cfg)
-        articles = [extractor.extract_full_text(article) for article in articles]
+        # urllib feed/article fetches are synchronous. Offload the complete
+        # ingestion stage as one unit; each individual network call retains
+        # its explicit 15-second timeout.
+        articles = await _fetch_and_extract_async(cfg)
         counts["fetched"] = len(articles)
 
         _record(conn, run_id=run_id, user=user, state="qualifying", status="running", started_at=started_at, counts=counts)

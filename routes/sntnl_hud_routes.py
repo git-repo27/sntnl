@@ -24,6 +24,7 @@ from src import agent_runs, bg_jobs
 from services.terminal import (
     TerminalCapacityError,
     TerminalError,
+    TerminalInputError,
     TerminalSession,
     TerminalSessionManager,
     TerminalUnsupportedError,
@@ -897,7 +898,10 @@ def setup_sntnl_hud_routes(task_scheduler=None) -> APIRouter:
                 except json.JSONDecodeError:
                     continue
                 if isinstance(frame, dict):
-                    await _handle_terminal_frame(session, frame)
+                    try:
+                        await _handle_terminal_frame(session, frame)
+                    except TerminalInputError as exc:
+                        await send_output(f"\r\n[terminal input rejected: {exc}]\r\n")
         except WebSocketDisconnect:
             pass
         finally:

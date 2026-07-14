@@ -18,6 +18,8 @@ except ImportError:  # pragma: no cover - exercised by injected mocks in tests
 
 from services.monitoring import system_metrics
 
+SAMPLE_TIMEOUT_SECONDS = 5.0
+
 
 class Collector:
     """Collect host metrics on a cadence, and expose a compact stream/snapshot view."""
@@ -28,10 +30,12 @@ class Collector:
         sample_interval: float = 2.0,
         history_size: int = 120,
         idle_timeout: float = 60.0,
+        sample_timeout: float = SAMPLE_TIMEOUT_SECONDS,
     ):
         self.sample_interval = sample_interval
         self.history_size = max(1, int(history_size))
         self.idle_timeout = idle_timeout
+        self.sample_timeout = max(0.001, float(sample_timeout))
         self._available = psutil is not None
 
         self._samples: Deque[dict[str, Any]] = deque(maxlen=self.history_size)
@@ -39,6 +43,7 @@ class Collector:
         self._latest: dict[str, Any] | None = None
         self._running_task: asyncio.Task[None] | None = None
         self._condition = asyncio.Condition()
+        self._sample_lock = asyncio.Lock()
         self._subscribers = 0
         self._idle_started_at = None
         self._prev_net: tuple[int, int] | None = None
@@ -270,7 +275,48 @@ class Collector:
         """Take one sample and notify all awaiters."""
         if not self._available:
             return self._sample_id
-        sample = self._read_sample()
+        state = {"started": False}
+
+        async def _read_in_worker():
+            async with self._sample_lock:
+                state["started"] = True
+                return await asyncio.to_thread(self._read_sample)
+
+        read_task = asyncio.create_task(_read_in_worker())
+        try:
+            # psutil sampling touches procfs/sysfs and the GPU branch runs
+            # nvidia-smi. Keep the entire snapshot off the event loop; the
+            # subprocess has its own 3s timeout and this outer bound prevents
+            # any other unusually slow source from stalling a request.
+            sample = await asyncio.wait_for(
+                asyncio.shield(read_task),
+                timeout=self.sample_timeout,
+            )
+        except asyncio.TimeoutError:
+            if not state["started"]:
+                read_task.cancel()
+
+            def _consume_result(task: asyncio.Task) -> None:
+                try:
+                    task.result()
+                except BaseException:
+                    pass
+
+            read_task.add_done_callback(_consume_result)
+            sample = self._empty_sample(time.time())
+            sample["timed_out"] = True
+        except asyncio.CancelledError:
+            if not state["started"]:
+                read_task.cancel()
+
+            def _consume_cancelled_result(task: asyncio.Task) -> None:
+                try:
+                    task.result()
+                except BaseException:
+                    pass
+
+            read_task.add_done_callback(_consume_cancelled_result)
+            raise
         async with self._condition:
             self._sample_id += 1
             self._latest = sample

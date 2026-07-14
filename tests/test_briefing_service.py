@@ -1,7 +1,241 @@
 import json
 import stat
+import asyncio
+import threading
+from types import SimpleNamespace
 
 import pytest
+
+
+@pytest.mark.asyncio
+async def test_fetch_extract_stage_runs_in_worker_with_per_call_timeouts(monkeypatch):
+    from services.briefing import runner
+
+    loop_thread = threading.get_ident()
+    calls = []
+
+    def fake_fetch(config, *, per_feed_timeout):
+        calls.append(("fetch", threading.get_ident(), per_feed_timeout, config))
+        return [{"id": "a1", "summary": "short"}]
+
+    def fake_extract(article, *, timeout):
+        calls.append(("extract", threading.get_ident(), timeout, article["id"]))
+        return {**article, "full_text": "expanded"}
+
+    monkeypatch.setattr(runner.fetcher, "fetch_feeds", fake_fetch)
+    monkeypatch.setattr(runner.extractor, "extract_full_text", fake_extract)
+
+    result = await runner._fetch_and_extract_async({"categories": {}})
+
+    assert result[0]["full_text"] == "expanded"
+    assert calls[0][0] == "fetch"
+    assert calls[0][1] != loop_thread
+    assert calls[0][2] == runner.fetcher.FEED_TIMEOUT
+    assert calls[1][0] == "extract"
+    assert calls[1][1] == calls[0][1]
+    assert calls[1][2] == runner.extractor.ARTICLE_FETCH_TIMEOUT
+
+
+@pytest.mark.asyncio
+async def test_cancelled_full_run_retains_ingestion_and_lock_ownership(monkeypatch):
+    from services.briefing import runner
+
+    monkeypatch.setattr(runner, "_RUN_LOCK", asyncio.Lock())
+    monkeypatch.setattr(runner, "_CURRENT", None)
+    monkeypatch.setattr(runner, "_OWNED_RUN_TASKS", set())
+    started = threading.Event()
+    released = threading.Event()
+    settled = threading.Event()
+    recorded_states = []
+
+    class FakeConnection:
+        closed = False
+
+        def close(self):
+            self.closed = True
+
+    conn = FakeConnection()
+
+    def slow_failed_ingestion(_config):
+        started.set()
+        released.wait(timeout=0.5)
+        settled.set()
+        raise RuntimeError("feed worker failed after cancellation")
+
+    def fake_record(_conn, **kwargs):
+        recorded_states.append(kwargs["state"])
+        runner._set_current(
+            run_id=kwargs["run_id"],
+            user=kwargs["user"],
+            state=kwargs["state"],
+            status=kwargs["status"],
+            started_at=kwargs["started_at"],
+            counts=kwargs["counts"],
+            error=kwargs.get("error"),
+            result=kwargs.get("result"),
+        )
+
+    monkeypatch.setattr(runner.store, "init_db", lambda: conn)
+    monkeypatch.setattr(runner, "_record", fake_record)
+    monkeypatch.setattr(runner.briefing_config, "load_config", lambda: {"categories": {}})
+    monkeypatch.setattr(runner.qualify, "resolve_local_runtime", lambda **_kwargs: None)
+    monkeypatch.setattr(runner, "_fetch_and_extract", slow_failed_ingestion)
+
+    run_task = asyncio.create_task(runner.run_full(user="alice"))
+    deadline = asyncio.get_running_loop().time() + 0.5
+    while not started.is_set() and asyncio.get_running_loop().time() < deadline:
+        await asyncio.sleep(0.001)
+    assert started.is_set()
+
+    run_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(run_task, timeout=0.1)
+
+    assert run_task.done(), "request-facing cancellation did not return promptly"
+    assert runner._RUN_LOCK.locked()
+    assert conn.closed is False
+    assert runner._CURRENT["state"] == "fetching"
+    assert len(runner._OWNED_RUN_TASKS) == 1
+    with pytest.raises(runner.BriefingBusyError):
+        await runner.run_full(user="bob")
+
+    released.set()
+    deadline = asyncio.get_running_loop().time() + 0.5
+    while runner._RUN_LOCK.locked() and asyncio.get_running_loop().time() < deadline:
+        await asyncio.sleep(0.001)
+
+    assert settled.is_set()
+    assert conn.closed is True
+    assert not runner._RUN_LOCK.locked()
+    assert not runner._OWNED_RUN_TASKS
+    assert recorded_states == ["fetching", "failed"]
+    assert runner._CURRENT["state"] == "failed"
+    assert runner._CURRENT["status"] == "failed"
+
+
+@pytest.mark.asyncio
+async def test_cancelled_caller_leaves_owned_run_to_reach_done_state(monkeypatch):
+    from services.briefing import runner
+
+    monkeypatch.setattr(runner, "_RUN_LOCK", asyncio.Lock())
+    monkeypatch.setattr(runner, "_CURRENT", None)
+    monkeypatch.setattr(runner, "_OWNED_RUN_TASKS", set())
+    started = threading.Event()
+    released = threading.Event()
+    recorded_states = []
+
+    class FakeConnection:
+        closed = False
+
+        def commit(self):
+            pass
+
+        def close(self):
+            self.closed = True
+
+    conn = FakeConnection()
+
+    def slow_successful_ingestion(_config):
+        started.set()
+        released.wait(timeout=0.5)
+        return []
+
+    def fake_record(_conn, **kwargs):
+        recorded_states.append(kwargs["state"])
+        runner._set_current(
+            run_id=kwargs["run_id"],
+            user=kwargs["user"],
+            state=kwargs["state"],
+            status=kwargs["status"],
+            started_at=kwargs["started_at"],
+            counts=kwargs["counts"],
+            error=kwargs.get("error"),
+            result=kwargs.get("result"),
+        )
+
+    monkeypatch.setattr(runner.store, "init_db", lambda: conn)
+    monkeypatch.setattr(runner, "_record", fake_record)
+    monkeypatch.setattr(runner.briefing_config, "load_config", lambda: {"categories": {}})
+    monkeypatch.setattr(runner.qualify, "resolve_local_runtime", lambda **_kwargs: None)
+    monkeypatch.setattr(runner, "_fetch_and_extract", slow_successful_ingestion)
+    monkeypatch.setattr(runner.store, "rebuild_fts", lambda _conn: None)
+    monkeypatch.setattr(runner.store, "record_brief", lambda *_args, **_kwargs: None)
+
+    async def fake_publish(**_kwargs):
+        return {
+            "status": "ok",
+            "note_id": "note-1",
+            "title": "Brief",
+            "markdown": "# Brief",
+        }
+
+    monkeypatch.setattr(runner.publish, "publish_briefing", fake_publish)
+
+    run_task = asyncio.create_task(runner.run_full(user="alice"))
+    deadline = asyncio.get_running_loop().time() + 0.5
+    while not started.is_set() and asyncio.get_running_loop().time() < deadline:
+        await asyncio.sleep(0.001)
+    assert started.is_set()
+
+    run_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(run_task, timeout=0.1)
+    assert runner._RUN_LOCK.locked()
+    assert conn.closed is False
+    assert runner._CURRENT["state"] == "fetching"
+
+    released.set()
+    deadline = asyncio.get_running_loop().time() + 0.5
+    while runner._RUN_LOCK.locked() and asyncio.get_running_loop().time() < deadline:
+        await asyncio.sleep(0.001)
+
+    assert conn.closed is True
+    assert not runner._RUN_LOCK.locked()
+    assert not runner._OWNED_RUN_TASKS
+    assert recorded_states == [
+        "fetching",
+        "qualifying",
+        "summarizing",
+        "publishing",
+        "done",
+    ]
+    assert runner._CURRENT["state"] == "done"
+    assert runner._CURRENT["status"] == "ok"
+
+
+def test_newspaper_extraction_uses_explicit_article_timeout(monkeypatch):
+    from services.briefing import extractor
+
+    captured = {}
+
+    class FakeArticle:
+        def __init__(self, url):
+            captured["url"] = url
+            self.config = SimpleNamespace(request_timeout=None)
+            self.text = ""
+
+        def download(self):
+            captured["timeout"] = self.config.request_timeout
+
+        def parse(self):
+            self.text = "A substantially longer extracted article body."
+
+    monkeypatch.setattr(extractor, "trafilatura", None)
+    monkeypatch.setattr(extractor, "NewsArticle", FakeArticle)
+    monkeypatch.setattr(extractor, "validate_url", lambda *_args, **_kwargs: True)
+
+    article = {
+        "url": "https://example.test/article",
+        "summary": "short",
+        "full_text": "short",
+    }
+    result = extractor.extract_full_text(article, timeout=7)
+
+    assert captured == {
+        "url": "https://example.test/article",
+        "timeout": 7,
+    }
+    assert result["full_text"].startswith("A substantially longer")
 
 
 def test_config_seeds_defaults_and_rejects_http_and_private_hosts(monkeypatch, tmp_path):

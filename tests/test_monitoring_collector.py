@@ -1,6 +1,7 @@
 """Monitoring collector unit tests."""
 
 import asyncio
+import threading
 from collections.abc import Iterator
 from types import SimpleNamespace
 
@@ -159,3 +160,44 @@ def test_collect_sample_primes_cpu_and_adds_temp_top_process_and_gpu(monkeypatch
     ]
     assert nvidia_calls[0][1]["timeout"] == 3
     assert nvidia_calls[0][1]["shell"] is False
+
+
+def test_async_collector_offloads_whole_sample_and_bounds_it(monkeypatch):
+    collector = collector_mod.Collector(sample_timeout=0.01)
+    collector._available = True
+    loop_thread = None
+    worker_thread = None
+    started = threading.Event()
+    released = threading.Event()
+    finished = threading.Event()
+
+    def _slow_sample():
+        nonlocal worker_thread
+        worker_thread = threading.get_ident()
+        started.set()
+        released.wait(timeout=0.5)
+        finished.set()
+        return collector._empty_sample(123.0)
+
+    monkeypatch.setattr(collector, "_read_sample", _slow_sample)
+
+    async def _run():
+        nonlocal loop_thread
+        loop_thread = threading.get_ident()
+        try:
+            sample_id = await collector._collect_once()
+            assert sample_id == 1
+            assert collector._latest["timed_out"] is True
+            assert started.is_set()
+            assert not finished.is_set()
+        finally:
+            released.set()
+        deadline = asyncio.get_running_loop().time() + 0.5
+        while not finished.is_set() and asyncio.get_running_loop().time() < deadline:
+            await asyncio.sleep(0.001)
+
+    asyncio.run(_run())
+
+    assert finished.is_set()
+    assert worker_thread is not None
+    assert worker_thread != loop_thread

@@ -12,7 +12,6 @@ from .search import SearchService, SearchResult, SearchResponse
 from .docs import DocsService, DocChunk, IndexResult
 from .research import ResearchService, ResearchResult, ResearchSource
 from .memory import MemoryService, Memory, MemorySearchResult
-from .shell import ShellService, ShellResult
 
 __all__ = [
     # Search
@@ -31,7 +30,4 @@ __all__ = [
     "MemoryService",
     "Memory",
     "MemorySearchResult",
-    # Shell
-    "ShellService",
-    "ShellResult",
 ]

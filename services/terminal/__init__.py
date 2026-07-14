@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import inspect
 import logging
 import os
@@ -38,6 +39,8 @@ DEFAULT_ROWS = 24
 DEFAULT_COLS = 80
 MAX_ROWS = 200
 MAX_COLS = 500
+DEFAULT_MAX_INPUT_FRAME_BYTES = 64 * 1024
+DEFAULT_MAX_PENDING_INPUT_BYTES = 256 * 1024
 
 OutputCallback = Callable[[str], Awaitable[None] | None]
 
@@ -52,6 +55,10 @@ class TerminalUnsupportedError(TerminalError):
 
 class TerminalCapacityError(TerminalError):
     """Raised when the terminal manager is at its concurrent-session cap."""
+
+
+class TerminalInputError(TerminalError):
+    """Raised when terminal input exceeds the session's bounded buffer."""
 
 
 def unsupported_message() -> str:
@@ -115,6 +122,17 @@ def _read_ready(fd: int) -> bytes | None:
         return b""
 
 
+def _wait_writable(fd: int, timeout_s: float = 0.2) -> bool:
+    """Wait briefly for a PTY fd to accept more input."""
+    try:
+        _, writable, _ = select.select([], [fd], [], timeout_s)
+    except InterruptedError:
+        return False
+    except ValueError as exc:
+        raise OSError(errno.EBADF, "invalid PTY file descriptor") from exc
+    return bool(writable)
+
+
 class TerminalSession:
     """One interactive PTY-backed child process."""
 
@@ -128,6 +146,8 @@ class TerminalSession:
         idle_timeout_s: float = DEFAULT_IDLE_TIMEOUT_S,
         rows: int = DEFAULT_ROWS,
         cols: int = DEFAULT_COLS,
+        max_input_frame_bytes: int = DEFAULT_MAX_INPUT_FRAME_BYTES,
+        max_pending_input_bytes: int = DEFAULT_MAX_PENDING_INPUT_BYTES,
     ) -> None:
         self._output = output
         self.argv = list(argv) if argv is not None else _default_shell_argv(shell)
@@ -135,6 +155,8 @@ class TerminalSession:
         self.idle_timeout_s = float(idle_timeout_s)
         self.rows = rows
         self.cols = cols
+        self.max_input_frame_bytes = max(1, int(max_input_frame_bytes))
+        self.max_pending_input_bytes = max(1, int(max_pending_input_bytes))
         self.master_fd: int | None = None
         self.process: asyncio.subprocess.Process | None = None
         self._tasks: set[asyncio.Task[Any]] = set()
@@ -142,6 +164,8 @@ class TerminalSession:
         self._closing = False
         self._closed = False
         self._close_lock = asyncio.Lock()
+        self._write_lock = asyncio.Lock()
+        self._pending_input_bytes = 0
 
     @property
     def pid(self) -> int | None:
@@ -154,6 +178,10 @@ class TerminalSession:
     @property
     def closed(self) -> bool:
         return self._closed
+
+    @property
+    def pending_input_bytes(self) -> int:
+        return self._pending_input_bytes
 
     async def start(self) -> None:
         if self.process is not None:
@@ -199,14 +227,97 @@ class TerminalSession:
     async def write(self, data: str | bytes) -> None:
         if self._closed or self.master_fd is None:
             return
-        payload = data if isinstance(data, bytes) else str(data).encode()
+        if isinstance(data, bytes):
+            payload = data
+        else:
+            text = data if isinstance(data, str) else str(data)
+            # UTF-8 is never shorter than its character count. Avoid encoding
+            # a clearly invalid, arbitrarily large frame just to reject it.
+            if len(text) > self.max_input_frame_bytes:
+                raise TerminalInputError(
+                    f"input frame exceeds {self.max_input_frame_bytes}-byte limit"
+                )
+            payload = text.encode()
         if not payload:
             return
+
+        size = len(payload)
+        if size > self.max_input_frame_bytes:
+            raise TerminalInputError(
+                f"input frame exceeds {self.max_input_frame_bytes}-byte limit"
+            )
+        if self._pending_input_bytes + size > self.max_pending_input_bytes:
+            raise TerminalInputError(
+                f"input buffer exceeds {self.max_pending_input_bytes}-byte limit; retry later"
+            )
+
+        # There is no await between the bound check and reservation, so these
+        # updates are atomic with respect to other tasks on this event loop.
+        self._pending_input_bytes += size
         self._touch()
         try:
-            await asyncio.to_thread(os.write, self.master_fd, payload)
+            async with self._write_lock:
+                fd = self.master_fd
+                if self._closed or fd is None:
+                    return
+                await self._write_all(fd, payload)
         except OSError:
             await self.close()
+        finally:
+            self._pending_input_bytes -= size
+
+    async def _write_all(self, fd: int, payload: bytes) -> None:
+        remaining = memoryview(payload)
+        while remaining:
+            if self._closed or self.master_fd != fd:
+                return
+            try:
+                written = await self._write_once(fd, remaining)
+            except InterruptedError:
+                continue
+            except OSError as exc:
+                if exc.errno not in (errno.EAGAIN, errno.EWOULDBLOCK):
+                    raise
+                # The PTY master is intentionally nonblocking. A full kernel
+                # buffer is transient, so wait off-loop instead of treating it
+                # as a terminal failure.
+                await asyncio.to_thread(_wait_writable, fd)
+                continue
+
+            if written <= 0:
+                raise OSError(errno.EIO, "PTY write made no progress")
+            remaining = remaining[written:]
+
+    async def _write_once(self, fd: int, data: memoryview) -> int:
+        """Run one write off-loop without abandoning it on cancellation.
+
+        Cancelling an ``asyncio.to_thread`` await does not stop its worker.
+        Keep awaiting the shielded task so the write lock and pending-byte
+        reservation remain held until the underlying syscall has returned.
+        """
+        write_task = asyncio.create_task(
+            asyncio.to_thread(os.write, fd, data),
+            name="terminal-pty-write",
+        )
+        cancellation: asyncio.CancelledError | None = None
+        while not write_task.done():
+            try:
+                await asyncio.shield(write_task)
+            except asyncio.CancelledError as exc:
+                cancellation = exc
+            except BaseException:
+                break
+
+        if cancellation is not None:
+            # Retrieve any worker exception before cancellation wins. A later
+            # write/read will handle a genuinely broken descriptor, while the
+            # caller still observes the cancellation it requested.
+            try:
+                write_task.result()
+            except BaseException:
+                logger.debug("PTY write failed during caller cancellation", exc_info=True)
+            raise cancellation
+        return write_task.result()
 
     async def resize(self, rows: int, cols: int) -> None:
         rows = max(1, min(MAX_ROWS, int(rows)))

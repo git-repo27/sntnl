@@ -388,7 +388,15 @@ if AUTH_ENABLED:
                     matched_owner = None
                     matched_scopes = []
                     for tid, thash, owner, scopes in candidates:
-                        if _bcrypt.checkpw(raw_token.encode(), thash.encode()):
+                        # bcrypt is intentionally CPU-expensive. Running it in
+                        # this async middleware used to stall every request on
+                        # the event loop for the duration of each hash check.
+                        password_matches = await _asyncio.to_thread(
+                            _bcrypt.checkpw,
+                            raw_token.encode(),
+                            thash.encode(),
+                        )
+                        if password_matches:
                             matched_id = tid
                             matched_owner = owner
                             matched_scopes = scopes or []

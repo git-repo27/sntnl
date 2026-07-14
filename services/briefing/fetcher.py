@@ -152,7 +152,12 @@ def _source_name(url: str) -> str:
     return host.removeprefix("www.")
 
 
-def fetch_feeds(config: dict[str, Any], *, lookback_hours: int = 24) -> list[dict[str, Any]]:
+def fetch_feeds(
+    config: dict[str, Any],
+    *,
+    lookback_hours: int = 24,
+    per_feed_timeout: int = FEED_TIMEOUT,
+) -> list[dict[str, Any]]:
     """Fetch configured feeds and return normalized article dictionaries."""
 
     cutoff = datetime.now(timezone.utc) - timedelta(hours=lookback_hours)
@@ -167,7 +172,7 @@ def fetch_feeds(config: dict[str, Any], *, lookback_hours: int = 24) -> list[dic
                 continue
             logger.info("Fetching [%s] %s", sanitize_log(category), sanitize_log(source))
             try:
-                raw = _fetch_bytes(feed_url)
+                raw = _fetch_bytes(feed_url, timeout=per_feed_timeout)
                 if feedparser is not None:
                     entries = _parse_with_feedparser(raw, feed_url=feed_url, source=source)
                 else:

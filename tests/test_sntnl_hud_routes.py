@@ -561,6 +561,49 @@ def test_sntnl_term_websocket_rejects_unknown_target(monkeypatch, authenticated_
     assert exc.value.code == 1008
 
 
+def test_sntnl_term_websocket_reports_input_limit_and_stays_open(
+    monkeypatch,
+    authenticated_client,
+):
+    class FakeSession:
+        def __init__(self, output):
+            self.output = output
+
+        async def write(self, data):
+            if data == "too large":
+                raise hud_routes.TerminalInputError("input frame exceeds 4-byte limit")
+            await self.output(f"accepted: {data}")
+
+        async def resize(self, _rows, _cols):
+            return None
+
+    class FakeManager:
+        def __init__(self):
+            self.closed = False
+
+        async def create_session(self, output, **_kwargs):
+            return FakeSession(output)
+
+        async def close_session(self, _session):
+            self.closed = True
+
+    manager = FakeManager()
+    monkeypatch.setattr(hud_routes, "_TERM_MANAGER", manager)
+
+    with authenticated_client.websocket_connect("/api/sntnl/term") as websocket:
+        websocket.send_json({"type": "input", "data": "too large"})
+        rejected = websocket.receive_json()
+        assert rejected == {
+            "type": "output",
+            "data": "\r\n[terminal input rejected: input frame exceeds 4-byte limit]\r\n",
+        }
+
+        websocket.send_json({"type": "input", "data": "ok"})
+        assert websocket.receive_json() == {"type": "output", "data": "accepted: ok"}
+
+    assert manager.closed is True
+
+
 def test_ssh_targets_skips_malformed_settings_entries(monkeypatch):
     monkeypatch.setattr(
         "src.settings.load_settings",

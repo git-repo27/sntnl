@@ -8,6 +8,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import uuid
 import tempfile
@@ -386,6 +387,12 @@ def _find_line_break(buf):
 EXEC_TIMEOUT = 30  # seconds — shorter than agent's 60s
 STREAM_TIMEOUT = 120  # default for short commands
 MAX_OUTPUT = 200_000  # truncate limit
+STREAM_QUEUE_SIZE = 32
+STREAM_LINE_BYTES = 16_384
+STREAM_READ_BYTES = 4_096
+TMUX_READ_BYTES = 65_536
+PROCESS_TERM_GRACE = 0.5
+OUTPUT_TRUNCATION_MARKER = b"\n[output truncated]"
 TMUX_LOG_DIR = Path(tempfile.gettempdir()) / "odysseus-tmux"
 PTY_UNSUPPORTED_ERROR = "pty_unsupported"
 
@@ -408,7 +415,12 @@ async def _create_shell(command: str, **kwargs):
     Powershell commands are executed directly via cmd.exe /c to avoid quoting
     and env variable expansion errors under Git Bash.
     """
+    # Every foreground command owns a process group.  This lets every exit path
+    # tear down descendants as well as the immediate shell process.
     if IS_WINDOWS:
+        creationflag = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        if creationflag:
+            kwargs.setdefault("creationflags", creationflag)
         # PowerShell commands (used by the frontend for Windows log-file polling
         # and session management) must run directly — passing them through
         # bash -c mangles $env:VAR syntax and breaks the command.
@@ -418,12 +430,240 @@ async def _create_shell(command: str, **kwargs):
         bash = find_bash()
         if bash:
             return await asyncio.create_subprocess_exec(bash, "-c", command, **kwargs)
+    else:
+        kwargs.setdefault("start_new_session", True)
     return await asyncio.create_subprocess_shell(command, **kwargs)
+
+
+def _process_group_exists(pgid: int) -> bool:
+    """Return whether a POSIX process group still has any members."""
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+async def _windows_taskkill_tree(
+    pid: int, *, force: bool, timeout: float
+) -> bool:
+    """Run a bounded Windows tree termination command and reap the helper."""
+    argv = ["taskkill", "/PID", str(pid), "/T"]
+    if force:
+        argv.append("/F")
+    kwargs = {
+        "stdout": asyncio.subprocess.DEVNULL,
+        "stderr": asyncio.subprocess.DEVNULL,
+    }
+    creationflag = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    if creationflag:
+        kwargs["creationflags"] = creationflag
+
+    taskkill_proc = None
+    try:
+        taskkill_proc = await asyncio.create_subprocess_exec(*argv, **kwargs)
+        try:
+            await asyncio.wait_for(
+                asyncio.shield(taskkill_proc.wait()), timeout=max(timeout, 0.05)
+            )
+        except asyncio.TimeoutError:
+            try:
+                taskkill_proc.kill()
+            except ProcessLookupError:
+                pass
+            await taskkill_proc.wait()
+            return False
+        return taskkill_proc.returncode == 0
+    except (FileNotFoundError, OSError):
+        return False
+    finally:
+        if taskkill_proc is not None and taskkill_proc.returncode is None:
+            try:
+                taskkill_proc.kill()
+            except ProcessLookupError:
+                pass
+            await taskkill_proc.wait()
+
+
+async def _terminate_process_group(proc, *, grace: float = PROCESS_TERM_GRACE) -> None:
+    """TERM, then KILL, a foreground command's group and reap its leader."""
+    if proc is None:
+        return
+
+    if IS_WINDOWS:
+        wait_task = asyncio.create_task(proc.wait())
+        try:
+            tree_signalled = await _windows_taskkill_tree(
+                proc.pid, force=False, timeout=grace
+            )
+            if not tree_signalled and not wait_task.done():
+                try:
+                    proc.terminate()
+                except ProcessLookupError:
+                    pass
+            try:
+                await asyncio.wait_for(asyncio.shield(wait_task), timeout=grace)
+            except asyncio.TimeoutError:
+                tree_killed = await _windows_taskkill_tree(
+                    proc.pid, force=True, timeout=grace
+                )
+                if not tree_killed and not wait_task.done():
+                    try:
+                        proc.kill()
+                    except ProcessLookupError:
+                        pass
+                try:
+                    await asyncio.wait_for(
+                        asyncio.shield(wait_task), timeout=max(grace, 0.05)
+                    )
+                except asyncio.TimeoutError:
+                    if not wait_task.done():
+                        try:
+                            proc.kill()
+                        except ProcessLookupError:
+                            pass
+            await wait_task
+        finally:
+            if not wait_task.done():
+                try:
+                    proc.kill()
+                except ProcessLookupError:
+                    pass
+                await wait_task
+        return
+
+    pgid = proc.pid
+    try:
+        os.killpg(pgid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    else:
+        deadline = asyncio.get_running_loop().time() + grace
+        while _process_group_exists(pgid):
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining <= 0:
+                break
+            await asyncio.sleep(min(0.05, remaining))
+
+    if _process_group_exists(pgid):
+        try:
+            os.killpg(pgid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+    # The group descendants are not direct children, but the shell leader is;
+    # always reap it before allowing the request/generator to finish.
+    try:
+        await proc.wait()
+    except ProcessLookupError:
+        pass
+
+
+async def _terminate_process_group_safely(proc) -> None:
+    """Finish group cleanup even if another cancellation arrives mid-cleanup."""
+    cleanup = asyncio.create_task(_terminate_process_group(proc))
+    cancelled = False
+    while not cleanup.done():
+        try:
+            await asyncio.shield(cleanup)
+        except asyncio.CancelledError:
+            cancelled = True
+    await cleanup
+    if cancelled:
+        raise asyncio.CancelledError
+
+
+async def _cancel_tasks_safely(tasks) -> None:
+    """Cancel and join helper tasks before propagating another cancellation."""
+    for task in tasks:
+        if not task.done():
+            task.cancel()
+    if not tasks:
+        return
+
+    waiter = asyncio.ensure_future(asyncio.gather(*tasks, return_exceptions=True))
+    cancelled = False
+    while not waiter.done():
+        try:
+            await asyncio.shield(waiter)
+        except asyncio.CancelledError:
+            cancelled = True
+    await waiter
+    if cancelled:
+        raise asyncio.CancelledError
+
+
+async def _wait_for_foreground_exit(wait_task, deadline, request: Request) -> bool:
+    """Keep timeout/disconnect checks active after command output reaches EOF."""
+    loop = asyncio.get_running_loop()
+    while not wait_task.done():
+        if deadline is not None:
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                raise asyncio.TimeoutError()
+            poll_timeout = min(remaining, 0.25)
+        else:
+            poll_timeout = 0.25
+
+        if await request.is_disconnected():
+            return False
+        try:
+            await asyncio.wait_for(
+                asyncio.shield(wait_task), timeout=poll_timeout
+            )
+        except asyncio.TimeoutError:
+            if deadline is not None and loop.time() >= deadline:
+                raise
+    await wait_task
+    return True
+
+
+async def _read_capped(stream) -> tuple[bytes, bool]:
+    """Drain a pipe fully while retaining at most MAX_OUTPUT bytes."""
+    captured = bytearray()
+    truncated = False
+    while True:
+        chunk = await stream.read(65_536)
+        if not chunk:
+            break
+        remaining = MAX_OUTPUT - len(captured)
+        if remaining > 0:
+            captured.extend(chunk[:remaining])
+        if len(chunk) > remaining:
+            truncated = True
+
+    if truncated:
+        keep = max(0, MAX_OUTPUT - len(OUTPUT_TRUNCATION_MARKER))
+        captured = captured[:keep]
+        captured.extend(OUTPUT_TRUNCATION_MARKER[:MAX_OUTPUT])
+    return bytes(captured), truncated
+
+
+async def _communicate_bounded(proc) -> tuple[bytes, bytes, bool]:
+    """Drain stdout/stderr concurrently without communicate()'s unbounded buffers."""
+    tasks = [
+        asyncio.create_task(_read_capped(proc.stdout)),
+        asyncio.create_task(_read_capped(proc.stderr)),
+    ]
+    try:
+        (stdout_b, stdout_truncated), (stderr_b, stderr_truncated) = (
+            await asyncio.gather(*tasks)
+        )
+        await proc.wait()
+        return stdout_b, stderr_b, stdout_truncated or stderr_truncated
+    finally:
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 async def _exec_shell(command: str, timeout: int = EXEC_TIMEOUT) -> Dict[str, Any]:
     """Run a shell command and return stdout/stderr/exit_code."""
     proc = None
+    process_complete = False
     try:
         proc = await _create_shell(
             command,
@@ -431,17 +671,22 @@ async def _exec_shell(command: str, timeout: int = EXEC_TIMEOUT) -> Dict[str, An
             stderr=asyncio.subprocess.PIPE,
             cwd=str(Path.home()),
         )
-        stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=timeout)
-        stdout = stdout_b.decode(errors="replace")[:MAX_OUTPUT]
-        stderr = stderr_b.decode(errors="replace")[:MAX_OUTPUT]
-        return {"stdout": stdout, "stderr": stderr, "exit_code": proc.returncode}
+        stdout_b, stderr_b, truncated = await asyncio.wait_for(
+            _communicate_bounded(proc), timeout=timeout
+        )
+        process_complete = True
+        result = {
+            "stdout": stdout_b.decode(errors="replace"),
+            "stderr": stderr_b.decode(errors="replace"),
+            "exit_code": proc.returncode,
+        }
+        if truncated:
+            result["truncated"] = True
+        return result
     except asyncio.TimeoutError:
-        if proc:
-            try:
-                proc.kill()
-                await proc.wait()
-            except ProcessLookupError:
-                pass
+        if proc is not None:
+            await _terminate_process_group_safely(proc)
+            process_complete = True
         return {
             "stdout": "",
             "stderr": f"Command timed out after {timeout}s",
@@ -449,6 +694,27 @@ async def _exec_shell(command: str, timeout: int = EXEC_TIMEOUT) -> Dict[str, An
         }
     except Exception as e:
         return {"stdout": "", "stderr": str(e), "exit_code": -1}
+    finally:
+        if proc is not None and not process_complete:
+            await _terminate_process_group_safely(proc)
+
+
+def _pop_stream_piece(buf: bytes, *, final: bool = False) -> tuple[bytes, bytes | None]:
+    """Pop one line/chunk while keeping an unterminated line buffer bounded."""
+    while buf:
+        idx, sep_len = _find_line_break(buf)
+        if idx >= 0 and idx <= STREAM_LINE_BYTES:
+            piece = buf[:idx]
+            buf = buf[idx + sep_len :]
+            if piece:
+                return buf, piece
+            continue
+        if len(buf) >= STREAM_LINE_BYTES:
+            return buf[STREAM_LINE_BYTES:], buf[:STREAM_LINE_BYTES]
+        if final:
+            return b"", buf
+        break
+    return buf, None
 
 
 async def _generate_pty(cmd: str, timeout: int, request: Request):
@@ -468,48 +734,61 @@ async def _generate_pty(cmd: str, timeout: int, request: Request):
     flags = fcntl.fcntl(master_fd, fcntl.F_GETFL)
     fcntl.fcntl(master_fd, fcntl.F_SETFL, flags | os.O_NONBLOCK)
 
-    proc = await asyncio.create_subprocess_shell(
-        cmd,
-        stdin=slave_fd,
-        stdout=slave_fd,
-        stderr=slave_fd,
-        cwd=str(Path.home()),
-        preexec_fn=os.setsid,
-    )
-    os.close(slave_fd)  # parent doesn't need the slave side
+    proc = None
+    try:
+        try:
+            proc = await asyncio.create_subprocess_shell(
+                cmd,
+                stdin=slave_fd,
+                stdout=slave_fd,
+                stderr=slave_fd,
+                cwd=str(Path.home()),
+                start_new_session=True,
+            )
+        finally:
+            os.close(slave_fd)  # parent doesn't need the slave side
+    except BaseException:
+        try:
+            if proc is not None:
+                await _terminate_process_group_safely(proc)
+        finally:
+            os.close(master_fd)
+        raise
 
     deadline = (loop.time() + timeout) if timeout else None
     buf = b""
-    process_done = asyncio.Event()
-
-    async def _wait_proc():
-        await proc.wait()
-        process_done.set()
-
-    wait_task = asyncio.create_task(_wait_proc())
+    wait_task = asyncio.create_task(proc.wait())
+    process_complete = False
 
     try:
-        while not process_done.is_set():
+        while not wait_task.done():
             if deadline and loop.time() > deadline:
-                proc.kill()
-                await proc.wait()
+                await _terminate_process_group_safely(proc)
+                process_complete = True
                 yield f"data: {json.dumps({'stream': 'stderr', 'data': f'Command timed out after {timeout}s'})}\n\n"
                 yield f"data: {json.dumps({'exit_code': -1})}\n\n"
                 return
 
             # Check client disconnect
             if await request.is_disconnected():
-                proc.kill()
-                await proc.wait()
+                await _terminate_process_group_safely(proc)
+                process_complete = True
                 return
 
             # Read available data from PTY
+            read_timeout = 2.0
+            if deadline is not None:
+                read_timeout = min(read_timeout, max(0, deadline - loop.time()))
+                if read_timeout <= 0:
+                    raise asyncio.TimeoutError()
             try:
                 chunk = await asyncio.wait_for(
                     loop.run_in_executor(None, _pty_read, master_fd),
-                    timeout=2.0,
+                    timeout=read_timeout,
                 )
             except asyncio.TimeoutError:
+                if deadline is not None and loop.time() >= deadline:
+                    raise
                 continue
             except OSError:
                 break
@@ -522,59 +801,66 @@ async def _generate_pty(cmd: str, timeout: int, request: Request):
                 break
 
             buf += chunk
-            # Split on \r or \n
             while True:
-                idx, sep_len = _find_line_break(buf)
-                if idx == -1:
+                buf, piece = _pop_stream_piece(buf)
+                if piece is None:
                     break
-                line = buf[:idx].decode(errors="replace")
-                buf = buf[idx + sep_len :]
-                if line:
-                    yield f"data: {json.dumps({'stream': 'stdout', 'data': line})}\n\n"
+                line = piece.decode(errors="replace")
+                yield f"data: {json.dumps({'stream': 'stdout', 'data': line})}\n\n"
+
+        if not await _wait_for_foreground_exit(wait_task, deadline, request):
+            return
 
         # Drain any remaining PTY output after process exits
         try:
             while True:
-                rest = _pty_read(master_fd)
+                rest = await asyncio.to_thread(_pty_read, master_fd)
                 if rest is None or rest == b"":
                     break
                 buf += rest
+                while True:
+                    buf, piece = _pop_stream_piece(buf)
+                    if piece is None:
+                        break
+                    line = piece.decode(errors="replace")
+                    yield f"data: {json.dumps({'stream': 'stdout', 'data': line})}\n\n"
         except OSError:
             pass
 
-        # Flush remaining buffer
-        if buf:
-            # Split remaining buffer same as above
-            while True:
-                idx, sep_len = _find_line_break(buf)
-                if idx == -1:
-                    break
-                line = buf[:idx].decode(errors="replace")
-                buf = buf[idx + sep_len :]
-                if line:
-                    yield f"data: {json.dumps({'stream': 'stdout', 'data': line})}\n\n"
-            if buf:
-                text = buf.decode(errors="replace").strip()
-                if text:
-                    yield f"data: {json.dumps({'stream': 'stdout', 'data': text})}\n\n"
+        while True:
+            buf, piece = _pop_stream_piece(buf, final=True)
+            if piece is None:
+                break
+            text = piece.decode(errors="replace").strip()
+            if text:
+                yield f"data: {json.dumps({'stream': 'stdout', 'data': text})}\n\n"
 
         await wait_task
+        process_complete = True
         yield f"data: {json.dumps({'exit_code': proc.returncode})}\n\n"
 
+    except asyncio.TimeoutError:
+        await _terminate_process_group_safely(proc)
+        process_complete = True
+        yield f"data: {json.dumps({'stream': 'stderr', 'data': f'Command timed out after {timeout}s'})}\n\n"
+        yield f"data: {json.dumps({'exit_code': -1})}\n\n"
     except Exception as e:
-        try:
-            proc.kill()
-            await proc.wait()
-        except ProcessLookupError:
-            pass
+        await _terminate_process_group_safely(proc)
+        process_complete = True
         yield f"data: {json.dumps({'stream': 'stderr', 'data': str(e)})}\n\n"
         yield f"data: {json.dumps({'exit_code': -1})}\n\n"
     finally:
-        wait_task.cancel()
         try:
-            os.close(master_fd)
-        except OSError:
-            pass
+            if not process_complete:
+                await _terminate_process_group_safely(proc)
+        finally:
+            try:
+                await _cancel_tasks_safely([wait_task])
+            finally:
+                try:
+                    os.close(master_fd)
+                except OSError:
+                    pass
 
 
 def _pty_read(fd: int) -> bytes | None:
@@ -590,6 +876,136 @@ def _pty_read(fd: int) -> bytes | None:
         except OSError:
             return b""  # fd closed = EOF
     return None  # timeout, no data yet
+
+
+def _read_log_increment(path: Path, offset: int) -> tuple[int, bytes]:
+    """Read only the next bounded block appended after ``offset``."""
+    try:
+        with path.open("rb") as handle:
+            handle.seek(offset)
+            chunk = handle.read(TMUX_READ_BYTES)
+    except FileNotFoundError:
+        return offset, b""
+    return offset + len(chunk), chunk
+
+
+def _consume_stream_buffer(buf: bytes, *, final: bool = False) -> tuple[bytes, list[str]]:
+    """Decode the currently available bounded line pieces from a byte buffer."""
+    pieces = []
+    while True:
+        buf, piece = _pop_stream_piece(buf, final=final)
+        if piece is None:
+            break
+        pieces.append(piece.decode(errors="replace"))
+    return buf, pieces
+
+
+async def _generate_pipe(cmd: str, timeout: int, request: Request):
+    """Stream a foreground command through bounded stdout/stderr buffers."""
+    proc = None
+    reader_tasks = []
+    wait_task = None
+    process_complete = False
+    try:
+        proc = await _create_shell(
+            cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            cwd=str(Path.home()),
+        )
+        wait_task = asyncio.create_task(proc.wait())
+        q: asyncio.Queue = asyncio.Queue(maxsize=STREAM_QUEUE_SIZE)
+
+        async def _reader(stream, name):
+            """Read bounded chunks and apply queue backpressure to producers."""
+            cancelled = False
+            try:
+                buf = b""
+                while True:
+                    chunk = await stream.read(STREAM_READ_BYTES)
+                    if not chunk:
+                        while True:
+                            buf, piece = _pop_stream_piece(buf, final=True)
+                            if piece is None:
+                                break
+                            await q.put((name, piece.decode(errors="replace")))
+                        break
+                    buf += chunk
+                    while True:
+                        buf, piece = _pop_stream_piece(buf)
+                        if piece is None:
+                            break
+                        await q.put((name, piece.decode(errors="replace")))
+            except asyncio.CancelledError:
+                cancelled = True
+                raise
+            finally:
+                if cancelled:
+                    try:
+                        q.put_nowait((name, None))
+                    except asyncio.QueueFull:
+                        pass
+                else:
+                    await q.put((name, None))
+
+        reader_tasks = [
+            asyncio.create_task(_reader(proc.stdout, "stdout")),
+            asyncio.create_task(_reader(proc.stderr, "stderr")),
+        ]
+
+        finished = 0
+        loop = asyncio.get_running_loop()
+        deadline = (loop.time() + timeout) if timeout else None
+        while finished < 2:
+            if await request.is_disconnected():
+                return
+
+            if deadline:
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    raise asyncio.TimeoutError()
+                wait = min(remaining, 2.0)
+            else:
+                wait = 2.0
+
+            try:
+                name, text = await asyncio.wait_for(q.get(), timeout=wait)
+            except asyncio.TimeoutError:
+                if deadline and loop.time() >= deadline:
+                    raise
+                continue
+
+            if text is None:
+                finished += 1
+                continue
+            yield f"data: {json.dumps({'stream': name, 'data': text})}\n\n"
+
+        if not await _wait_for_foreground_exit(wait_task, deadline, request):
+            return
+        process_complete = True
+        yield f"data: {json.dumps({'exit_code': proc.returncode})}\n\n"
+
+    except asyncio.TimeoutError:
+        if proc is not None:
+            await _terminate_process_group_safely(proc)
+            process_complete = True
+        yield f"data: {json.dumps({'stream': 'stderr', 'data': f'Command timed out after {timeout}s'})}\n\n"
+        yield f"data: {json.dumps({'exit_code': -1})}\n\n"
+    except Exception as e:
+        if proc is not None:
+            await _terminate_process_group_safely(proc)
+            process_complete = True
+        yield f"data: {json.dumps({'stream': 'stderr', 'data': str(e)})}\n\n"
+        yield f"data: {json.dumps({'exit_code': -1})}\n\n"
+    finally:
+        try:
+            if proc is not None and not process_complete:
+                await _terminate_process_group_safely(proc)
+        finally:
+            tasks = [*reader_tasks]
+            if wait_task is not None:
+                tasks.append(wait_task)
+            await _cancel_tasks_safely(tasks)
 
 
 async def _generate_tmux(cmd: str, request: Request):
@@ -638,8 +1054,10 @@ async def _generate_tmux(cmd: str, request: Request):
 
     yield f"data: {json.dumps({'stream': 'stdout', 'data': f'Started tmux session: {session_id}'})}\n\n"
 
-    # Tail the log file, streaming new lines as SSE
-    lines_sent = 0
+    # Tail by byte offset.  Each poll reads a bounded increment instead of
+    # decoding the entire ever-growing log from the beginning.
+    log_offset = 0
+    log_buf = b""
     exit_code = None
 
     while True:
@@ -649,14 +1067,16 @@ async def _generate_tmux(cmd: str, request: Request):
             yield f"data: {json.dumps({'stream': 'stdout', 'data': f'Disconnected. tmux session {session_id} continues in background.'})}\n\n"
             return
 
-        # Read new lines from log
+        # Read new lines from the current offset.  Drain multiple bounded
+        # chunks when the producer wrote more than one chunk between polls.
         try:
-            if log_path.exists():
-                lines = log_path.read_text(
-                    encoding="utf-8", errors="replace"
-                ).splitlines()
-                new_lines = lines[lines_sent:]
-                for line in new_lines:
+            while True:
+                new_offset, chunk = _read_log_increment(log_path, log_offset)
+                if not chunk:
+                    break
+                log_offset = new_offset
+                log_buf, lines = _consume_stream_buffer(log_buf + chunk)
+                for line in lines:
                     if line.startswith(":::EXIT_CODE:::"):
                         try:
                             exit_code = int(line.split(":::")[-1])
@@ -664,9 +1084,8 @@ async def _generate_tmux(cmd: str, request: Request):
                             exit_code = -1
                     else:
                         yield f"data: {json.dumps({'stream': 'stdout', 'data': line})}\n\n"
-                lines_sent = len(lines)
         except Exception as e:
-            logger.debug(f"tmux log read error: {e}")
+            logger.debug("tmux log read error: %s", e)
 
         if exit_code is not None:
             break
@@ -681,11 +1100,23 @@ async def _generate_tmux(cmd: str, request: Request):
         if check.returncode != 0:
             # Session ended — do one final read
             await asyncio.sleep(0.5)
-            if log_path.exists():
-                lines = log_path.read_text(
-                    encoding="utf-8", errors="replace"
-                ).splitlines()
-                for line in lines[lines_sent:]:
+            try:
+                while True:
+                    new_offset, chunk = _read_log_increment(log_path, log_offset)
+                    if not chunk:
+                        break
+                    log_offset = new_offset
+                    log_buf, lines = _consume_stream_buffer(log_buf + chunk)
+                    for line in lines:
+                        if line.startswith(":::EXIT_CODE:::"):
+                            try:
+                                exit_code = int(line.split(":::")[-1])
+                            except ValueError:
+                                exit_code = -1
+                        else:
+                            yield f"data: {json.dumps({'stream': 'stdout', 'data': line})}\n\n"
+                log_buf, final_lines = _consume_stream_buffer(log_buf, final=True)
+                for line in final_lines:
                     if line.startswith(":::EXIT_CODE:::"):
                         try:
                             exit_code = int(line.split(":::")[-1])
@@ -693,6 +1124,8 @@ async def _generate_tmux(cmd: str, request: Request):
                             exit_code = -1
                     else:
                         yield f"data: {json.dumps({'stream': 'stdout', 'data': line})}\n\n"
+            except Exception as e:
+                logger.debug("tmux final log read error: %s", e)
             if exit_code is None:
                 exit_code = 0
             break
@@ -757,20 +1190,22 @@ async def _generate_win_detached(cmd: str, request: Request):
 
     yield f"data: {json.dumps({'stream': 'stdout', 'data': f'Started background job: {session_id}'})}\n\n"
 
-    lines_sent = 0
+    log_offset = 0
+    log_buf = b""
     exit_code = None
     while True:
         if await request.is_disconnected():
             yield f"data: {json.dumps({'stream': 'stdout', 'data': f'Disconnected. Background job {session_id} continues running.'})}\n\n"
             return
         try:
-            if log_path.exists():
-                lines = log_path.read_text(
-                    encoding="utf-8", errors="replace"
-                ).splitlines()
-                for line in lines[lines_sent:]:
+            while True:
+                new_offset, chunk = _read_log_increment(log_path, log_offset)
+                if not chunk:
+                    break
+                log_offset = new_offset
+                log_buf, lines = _consume_stream_buffer(log_buf + chunk)
+                for line in lines:
                     yield f"data: {json.dumps({'stream': 'stdout', 'data': line})}\n\n"
-                lines_sent = len(lines)
         except Exception as e:
             logger.debug("win detached log read error: %s", e)
 
@@ -778,13 +1213,17 @@ async def _generate_win_detached(cmd: str, request: Request):
             # Drain any final lines, then read the recorded exit code.
             await asyncio.sleep(0.3)
             try:
-                if log_path.exists():
-                    lines = log_path.read_text(
-                        encoding="utf-8", errors="replace"
-                    ).splitlines()
-                    for line in lines[lines_sent:]:
+                while True:
+                    new_offset, chunk = _read_log_increment(log_path, log_offset)
+                    if not chunk:
+                        break
+                    log_offset = new_offset
+                    log_buf, lines = _consume_stream_buffer(log_buf + chunk)
+                    for line in lines:
                         yield f"data: {json.dumps({'stream': 'stdout', 'data': line})}\n\n"
-                    lines_sent = len(lines)
+                log_buf, final_lines = _consume_stream_buffer(log_buf, final=True)
+                for line in final_lines:
+                    yield f"data: {json.dumps({'stream': 'stdout', 'data': line})}\n\n"
                 exit_code = int(
                     (
                         exit_path.read_text(encoding="utf-8", errors="replace").strip()
@@ -862,98 +1301,9 @@ def setup_shell_routes() -> APIRouter:
             )
         # Windows has no PTY; fall through to pipe streaming below (output still
         # streams line-by-line, just without live in-place progress-bar redraws).
-
-        async def generate():
-            proc = None
-            reader_tasks = []
-            try:
-                proc = await _create_shell(
-                    cmd,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                    cwd=str(Path.home()),
-                )
-
-                q: asyncio.Queue = asyncio.Queue()
-
-                async def _reader(stream, name):
-                    """Read chunks, split on \\n or \\r for progress bar support."""
-                    try:
-                        buf = b""
-                        while True:
-                            chunk = await stream.read(4096)
-                            if not chunk:
-                                if buf:
-                                    await q.put(
-                                        (
-                                            name,
-                                            buf.decode(errors="replace").rstrip("\r\n"),
-                                        )
-                                    )
-                                break
-                            buf += chunk
-                            while True:
-                                idx, sep_len = _find_line_break(buf)
-                                if idx == -1:
-                                    break
-                                line = buf[:idx].decode(errors="replace")
-                                buf = buf[idx + sep_len :]
-                                if line:
-                                    await q.put((name, line))
-                    finally:
-                        await q.put((name, None))
-
-                reader_tasks = [
-                    asyncio.create_task(_reader(proc.stdout, "stdout")),
-                    asyncio.create_task(_reader(proc.stderr, "stderr")),
-                ]
-
-                finished = 0
-                loop = asyncio.get_running_loop()
-                deadline = (loop.time() + timeout) if timeout else None
-                while finished < 2:
-                    if deadline:
-                        remaining = deadline - loop.time()
-                        if remaining <= 0:
-                            raise asyncio.TimeoutError()
-                        wait = min(remaining, 2.0)
-                    else:
-                        wait = 2.0
-
-                    try:
-                        name, text = await asyncio.wait_for(q.get(), timeout=wait)
-                    except asyncio.TimeoutError:
-                        if await request.is_disconnected():
-                            if proc:
-                                proc.kill()
-                            return
-                        continue
-
-                    if text is None:
-                        finished += 1
-                        continue
-                    yield f"data: {json.dumps({'stream': name, 'data': text})}\n\n"
-
-                await proc.wait()
-                yield f"data: {json.dumps({'exit_code': proc.returncode})}\n\n"
-
-            except asyncio.TimeoutError:
-                if proc:
-                    try:
-                        proc.kill()
-                        await proc.wait()
-                    except ProcessLookupError:
-                        pass
-                yield f"data: {json.dumps({'stream': 'stderr', 'data': f'Command timed out after {timeout}s'})}\n\n"
-                yield f"data: {json.dumps({'exit_code': -1})}\n\n"
-            except Exception as e:
-                yield f"data: {json.dumps({'stream': 'stderr', 'data': str(e)})}\n\n"
-                yield f"data: {json.dumps({'exit_code': -1})}\n\n"
-            finally:
-                for t in reader_tasks:
-                    t.cancel()
-
-        return StreamingResponse(generate(), media_type="text/event-stream")
+        return StreamingResponse(
+            _generate_pipe(cmd, timeout, request), media_type="text/event-stream"
+        )
 
     def _os_id_from_release(text: str) -> str:
         """Map /etc/os-release contents to a canonical family for our matrix."""

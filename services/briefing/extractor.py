@@ -54,6 +54,9 @@ def extract_full_text(article: dict[str, Any], *, timeout: int = ARTICLE_FETCH_T
     if NewsArticle is not None:
         try:
             news_article = NewsArticle(url)
+            # newspaper3k otherwise defaults to its own request timeout and
+            # ignores this function's explicit per-article budget.
+            news_article.config.request_timeout = timeout
             news_article.download()
             news_article.parse()
             if news_article.text and len(news_article.text) > len(article.get("full_text", "")):
