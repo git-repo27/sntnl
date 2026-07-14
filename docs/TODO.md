@@ -34,11 +34,20 @@ Reviews: `docs/reviews/2026-07-13-deep-code-review.md` (Codex, 18 P1/14 P2)
       src/agent_events.py (agent_prep/tool_progress/budget_exceeded now
       forwarded), AI UI commands use real controls or fail honestly,
       replay capped 2000 events/4MiB + bounded subscriber queues.
-- [ ] Chunk 5 — voice correctness incl. streaming-partials root cause
-      (Codex IN FLIGHT; P1-09/10, P2-07/13); OWNER: 4070 STT redeploy at
-      arc close (deploy/stt-4070/server.py)
-- [ ] Chunk 6 — async hygiene + shell robustness (Codex; P1-11/12/18, P2-03/04)
-- [ ] CHECKPOINT after Chunk 6 (all P1s done) — reassess 7/8 with operator
+- [x] Chunk 5 — voice correctness — 13bb9f3, gate 5054/4/0 verified.
+      Streaming-partials ROOT CAUSE FIXED (4070 worker: off-loop serialized
+      inference, priority finals, coalesced partials), honest browser/server
+      provider flags + 503s, bounded TTS caches (server 256/7d LRU-TTL,
+      client 32-entry SHA-256 profile keys + blob revocation), truthful
+      voice acks. OWNER: 4070 STT redeploy at arc close
+      (deploy/stt-4070/server.py).
+- [x] Chunk 6 — async hygiene + shell robustness — 4993443, gate 5086/4/0
+      verified. bcrypt/speech/monitoring/briefing off the event loop with
+      timeouts, process-group TERM→KILL lifecycle on timeout/disconnect/
+      cancel, PTY partial-write/EAGAIN handling, bounded shell output +
+      incremental log tailing, dead ShellService removed.
+- [x] CHECKPOINT after Chunk 6 — **ALL 19 P1s (18 review + 1 audit) FIXED**;
+      chunk 7 dispatched under the operator's all-8 + no-spend-gates go
 - [ ] Chunk 7 — service + frontend hardening sweep (Codex; P1-14 + P2/P3 tail)
 - [ ] Chunk 8 — hash-pinned requirements (local, OWNER-assisted, needs network)
 - P2 notes from Chunk 1 sweep: only `shell` grants full tool access (a
