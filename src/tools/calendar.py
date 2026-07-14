@@ -97,6 +97,21 @@ async def do_manage_calendar(content: str, owner: Optional[str] = None) -> Dict:
             q = q.filter(CalendarCal.owner == owner)
         return q
 
+    def _event_by_uid(uid: str):
+        query = _event_query().filter(CalendarEvent.uid == uid)
+        calendar_ref = args.get("calendar_href") or args.get("calendar")
+        if calendar_ref:
+            query = query.filter(
+                (CalendarEvent.calendar_id == calendar_ref)
+                | (CalendarCal.name == calendar_ref)
+            )
+        matches = query.limit(2).all()
+        if len(matches) > 1:
+            raise ValueError(
+                f"Event {uid} exists in multiple calendars; calendar_href is required"
+            )
+        return matches[0] if matches else None
+
     def _reminder_minutes(raw_args) -> Optional[int]:
         raw = (
             raw_args.get("reminder_minutes")
@@ -434,7 +449,7 @@ async def do_manage_calendar(content: str, owner: Optional[str] = None) -> Dict:
                 )
             db.commit()
             if cal.source == "caldav":
-                await _push_caldav_event_after_commit(owner, uid, "create")
+                await _push_caldav_event_after_commit(owner, uid, "create", cal.id)
             tag_blurb = f" [{event_type}]" if event_type else ""
             if minutes_before is None:
                 reminder_blurb = ""
@@ -462,7 +477,7 @@ async def do_manage_calendar(content: str, owner: Optional[str] = None) -> Dict:
                 base_uid = _resolve_base_uid(uid)
             except ValueError as e:
                 return {"error": str(e), "exit_code": 1}
-            ev = _event_query().filter(CalendarEvent.uid == base_uid).first()
+            ev = _event_by_uid(base_uid)
             if not ev:
                 return {"error": f"Event {uid} not found", "exit_code": 1}
             if args.get("summary") is not None:
@@ -501,7 +516,9 @@ async def do_manage_calendar(content: str, owner: Optional[str] = None) -> Dict:
                 ev.caldav_sync_pending = "update"
             db.commit()
             if is_caldav:
-                await _push_caldav_event_after_commit(owner, base_uid, "update")
+                await _push_caldav_event_after_commit(
+                    owner, base_uid, "update", ev.calendar_id
+                )
             return {"response": f"Updated event {uid}", "exit_code": 0}
 
         elif action == "delete_event":
@@ -512,16 +529,19 @@ async def do_manage_calendar(content: str, owner: Optional[str] = None) -> Dict:
                 base_uid = _resolve_base_uid(uid)
             except ValueError as e:
                 return {"error": str(e), "exit_code": 1}
-            ev = _event_query().filter(CalendarEvent.uid == base_uid).first()
+            ev = _event_by_uid(base_uid)
             if not ev:
                 return {"error": f"Event {uid} not found", "exit_code": 1}
+            event_calendar_id = ev.calendar_id
             is_caldav = ev.calendar and ev.calendar.source == "caldav" and ev.remote_href
             if is_caldav:
                 _record_caldav_delete_tombstone(db, ev, owner)
             db.delete(ev)
             db.commit()
             if is_caldav:
-                await _push_caldav_event_after_commit(owner, base_uid, "delete")
+                await _push_caldav_event_after_commit(
+                    owner, base_uid, "delete", event_calendar_id
+                )
             return {"response": f"Deleted event {uid}", "exit_code": 0}
 
         else:

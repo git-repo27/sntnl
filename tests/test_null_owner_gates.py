@@ -100,7 +100,8 @@ def test_calendar_event_gate_rejects_null_owner_calendar():
     db = MagicMock()
     cal = SimpleNamespace(owner=None)
     ev = SimpleNamespace(uid="e1", calendar=cal)
-    db.query.return_value.join.return_value.filter.return_value.first.return_value = ev
+    query = db.query.return_value.join.return_value.filter.return_value
+    query.filter.return_value.limit.return_value.all.return_value = [ev]
     with pytest.raises(HTTPException) as exc:
         cal_mod._get_or_404_event(db, "e1", owner="alice")
     assert exc.value.status_code == 404
@@ -111,7 +112,8 @@ def test_calendar_event_gate_rejects_cross_owner():
     db = MagicMock()
     cal = SimpleNamespace(owner="bob")
     ev = SimpleNamespace(uid="e1", calendar=cal)
-    db.query.return_value.join.return_value.filter.return_value.first.return_value = ev
+    query = db.query.return_value.join.return_value.filter.return_value
+    query.filter.return_value.limit.return_value.all.return_value = [ev]
     with pytest.raises(HTTPException) as exc:
         cal_mod._get_or_404_event(db, "e1", owner="alice")
     assert exc.value.status_code == 404

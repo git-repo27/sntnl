@@ -77,6 +77,39 @@ let _dragUid = null;
 let _sidebarWasOpen = false;
 let _slideDir = 0;  // -1 = prev, +1 = next, 0 = none
 
+// CalDAV only guarantees UID uniqueness inside a calendar.  Keep the client
+// cache keyed the same way as the database so two accounts/calendars that use
+// the same UID cannot overwrite one another in memory.
+const _EVENT_KEY_SEPARATOR = '\u001f';
+function _eventKey(eventOrUid, calendarId = '') {
+  if (eventOrUid && typeof eventOrUid === 'object') {
+    return `${eventOrUid.calendar_href || ''}${_EVENT_KEY_SEPARATOR}${eventOrUid.uid || ''}`;
+  }
+  return `${calendarId || ''}${_EVENT_KEY_SEPARATOR}${eventOrUid || ''}`;
+}
+function _storeEvent(ev) {
+  if (ev?.uid) _allEvents[_eventKey(ev)] = ev;
+  return ev;
+}
+function _findEvent(uid, calendarId = '') {
+  if (!uid) return null;
+  if (calendarId) {
+    return _allEvents[_eventKey(uid, calendarId)]
+      || _events.find(ev => ev && ev.uid === uid && ev.calendar_href === calendarId)
+      || null;
+  }
+  const matches = Object.values(_allEvents).filter(ev => ev && ev.uid === uid);
+  if (matches.length === 1) return matches[0];
+  const visible = _events.filter(ev => ev && ev.uid === uid);
+  return visible.length === 1 ? visible[0] : null;
+}
+function _eventFromElement(el) {
+  return _findEvent(el?.dataset?.uid, el?.dataset?.calendarId || '');
+}
+function _eventDataAttrs(ev) {
+  return `data-uid="${_e(ev.uid)}" data-calendar-id="${_e(ev.calendar_href || '')}"`;
+}
+
 // (Single undo stack lives at `_calUndoStack` further below; this used to
 // hold a one-deep `_lastUndo` which has been collapsed into that stack.)
 
@@ -129,7 +162,7 @@ async function _fetchEvents(start, end, force) {
       // On first fetch after cache load, replace pool entirely to avoid
       // stale/duplicate UIDs from a previous backend (e.g. CalDAV → SQLite)
       if (hasCache && _fetchedRanges.length === 0) _allEvents = {};
-      (data.events || []).forEach(ev => { _allEvents[ev.uid] = ev; });
+      (data.events || []).forEach(_storeEvent);
       _fetchedRanges.push([start, end]);
       _events = _filterPool(start, end);
       if (typeof _saveCache === 'function') _saveCache();
@@ -167,7 +200,7 @@ function _prefetchAdjacent() {
         return r.json();
       })
       .then(d => {
-        (d.events || []).forEach(ev => { _allEvents[ev.uid] = ev; });
+        (d.events || []).forEach(_storeEvent);
         _fetchedRanges.push([s, e]);
       })
       .catch(() => {});
@@ -250,7 +283,8 @@ function _optimisticEvent(data, uid) {
 // state + surface a toast on the failure path.
 async function _createEvent(data) {
   const tempUid = 'temp-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
-  _allEvents[tempUid] = _optimisticEvent(data, tempUid);
+  const tempEvent = _storeEvent(_optimisticEvent(data, tempUid));
+  const tempKey = _eventKey(tempEvent);
   fetch(`${API_BASE}/api/calendar/events`, {
     method: 'POST', credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
@@ -259,29 +293,36 @@ async function _createEvent(data) {
     return r.json();
   }).then(d => {
     if (d.uid) {
-      delete _allEvents[tempUid];
-      _allEvents[d.uid] = _optimisticEvent(data, d.uid);
+      delete _allEvents[tempKey];
+      _storeEvent(_optimisticEvent(data, d.uid));
       _saveCache && _saveCache();
       if (_open) _render();
     }
   }).catch((e) => {
-    delete _allEvents[tempUid];
+    delete _allEvents[tempKey];
     if (_open) _render();
     if (window.uiModule) window.uiModule.showError('Failed to create event: ' + (e?.message || 'unknown'));
   });
   return { uid: tempUid };
 }
 
-async function _updateEvent(uid, data) {
-  const merged = { ...(_allEvents[uid] || {}), ...data };
-  const _preMergeBackup = _allEvents[uid];
-  _allEvents[uid] = _optimisticEvent(merged, uid);
+async function _updateEvent(uid, data, calendarId = '') {
+  const existing = _findEvent(uid, calendarId || data.calendar_href || '');
+  const targetCalendarId = calendarId || existing?.calendar_href || data.calendar_href || '';
+  const existingKey = _eventKey(uid, targetCalendarId);
+  const merged = { ...(existing || {}), ...data, calendar_href: targetCalendarId };
+  const optimistic = _optimisticEvent(merged, uid);
+  const optimisticKey = _eventKey(optimistic);
+  const _preMergeBackup = existing;
+  if (existingKey !== optimisticKey) delete _allEvents[existingKey];
+  _allEvents[optimisticKey] = optimistic;
   // For recurring events the uid is a compound "{base_uid}::{date}" —
   // the backend resolves it to the base series row. After the update,
   // other occurrences of the same series are stale. Wipe the cache so
   // a re-fetch picks up fresh data (next render + prefetch handles it).
   const isRecurring = uid.includes('::');
-  fetch(`${API_BASE}/api/calendar/events/${encodeURIComponent(uid)}`, {
+  const query = targetCalendarId ? `?calendar_id=${encodeURIComponent(targetCalendarId)}` : '';
+  fetch(`${API_BASE}/api/calendar/events/${encodeURIComponent(uid)}${query}`, {
     method: 'PUT', credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
   }).then(r => {
@@ -293,15 +334,15 @@ async function _updateEvent(uid, data) {
       _saveCache && _saveCache();
     }
   }).catch((e) => {
-    if (_preMergeBackup) _allEvents[uid] = _preMergeBackup;
-    else delete _allEvents[uid];
+    delete _allEvents[optimisticKey];
+    if (_preMergeBackup) _allEvents[existingKey] = _preMergeBackup;
     if (_open) _render();
     if (window.uiModule) window.uiModule.showError('Failed to update event: ' + (e?.message || 'unknown'));
   });
   return { ok: true };
 }
 
-async function _deleteEvent(uid, { scope = 'series' } = {}) {
+async function _deleteEvent(uid, { scope = 'series', calendarId = '' } = {}) {
   // Multiple "sibling" UIDs may need to vanish optimistically:
   //   1. The exact uid the user clicked.
   //   2. If the user clicked a RECURRING occurrence (uid contains "::"),
@@ -314,25 +355,33 @@ async function _deleteEvent(uid, { scope = 'series' } = {}) {
   //      expansion (same prefix scan).
   const deleteOccurrenceOnly = scope === 'occurrence' && uid.includes('::');
   const masterUid = uid.includes('::') ? uid.split('::')[0] : uid;
+  const target = _findEvent(uid, calendarId) || _findEvent(masterUid, calendarId);
+  calendarId = calendarId || target?.calendar_href || '';
   const backups = {};
-  const _matches = deleteOccurrenceOnly
-    ? (k) => k === uid
-    : (k) => k === uid || k === masterUid || k.startsWith(masterUid + '::');
+  const _matches = (ev) => {
+    if (!ev || (calendarId && ev.calendar_href !== calendarId)) return false;
+    const candidateUid = ev.uid || '';
+    if (deleteOccurrenceOnly) return candidateUid === uid;
+    return candidateUid === uid || candidateUid === masterUid || candidateUid.startsWith(masterUid + '::');
+  };
 
   for (const k of Object.keys(_allEvents)) {
-    if (_matches(k)) {
+    if (_matches(_allEvents[k])) {
       backups[k] = _allEvents[k];
       delete _allEvents[k];
     }
   }
   if (Array.isArray(_events)) {
-    _events = _events.filter(e => !(e && _matches(e.uid || '')));
+    _events = _events.filter(e => !_matches(e));
   }
   if (_open) _render();
   _updateBadge && _updateBadge();
   const isRecurring = uid.includes('::');
-  const scopeParam = deleteOccurrenceOnly ? '?scope=occurrence' : '';
-  fetch(`${API_BASE}/api/calendar/events/${encodeURIComponent(uid)}${scopeParam}`, {
+  const queryParams = new URLSearchParams();
+  if (deleteOccurrenceOnly) queryParams.set('scope', 'occurrence');
+  if (calendarId) queryParams.set('calendar_id', calendarId);
+  const query = queryParams.toString() ? `?${queryParams.toString()}` : '';
+  fetch(`${API_BASE}/api/calendar/events/${encodeURIComponent(uid)}${query}`, {
     method: 'DELETE', credentials: 'same-origin',
   }).then(r => {
     // 404 = the event was already deleted by another session/device. That's
@@ -434,8 +483,8 @@ function _todayCount() {
   }).length;
 }
 
-function _findEventByUid(uid) {
-  return _allEvents[uid] || _events.find(e => e && e.uid === uid) || null;
+function _findEventByUid(uid, calendarId = '') {
+  return _findEvent(uid, calendarId);
 }
 
 function _isRecurringEvent(ev) {
@@ -493,7 +542,10 @@ async function _confirmAndDeleteEvent(ev) {
     const ok = await uiModule.styledConfirm(`Delete ${name}?`, { confirmText: 'Delete', danger: true });
     if (!ok) return;
   }
-  try { await _deleteEvent(ev.uid, { scope }); setTimeout(() => _render(), 100); }
+  try {
+    await _deleteEvent(ev.uid, { scope, calendarId: ev.calendar_href || '' });
+    setTimeout(() => _render(), 100);
+  }
   catch (_) { uiModule.showToast('Failed to delete'); }
 }
 
@@ -504,7 +556,7 @@ function _wireQuickDelete(body) {
       e.stopPropagation();
       const uid = btn.dataset.uid;
       if (!uid) return;
-      const ev = _findEventByUid(uid);
+      const ev = _findEventByUid(uid, btn.dataset.calendarId || '');
       if (!ev) return;
       _showEventMoreMenu(ev, btn);
     });
@@ -773,7 +825,7 @@ function _updateDaySearchResults() {
   dayDetail.querySelectorAll('.cal-event-item').forEach(it => {
     it.addEventListener('click', (e) => {
       if (e.target.closest('.cal-event-more')) return;
-      const ev = _events.find(x => x.uid === it.dataset.uid);
+      const ev = _eventFromElement(it);
       if (ev) _showEventForm(ev);
     });
   });
@@ -1029,7 +1081,7 @@ async function _renderMonth() {
     const startD = new Date(e.dtstart), endD = new Date(e.dtend);
     return Math.round((endD - startD) / 86400000) > 1 || (!e.all_day && _localDateOf(e.dtstart) !== _localDateOf(e.dtend));
   });
-  const multiUids = new Set(multiDay.map(e => e.uid));
+  const multiKeys = new Set(multiDay.map(_eventKey));
 
   // Render 6 week rows. Each row is a positioned container that holds
   // 7 day cells AND any multi-day bars that span the row, drawn as an
@@ -1062,7 +1114,7 @@ async function _renderMonth() {
       h += `<div class="${cls}" data-date="${d}"><span class="cal-day-num">${cd.getDate()}</span>`;
       // Single events — show up to 3 inline rows (multi-day events are
       // drawn separately as an overlay below).
-      const singles = _eventsForDay(d).filter(e => !multiUids.has(e.uid));
+      const singles = _eventsForDay(d).filter(e => !multiKeys.has(_eventKey(e)));
       if (singles.length) {
         const maxInline = window.innerWidth <= 768 ? 2 : 3;
         const showInline = singles.slice(0, maxInline);
@@ -1071,7 +1123,7 @@ async function _renderMonth() {
           const _impMark = ev.importance === 'critical' ? '<span style="color:var(--red);margin-right:2px" title="critical">!!</span>'
                          : ev.importance === 'high' ? '<span style="color:var(--orange,#e5a33a);margin-right:2px" title="high">!</span>' : '';
           const _typeBadge = ev.event_type ? `<span class="cal-event-type-badge" data-type="${_e(ev.event_type)}" title="${_e(ev.event_type)}"></span>` : '';
-          h += `<div class="cal-event-row" draggable="true" data-uid="${_e(ev.uid)}" title="${_e(ev.summary)}${ev.event_type ? ' · ' + ev.event_type : ''}${ev.importance && ev.importance !== 'normal' ? ' · ' + ev.importance : ''}">
+          h += `<div class="cal-event-row" draggable="true" ${_eventDataAttrs(ev)} title="${_e(ev.summary)}${ev.event_type ? ' · ' + ev.event_type : ''}${ev.importance && ev.importance !== 'normal' ? ' · ' + ev.importance : ''}">
             <span class="cal-event-row-dot" style="background:${_calColor(ev)}"></span>
             ${_typeBadge}
             ${t ? `<span class="cal-event-row-time">${t}</span>` : ''}
@@ -1132,7 +1184,7 @@ async function _renderMonth() {
           }
         } catch (_) { startFrac = 0; endFrac = 1; }
       }
-      h += `<div class="cal-multiday" style="--col:${startColInt};--span:${span};--slot:${barSlot};--start-frac:${startFrac.toFixed(4)};--end-frac:${endFrac.toFixed(4)};background:${_calColor(md)};--cal-event-fg:${_calEventFg(md)}" draggable="true" data-uid="${_e(md.uid)}" title="${_e(md.summary)}">${_e(md.summary)}</div>`;
+      h += `<div class="cal-multiday" style="--col:${startColInt};--span:${span};--slot:${barSlot};--start-frac:${startFrac.toFixed(4)};--end-frac:${endFrac.toFixed(4)};background:${_calColor(md)};--cal-event-fg:${_calEventFg(md)}" draggable="true" ${_eventDataAttrs(md)} title="${_e(md.summary)}">${_e(md.summary)}</div>`;
       barSlot++;
     }
     h += '</div>';
@@ -1298,7 +1350,7 @@ async function _renderWeek() {
     // All-day strip
     colsHtml += `<div class="cal-wk-allday">`;
     for (const ev of allDayEvents) {
-      colsHtml += `<div class="cal-wk-allday-event" data-uid="${_e(ev.uid)}" style="background:${_calColor(ev)};--cal-event-fg:${_calEventFg(ev)};" title="${_e(ev.summary)}">${_e(ev.summary)}</div>`;
+      colsHtml += `<div class="cal-wk-allday-event" ${_eventDataAttrs(ev)} style="background:${_calColor(ev)};--cal-event-fg:${_calEventFg(ev)};" title="${_e(ev.summary)}">${_e(ev.summary)}</div>`;
     }
     colsHtml += `</div>`;
     // Hour-grid body
@@ -1330,7 +1382,7 @@ async function _renderWeek() {
       } else {
         bgDecl = `background:color-mix(in srgb, ${_calColor(ev)} 18%, var(--bg));`;
       }
-      colsHtml += `<div class="cal-wk-block" data-uid="${_e(ev.uid)}" style="top:${top}px;height:${height}px;border-left-color:${_calColor(ev)};${bgDecl}">`;
+      colsHtml += `<div class="cal-wk-block" ${_eventDataAttrs(ev)} style="top:${top}px;height:${height}px;border-left-color:${_calColor(ev)};${bgDecl}">`;
       colsHtml += `<div class="cal-wk-block-name">${_e(ev.summary)}</div>`;
       colsHtml += `<div class="cal-wk-block-time">${t}</div>`;
       colsHtml += `<div class="cal-wk-block-resize" title="Drag to resize"></div>`;
@@ -1357,7 +1409,7 @@ async function _renderWeek() {
       if (e.target.classList.contains('cal-wk-block-resize')) return;
       if (el.dataset.justResized) { delete el.dataset.justResized; return; }
       e.stopPropagation();
-      const ev = _events.find(x => x.uid === el.dataset.uid);
+      const ev = _eventFromElement(el);
       if (ev) _showEventForm(ev);
     });
   });
@@ -1371,7 +1423,8 @@ async function _renderWeek() {
       if (e.target.classList.contains('cal-wk-block-resize')) return; // resize wins
       e.preventDefault();
       const uid = block.dataset.uid;
-      const ev = _events.find(x => x.uid === uid);
+      const calendarId = block.dataset.calendarId || '';
+      const ev = _findEvent(uid, calendarId);
       if (!ev) return;
       const cols = Array.from(body.querySelectorAll('.cal-wk-grid'));
       if (!cols.length) return;
@@ -1473,11 +1526,11 @@ async function _renderWeek() {
         const newDtstart = `${nextDs}T${hh}:${mm}:00${_tz}`;
         const newDtend = _addMinutesToLocalIso(newDtstart, durationMin);
         try {
-          await _updateEvent(uid, { dtstart: newDtstart, dtend: newDtend });
+          await _updateEvent(uid, { dtstart: newDtstart, dtend: newDtend }, calendarId);
           _render();
           _showCalUndoToast('Moved event', async () => {
             try {
-              await _updateEvent(uid, { dtstart: prevDtstart, dtend: prevDtend });
+              await _updateEvent(uid, { dtstart: prevDtstart, dtend: prevDtend }, calendarId);
               _render();
             } catch (err) { console.error('Undo failed:', err); }
           });
@@ -1501,7 +1554,8 @@ async function _renderWeek() {
       const grid = block.parentElement;
       const ds = grid.dataset.date;
       const uid = block.dataset.uid;
-      const ev = _events.find(x => x.uid === uid);
+      const calendarId = block.dataset.calendarId || '';
+      const ev = _findEvent(uid, calendarId);
       if (!ev || !grid || !ds) return;
       const startMin = _timeToMin(ev.dtstart) ?? 0;
       const initialTop = parseFloat(block.style.top || '0');
@@ -1531,11 +1585,11 @@ async function _renderWeek() {
         const durationMin = newEndMin - startMin;
         const newDtend = _addMinutesToLocalIso(ev.dtstart, durationMin);
         try {
-          await _updateEvent(uid, { dtend: newDtend });
+          await _updateEvent(uid, { dtend: newDtend }, calendarId);
           _render();
           _showCalUndoToast('Resized event', async () => {
             try {
-              await _updateEvent(uid, { dtend: prevDtend });
+              await _updateEvent(uid, { dtend: prevDtend }, calendarId);
               _render();
             } catch (err) { console.error('Undo failed:', err); }
           });
@@ -1702,13 +1756,13 @@ async function _renderAgenda() {
           : '';
         const _impMark = ev.importance === 'critical' ? '<span style="color:var(--red);margin-right:4px" title="critical">!!</span>'
                        : ev.importance === 'high' ? '<span style="color:var(--orange,#e5a33a);margin-right:4px" title="high">!</span>' : '';
-        h += `<div class="cal-agenda-event" data-uid="${_e(ev.uid)}">
+        h += `<div class="cal-agenda-event" ${_eventDataAttrs(ev)}>
           <div class="cal-event-dot" style="background:${_calColor(ev)}"></div>
           <div class="cal-event-info">
             <div class="cal-event-name">${_impMark}${_e(ev.summary)} ${_typeTag}</div>
             <div class="cal-event-time">${t}${ev.location ? ' · ' + _locHTML(ev.location) : ''}</div>
           </div>
-          <button class="cal-event-more" data-uid="${_e(ev.uid)}" title="More">${_moreIcon}</button>
+          <button class="cal-event-more" ${_eventDataAttrs(ev)} title="More">${_moreIcon}</button>
         </div>`;
       }
       h += '</div>';
@@ -1723,7 +1777,7 @@ async function _renderAgenda() {
   _wireQuickDelete(body);
   body.querySelectorAll('.cal-agenda-event').forEach(el => el.addEventListener('click', (e) => {
     if (e.target.closest('.cal-event-more')) return;
-    const ev = _events.find(e => e.uid === el.dataset.uid);
+    const ev = _eventFromElement(el);
     if (ev) _showEventForm(ev);
   }));
   // Empty-state links: Settings › Integrations + Create event.
@@ -1768,13 +1822,13 @@ async function _renderSearch() {
     for (const ev of results) {
       const evDate = _localDateOf(ev.dtstart);
       const t = ev.all_day ? 'All day' : _fmtTime(ev.dtstart) + ' – ' + _fmtTime(ev.dtend);
-      h += `<div class="cal-agenda-event" data-uid="${_e(ev.uid)}">
+      h += `<div class="cal-agenda-event" ${_eventDataAttrs(ev)}>
         <div class="cal-event-dot" style="background:${_calColor(ev)}"></div>
         <div class="cal-event-info">
           <div class="cal-event-name">${_e(ev.summary)}</div>
           <div class="cal-event-time">${_fmtDate(evDate)} · ${t}${ev.location ? ' · ' + _locHTML(ev.location) : ''}</div>
         </div>
-        <button class="cal-event-more" data-uid="${_e(ev.uid)}" title="More">${_moreIcon}</button>
+        <button class="cal-event-more" ${_eventDataAttrs(ev)} title="More">${_moreIcon}</button>
       </div>`;
     }
   }
@@ -1787,7 +1841,7 @@ async function _renderSearch() {
   _wireQuickDelete(body);
   body.querySelectorAll('.cal-agenda-event').forEach(el => el.addEventListener('click', (e) => {
     if (e.target.closest('.cal-event-more')) return;
-    const ev = _allEvents[el.dataset.uid];
+    const ev = _eventFromElement(el);
     if (ev) _showEventForm(ev);
   }));
   // Focus search input after re-render
@@ -1894,14 +1948,14 @@ function _dayDetailHTML(dateStr) {
         const date = ev.all_day ? ev.dtstart : _localDateOf(ev.dtstart);
         const t = ev.all_day ? 'All day' : _fmtTime(ev.dtstart) + ' – ' + _fmtTime(ev.dtend);
         const bgStyle = _calItemBgStyle(ev);
-        h += `<div class="cal-event-item${bgStyle ? ' cal-event-item-bg' : ''}" data-uid="${_e(ev.uid)}"${bgStyle ? ` style="${bgStyle}"` : ''}>
+        h += `<div class="cal-event-item${bgStyle ? ' cal-event-item-bg' : ''}" ${_eventDataAttrs(ev)}${bgStyle ? ` style="${bgStyle}"` : ''}>
           <div class="cal-event-dot" style="background:${_calColor(ev)}"></div>
           <div class="cal-event-info">
             <div class="cal-event-name">${_e(ev.summary)}</div>
             <div class="cal-event-time">${_fmtDate(date)} · ${t}</div>
             ${ev.location ? `<div class="cal-event-loc">${_locHTML(ev.location)}</div>` : ''}
           </div>
-          <button class="cal-event-more" data-uid="${_e(ev.uid)}" title="More">${_moreIcon}</button>
+          <button class="cal-event-more" ${_eventDataAttrs(ev)} title="More">${_moreIcon}</button>
         </div>`;
       });
     }
@@ -1912,7 +1966,7 @@ function _dayDetailHTML(dateStr) {
   else evs.forEach(ev => {
     const t = ev.all_day ? 'All day' : _fmtTime(ev.dtstart) + ' – ' + _fmtTime(ev.dtend);
     const _bgStyle = _calItemBgStyle(ev);
-    h += `<div class="cal-event-item${_bgStyle ? ' cal-event-item-bg' : ''}" data-uid="${_e(ev.uid)}"${_bgStyle ? ` style="${_bgStyle}"` : ''}><div class="cal-event-dot" style="background:${_calColor(ev)}"></div><div class="cal-event-info"><div class="cal-event-name">${_e(ev.summary)}</div><div class="cal-event-time">${t}</div>${ev.location ? `<div class="cal-event-loc">${_locHTML(ev.location)}</div>` : ''}</div><button class="cal-event-more" data-uid="${_e(ev.uid)}" title="More">${_moreIcon}</button></div>`;
+    h += `<div class="cal-event-item${_bgStyle ? ' cal-event-item-bg' : ''}" ${_eventDataAttrs(ev)}${_bgStyle ? ` style="${_bgStyle}"` : ''}><div class="cal-event-dot" style="background:${_calColor(ev)}"></div><div class="cal-event-info"><div class="cal-event-name">${_e(ev.summary)}</div><div class="cal-event-time">${t}</div>${ev.location ? `<div class="cal-event-loc">${_locHTML(ev.location)}</div>` : ''}</div><button class="cal-event-more" ${_eventDataAttrs(ev)} title="More">${_moreIcon}</button></div>`;
   });
   return h + '</div>';
 }
@@ -2398,7 +2452,7 @@ function _wireAll(body) {
   }));
   body.querySelectorAll('.cal-event-item').forEach(it => it.addEventListener('click', (e) => {
     if (e.target.closest('.cal-event-more')) return;
-    const ev = _events.find(e => e.uid === it.dataset.uid);
+    const ev = _eventFromElement(it);
     if (ev) _showEventForm(ev);
   }));
   _wireQuickDelete(body);
@@ -2406,7 +2460,7 @@ function _wireAll(body) {
   // Drag
   body.querySelectorAll('[draggable="true"][data-uid]').forEach(el => {
     el.addEventListener('dragstart', (e) => {
-      _dragUid = el.dataset.uid;
+      _dragUid = _eventKey(el.dataset.uid, el.dataset.calendarId || '');
       e.dataTransfer.effectAllowed = 'move';
       el.classList.add('cal-dragging');
     });
@@ -2461,15 +2515,15 @@ function _wireAll(body) {
       // not the bubbling target. Fixes "drops on wrong day" reports.
       const target = _cellAtPoint(e.clientX, e.clientY) || cell;
       const nd = target.dataset.date;
-      const ev = _events.find(e => e.uid === _dragUid);
+      const ev = _allEvents[_dragUid] || null;
       if (!ev || !nd) return;
       const od = _localDateOf(ev.dtstart);
       if (od === nd) return;
       const diff = Math.round((new Date(nd + 'T00:00:00') - new Date(od + 'T00:00:00')) / 86400000);
       // Snapshot the original times for undo BEFORE we mutate.
-      const undoSnap = { uid: ev.uid, dtstart: ev.dtstart, dtend: ev.dtend };
-      _pushCalUndo({ label: 'move', run: () => _updateEvent(undoSnap.uid, { dtstart: undoSnap.dtstart, dtend: undoSnap.dtend || undefined }).then(_render) });
-      await _updateEvent(ev.uid, { dtstart: _shiftDT(ev.dtstart, diff), dtend: ev.dtend ? _shiftDT(ev.dtend, diff) : undefined });
+      const undoSnap = { uid: ev.uid, calendarId: ev.calendar_href || '', dtstart: ev.dtstart, dtend: ev.dtend };
+      _pushCalUndo({ label: 'move', run: () => _updateEvent(undoSnap.uid, { dtstart: undoSnap.dtstart, dtend: undoSnap.dtend || undefined }, undoSnap.calendarId).then(_render) });
+      await _updateEvent(ev.uid, { dtstart: _shiftDT(ev.dtstart, diff), dtend: ev.dtend ? _shiftDT(ev.dtend, diff) : undefined }, ev.calendar_href || '');
       _render();
       uiModule.showToast?.('Moved', { duration: 4000, action: 'Undo', actionHint: 'Ctrl+Z', onAction: _popAndRunCalUndo });
     });
@@ -3185,7 +3239,7 @@ function _showEventForm(existing, defaultDate, defaultEndDate) {
       color: colorVal || undefined,
     };
     try {
-      if (isEdit) await _updateEvent(existing.uid, payload);
+      if (isEdit) await _updateEvent(existing.uid, payload, existing.calendar_href || '');
       else await _createEvent(payload);
       // Create reminder if selected
       const remindVal = document.getElementById('cal-f-remind')?.value;
@@ -3640,7 +3694,7 @@ function _loadCache() {
     const data = JSON.parse(raw);
     if (!data.ts || Date.now() - data.ts > LS_TTL) return false;
     if (data.calendars) _calendars = data.calendars;
-    if (data.events) data.events.forEach(ev => { _allEvents[ev.uid] = ev; });
+    if (data.events) data.events.forEach(_storeEvent);
     // Don't restore _fetchedRanges — always re-fetch from API to pick up
     // external changes (e.g. TimeTree sync adding events)
     return true;

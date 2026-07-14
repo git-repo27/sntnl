@@ -218,6 +218,7 @@ def _persist_writeback_result(owner: str, calendar_id: str, uid: str, result: di
             tombstone = db.query(CalendarDeletedEvent).filter(
                 CalendarDeletedEvent.uid == uid,
                 CalendarDeletedEvent.owner == owner,
+                CalendarDeletedEvent.calendar_id == calendar_id,
             ).first()
             if result.get("ok"):
                 if tombstone:
@@ -230,7 +231,11 @@ def _persist_writeback_result(owner: str, calendar_id: str, uid: str, result: di
         event = (
             db.query(CalendarEvent)
             .join(CalendarCal)
-            .filter(CalendarEvent.uid == uid, CalendarCal.owner == owner)
+            .filter(
+                CalendarEvent.uid == uid,
+                CalendarEvent.calendar_id == calendar_id,
+                CalendarCal.owner == owner,
+            )
             .first()
         )
         if event and result.get("ok"):

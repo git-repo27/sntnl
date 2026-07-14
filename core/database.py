@@ -1,10 +1,15 @@
 import os
 import logging
 import sqlite3
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
-from sqlalchemy import event, create_engine, Column, String, Text, Boolean, DateTime, Integer, ForeignKey, JSON, Index, func, text
+from sqlalchemy import (
+    event, create_engine, Column, String, Text, Boolean, DateTime, Integer,
+    ForeignKey, JSON, Index, MetaData, UniqueConstraint, func, text,
+)
 from sqlalchemy.engine import Engine
+from sqlalchemy.schema import CreateIndex, CreateTable
 from sqlalchemy.types import TypeDecorator
 from sqlalchemy.ext.declarative import declarative_base, declared_attr
 from sqlalchemy.orm import relationship, sessionmaker, backref
@@ -32,9 +37,7 @@ class TimestampMixin:
     def updated_at(cls):
         return Column(DateTime, default=utcnow_naive, onupdate=utcnow_naive, nullable=False)
 
-# Ensure the writable data directory exists before SQLite connects.
 from src.constants import DATA_DIR, AUTH_FILE, MEMORY_FILE, USER_PREFS_FILE, SETTINGS_FILE
-Path(DATA_DIR).mkdir(parents=True, exist_ok=True)
 
 
 def _default_database_url() -> str:
@@ -799,28 +802,199 @@ def _migrate_add_owner_column():
         except Exception:
             pass
 
-def _migrate_model_endpoints():
-    """Recreate model_endpoints table if schema changed (url->base_url)."""
-    import sqlite3
-    db_path = DATABASE_URL.replace("sqlite:///", "")
-    if not os.path.exists(db_path):
-        return
-    conn = None
+
+def _sqlite_quote_identifier(identifier: str) -> str:
+    """Quote an SQLite identifier used by the internal rebuild helpers."""
+    return '"' + identifier.replace('"', '""') + '"'
+
+
+def _sqlite_table_info(cursor, table_name: str):
+    return list(cursor.execute(
+        f"PRAGMA table_info({_sqlite_quote_identifier(table_name)})"
+    ))
+
+
+def _sqlite_has_composite_unique(cursor, table_name: str, column_names: tuple[str, ...]) -> bool:
+    """Return whether *table_name* has a unique index over exactly these columns."""
+    for row in cursor.execute(
+        f"PRAGMA index_list({_sqlite_quote_identifier(table_name)})"
+    ).fetchall():
+        # PRAGMA index_list: seq, name, unique, origin, partial
+        if not row[2]:
+            continue
+        index_name = row[1]
+        indexed = tuple(
+            info[2]
+            for info in cursor.execute(
+                f"PRAGMA index_info({_sqlite_quote_identifier(index_name)})"
+            ).fetchall()
+        )
+        if indexed == column_names:
+            return True
+    return False
+
+
+def _sqlite_replacement_table(table, temporary_name: str):
+    """Clone an ORM table under a temporary name for an exact-schema rebuild.
+
+    Only ``CreateTable`` is executed for the clone, so its cloned indexes cannot
+    collide with the old table's database-global index names. Referenced tables
+    are cloned into the throwaway metadata solely so foreign keys compile.
+    """
+    metadata = MetaData()
+    for foreign_key in table.foreign_keys:
+        referenced = foreign_key.column.table
+        if referenced is table or referenced.key in metadata.tables:
+            continue
+        referenced.to_metadata(metadata)
+    return table.to_metadata(metadata, name=temporary_name)
+
+
+def _sqlite_prepare_replacement(
+    cursor,
+    table,
+    source_columns: set[str],
+    missing_expressions: dict[str, str] | None = None,
+) -> str:
+    """Create and populate a temporary exact-schema copy of ``table``.
+
+    Same-named legacy columns are copied byte-for-byte with raw SQL. Callers may
+    provide trusted SQL expressions for renamed columns or historical defaults;
+    all other missing nullable columns are left to the replacement schema.
+    """
+    missing_expressions = missing_expressions or {}
+    temporary_name = f"_new_{table.name}"
+    temporary = _sqlite_replacement_table(table, temporary_name)
+    cursor.execute(f"DROP TABLE IF EXISTS {_sqlite_quote_identifier(temporary_name)}")
+    cursor.execute(str(CreateTable(temporary).compile(dialect=engine.dialect)))
+
+    destination_names: list[str] = []
+    select_expressions: list[str] = []
+    for column in table.columns:
+        if column.name in source_columns:
+            expression = _sqlite_quote_identifier(column.name)
+        elif column.name in missing_expressions:
+            expression = missing_expressions[column.name]
+        else:
+            continue
+        destination_names.append(_sqlite_quote_identifier(column.name))
+        select_expressions.append(expression)
+
+    source_name = _sqlite_quote_identifier(table.name)
+    source_count = cursor.execute(f"SELECT COUNT(*) FROM {source_name}").fetchone()[0]
+    if destination_names:
+        cursor.execute(
+            f"INSERT INTO {_sqlite_quote_identifier(temporary_name)} "
+            f"({', '.join(destination_names)}) "
+            f"SELECT {', '.join(select_expressions)} FROM {source_name}"
+        )
+    replacement_count = cursor.execute(
+        f"SELECT COUNT(*) FROM {_sqlite_quote_identifier(temporary_name)}"
+    ).fetchone()[0]
+    if replacement_count != source_count:
+        raise RuntimeError(
+            f"{table.name} rebuild copied {replacement_count} of {source_count} rows"
+        )
+    return temporary_name
+
+
+def _sqlite_create_current_indexes(cursor, table) -> None:
+    for index in sorted(table.indexes, key=lambda item: item.name or ""):
+        cursor.execute(str(CreateIndex(index).compile(dialect=engine.dialect)))
+
+
+def _sqlite_run_rebuild(operation, *, foreign_key_check_tables: tuple[str, ...] = ()):
+    """Run a table-rebuild operation atomically on one SQLite connection.
+
+    SQLite requires ``foreign_keys`` to be changed outside a transaction. The
+    rebuild itself uses the documented create-new/copy/drop-old/rename-new order,
+    while this wrapper guarantees rollback and restores the connection pragma
+    before returning it to SQLAlchemy's pool.
+    """
+    if engine.dialect.name != "sqlite":
+        return operation(None)
+
+    raw_connection = engine.raw_connection()
+    cursor = raw_connection.cursor()
+    previous_foreign_keys = 1
     try:
-        conn = sqlite3.connect(db_path)
-        cursor = conn.execute("PRAGMA table_info(model_endpoints)")
-        columns = [row[1] for row in cursor.fetchall()]
-        if columns and "base_url" not in columns:
-            conn.execute("DROP TABLE IF EXISTS model_endpoints")
-            conn.commit()
-            logging.getLogger(__name__).info("Migrated: dropped old model_endpoints table (schema change)")
-    except Exception as e:
-        logging.getLogger(__name__).warning(f"model_endpoints migration check failed: {e}")
+        raw_connection.rollback()
+        previous_foreign_keys = int(cursor.execute("PRAGMA foreign_keys").fetchone()[0])
+        cursor.execute("PRAGMA foreign_keys=OFF")
+        if int(cursor.execute("PRAGMA foreign_keys").fetchone()[0]) != 0:
+            raise RuntimeError("could not disable SQLite foreign keys for table rebuild")
+        cursor.execute("BEGIN IMMEDIATE")
+        try:
+            result = operation(cursor)
+            violations = []
+            for table_name in foreign_key_check_tables:
+                violations.extend(cursor.execute(
+                    f"PRAGMA foreign_key_check({_sqlite_quote_identifier(table_name)})"
+                ).fetchall())
+            if violations:
+                raise RuntimeError(f"foreign key violations after table rebuild: {violations[:5]}")
+            raw_connection.commit()
+            return result
+        except Exception:
+            raw_connection.rollback()
+            raise
     finally:
         try:
-            conn.close()
-        except Exception:
-            pass
+            cursor.execute(f"PRAGMA foreign_keys={'ON' if previous_foreign_keys else 'OFF'}")
+            restored = int(cursor.execute("PRAGMA foreign_keys").fetchone()[0])
+            if restored != previous_foreign_keys:
+                raise RuntimeError("could not restore SQLite foreign key setting")
+        finally:
+            cursor.close()
+            raw_connection.close()
+
+
+def _migrate_model_endpoints():
+    """Migrate the legacy ``url`` column to ``base_url`` without losing rows."""
+    if engine.dialect.name != "sqlite":
+        return
+
+    migrated = False
+
+    def _rebuild(cursor):
+        nonlocal migrated
+        columns = {row[1] for row in _sqlite_table_info(cursor, "model_endpoints")}
+        if not columns or "base_url" in columns:
+            return
+        if "url" not in columns:
+            logger.warning(
+                "model_endpoints has no base_url or legacy url column; leaving it untouched"
+            )
+            return
+        temporary_name = _sqlite_prepare_replacement(
+            cursor,
+            ModelEndpoint.__table__,
+            columns,
+            {
+                "base_url": _sqlite_quote_identifier("url"),
+                "is_enabled": "1",
+                "model_type": "'llm'",
+                "endpoint_kind": "'auto'",
+                "model_refresh_mode": "'auto'",
+                "created_at": "CURRENT_TIMESTAMP",
+                "updated_at": "CURRENT_TIMESTAMP",
+            },
+        )
+        cursor.execute("DROP TABLE model_endpoints")
+        cursor.execute(
+            f"ALTER TABLE {_sqlite_quote_identifier(temporary_name)} "
+            "RENAME TO model_endpoints"
+        )
+        _sqlite_create_current_indexes(cursor, ModelEndpoint.__table__)
+        migrated = True
+
+    try:
+        _sqlite_run_rebuild(_rebuild)
+    except Exception:
+        logger.exception("model_endpoints url-to-base_url migration failed")
+        raise
+    if migrated:
+        logger.info("Migrated model_endpoints.url to base_url without data loss")
 
 def _migrate_add_hidden_models_column():
     """Add hidden_models column to model_endpoints if it doesn't exist."""
@@ -1406,77 +1580,95 @@ def _migrate_add_doc_source_email_cols():
         logging.getLogger(__name__).warning(f"doc source-email migration: {e}")
 
 def _migrate_add_task_automation_columns():
-    """Add automation columns to scheduled_tasks table if missing."""
-    new_cols = {
-        "task_type": "VARCHAR DEFAULT 'llm'",
-        "action": "VARCHAR",
-        "trigger_type": "VARCHAR DEFAULT 'schedule'",
-        "trigger_event": "VARCHAR",
-        "trigger_count": "INTEGER",
-        "trigger_counter": "INTEGER DEFAULT 0",
-    }
+    """Reconcile scheduled tasks with the full ORM schema without losing runs.
+
+    The child table is rebuilt in the same transaction. This both avoids
+    SQLite's parent-rename foreign-key retargeting and repairs databases that
+    already have ``task_runs.task_id`` pointing at ``_old_scheduled_tasks``.
+    """
+    if engine.dialect.name != "sqlite":
+        return
+
+    migrated = False
+
+    def _rebuild(cursor):
+        nonlocal migrated
+        task_info = _sqlite_table_info(cursor, "scheduled_tasks")
+        run_info = _sqlite_table_info(cursor, "task_runs")
+        if not task_info or not run_info:
+            return
+
+        task_columns = {row[1] for row in task_info}
+        run_columns = {row[1] for row in run_info}
+        current_task_columns = {column.name for column in ScheduledTask.__table__.columns}
+        current_run_columns = {column.name for column in TaskRun.__table__.columns}
+        notnull = {row[1]: row[3] for row in task_info}
+        run_fk_targets = {
+            row[2]
+            for row in cursor.execute("PRAGMA foreign_key_list(task_runs)").fetchall()
+            if row[3] == "task_id"
+        }
+        needs_rebuild = (
+            bool(current_task_columns - task_columns)
+            or bool(current_run_columns - run_columns)
+            or any(notnull.get(name, 0) == 1 for name in ("prompt", "schedule", "scheduled_time"))
+            or run_fk_targets != {"scheduled_tasks"}
+        )
+        if not needs_rebuild:
+            return
+
+        logger.info("Rebuilding scheduled_tasks and task_runs with the current schema")
+        new_tasks = _sqlite_prepare_replacement(
+            cursor,
+            ScheduledTask.__table__,
+            task_columns,
+            {
+                "task_type": "'llm'",
+                "trigger_type": "'schedule'",
+                "trigger_counter": "0",
+                "status": "'active'",
+                "output_target": "'session'",
+                "run_count": "0",
+                "email_results": "1",
+                "notifications_enabled": "1",
+                "created_at": "CURRENT_TIMESTAMP",
+                "updated_at": "CURRENT_TIMESTAMP",
+            },
+        )
+        new_runs = _sqlite_prepare_replacement(
+            cursor,
+            TaskRun.__table__,
+            run_columns,
+            {
+                "started_at": "CURRENT_TIMESTAMP",
+                "status": "'running'",
+            },
+        )
+
+        # Drop the child first. With foreign_keys disabled before BEGIN this
+        # cannot cascade, and the child replacement is already safely copied.
+        cursor.execute("DROP TABLE task_runs")
+        cursor.execute("DROP TABLE scheduled_tasks")
+        cursor.execute(
+            f"ALTER TABLE {_sqlite_quote_identifier(new_tasks)} RENAME TO scheduled_tasks"
+        )
+        cursor.execute(
+            f"ALTER TABLE {_sqlite_quote_identifier(new_runs)} RENAME TO task_runs"
+        )
+        _sqlite_create_current_indexes(cursor, ScheduledTask.__table__)
+        _sqlite_create_current_indexes(cursor, TaskRun.__table__)
+        migrated = True
+
     try:
-        with engine.connect() as conn:
-            cols_info = list(conn.execute(text("PRAGMA table_info(scheduled_tasks)")))
-            col_names = [r[1] for r in cols_info]
-            for col_name, col_def in new_cols.items():
-                if col_name not in col_names:
-                    conn.execute(text(f"ALTER TABLE scheduled_tasks ADD COLUMN {col_name} {col_def}"))
-
-            # Check if prompt/schedule/scheduled_time are still NOT NULL — need table rebuild
-            notnull_map = {r[1]: r[3] for r in cols_info}
-            needs_rebuild = (
-                notnull_map.get("prompt", 0) == 1 or
-                notnull_map.get("schedule", 0) == 1 or
-                notnull_map.get("scheduled_time", 0) == 1
-            )
-            if needs_rebuild:
-                logging.getLogger(__name__).info("Rebuilding scheduled_tasks to make prompt/schedule/scheduled_time nullable")
-                conn.execute(text("ALTER TABLE scheduled_tasks RENAME TO _old_scheduled_tasks"))
-                conn.execute(text("""
-                    CREATE TABLE scheduled_tasks (
-                        id VARCHAR PRIMARY KEY,
-                        owner VARCHAR,
-                        name VARCHAR NOT NULL,
-                        prompt TEXT,
-                        schedule VARCHAR,
-                        scheduled_time VARCHAR,
-                        scheduled_day INTEGER,
-                        scheduled_date DATETIME,
-                        next_run DATETIME,
-                        last_run DATETIME,
-                        status VARCHAR,
-                        output_target VARCHAR,
-                        session_id VARCHAR,
-                        model VARCHAR,
-                        endpoint_url VARCHAR,
-                        run_count INTEGER,
-                        created_at DATETIME NOT NULL,
-                        updated_at DATETIME NOT NULL,
-                        task_type VARCHAR DEFAULT 'llm',
-                        action VARCHAR,
-                        trigger_type VARCHAR DEFAULT 'schedule',
-                        trigger_event VARCHAR,
-                        trigger_count INTEGER,
-                        trigger_counter INTEGER DEFAULT 0
-                    )
-                """))
-                conn.execute(text("""
-                    INSERT INTO scheduled_tasks
-                    SELECT id, owner, name, prompt, schedule, scheduled_time,
-                           scheduled_day, scheduled_date, next_run, last_run,
-                           status, output_target, session_id, model, endpoint_url,
-                           run_count, created_at, updated_at,
-                           task_type, action, trigger_type, trigger_event,
-                           trigger_count, trigger_counter
-                    FROM _old_scheduled_tasks
-                """))
-                conn.execute(text("DROP TABLE _old_scheduled_tasks"))
-
-            conn.commit()
-            logging.getLogger(__name__).info("Task automation columns migration complete")
-    except Exception as e:
-        logging.getLogger(__name__).warning(f"task automation migration: {e}")
+        _sqlite_run_rebuild(
+            _rebuild,
+            foreign_key_check_tables=("scheduled_tasks", "task_runs"),
+        )
+    except Exception:
+        logger.exception("scheduled task schema migration failed")
+        raise
+    if migrated:
+        logger.info("Scheduled task schema migration complete; task run history preserved")
 
 def _migrate_add_email_oauth_columns():
     """Add Google OAuth and display_name columns to email_accounts if missing."""
@@ -1681,7 +1873,8 @@ class CalendarEvent(TimestampMixin, Base):
     """A calendar event."""
     __tablename__ = "calendar_events"
 
-    uid         = Column(String, primary_key=True, index=True)
+    id          = Column(Integer, primary_key=True, autoincrement=True)
+    uid         = Column(String, nullable=False, index=True)
     calendar_id = Column(String, ForeignKey("calendars.id"), nullable=False, index=True)
     summary     = Column(String, nullable=False, default="")
     description = Column(Text, default="")
@@ -1710,12 +1903,17 @@ class CalendarEvent(TimestampMixin, Base):
 
     calendar = relationship("CalendarCal", back_populates="events")
 
+    __table_args__ = (
+        UniqueConstraint("calendar_id", "uid", name="uq_calendar_events_calendar_uid"),
+    )
+
 
 class CalendarDeletedEvent(TimestampMixin, Base):
     """Hidden CalDAV delete tombstone retained until remote delete succeeds."""
     __tablename__ = "caldav_deleted_events"
 
-    uid = Column(String, primary_key=True, index=True)
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    uid = Column(String, nullable=False, index=True)
     owner = Column(String, nullable=True, index=True)
     calendar_id = Column(String, nullable=True, index=True)
     remote_href = Column(String, nullable=True)
@@ -1723,6 +1921,10 @@ class CalendarDeletedEvent(TimestampMixin, Base):
     caldav_base_url = Column(String, nullable=True)
     summary = Column(String, nullable=True)
     last_error = Column(Text, nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("calendar_id", "uid", name="uq_caldav_deleted_events_calendar_uid"),
+    )
 
 
 class Integration(TimestampMixin, Base):
@@ -1812,59 +2014,76 @@ def _migrate_seed_email_account():
 # Any future migrations or schema changes that temporarily violate foreign-key
 # constraints will fail. To perform such operations, foreign_keys must be
 # temporarily disabled around the migration workflow.
+_init_db_lock = threading.Lock()
+_initialized_database_key = None
+
+
 def init_db():
+    """Create and migrate the configured database once per engine target.
+
+    The success key is recorded only after every migration completes, so a
+    failed startup remains retryable and concurrent callers cannot interleave
+    schema changes.
     """
-    Initialize the database by creating all tables.
-    Should be called when starting the application.
-    """
-    _migrate_model_endpoints()
-    Base.metadata.create_all(bind=engine)
-    _migrate_add_hidden_models_column()
-    _migrate_add_cached_models_column()
-    _migrate_add_pinned_models_column()
-    _migrate_add_notes_sort_order()
-    _migrate_add_model_type_column()
-    _migrate_add_model_endpoint_refresh_columns()
-    _migrate_add_model_endpoint_owner_column()
-    _migrate_add_provider_auth_id_column()
-    _migrate_add_supports_tools_column()
-    _migrate_add_task_run_model_column()
-    _migrate_add_owner_column()
-    _migrate_add_document_archived_column()
-    _migrate_add_last_message_at_column()
-    _migrate_add_folder_column()
-    _migrate_add_token_columns()
-    _migrate_add_mode_column()
-    _migrate_add_multiuser_owner_columns()
-    _migrate_add_gallery_caption_column()
-    _migrate_add_api_token_scopes_column()
-    _migrate_backfill_document_owner_from_session()
-    _migrate_assign_legacy_owner()
-    _migrate_add_tidy_verdict()
-    _migrate_add_doc_source_email_cols()
-    _migrate_add_oauth_config()
-    _migrate_add_email_oauth_columns()
-    _migrate_add_task_automation_columns()
-    _migrate_add_disabled_tools()
-    _migrate_add_mcp_oauth_tokens_column()
-    _migrate_add_task_v2_columns()
-    _migrate_add_notifications_enabled()
-    _migrate_drop_ping_notes_tasks()
-    _migrate_add_crew_member_id()
-    _migrate_add_assistant_columns()
-    _migrate_add_email_smtp_security()
-    _migrate_seed_email_account()
-    _migrate_add_calendar_metadata()
-    _migrate_add_calendar_is_utc()
-    _migrate_add_calendar_origin()
-    _migrate_add_calendar_account_id()
-    _migrate_add_caldav_sync_columns()
-    _migrate_add_calendar_recurrence_exdates()
-    _migrate_chat_messages_fts()
-    _migrate_encrypt_email_passwords()
-    _migrate_encrypt_signatures()
-    _migrate_encrypt_endpoint_keys()
-    _migrate_backfill_task_folders()
+    global _initialized_database_key
+    database_key = (engine, DATABASE_URL)
+    if _initialized_database_key == database_key:
+        return
+
+    with _init_db_lock:
+        if _initialized_database_key == database_key:
+            return
+        Path(DATA_DIR).mkdir(parents=True, exist_ok=True)
+        _migrate_model_endpoints()
+        Base.metadata.create_all(bind=engine)
+        _migrate_add_hidden_models_column()
+        _migrate_add_cached_models_column()
+        _migrate_add_pinned_models_column()
+        _migrate_add_notes_sort_order()
+        _migrate_add_model_type_column()
+        _migrate_add_model_endpoint_refresh_columns()
+        _migrate_add_model_endpoint_owner_column()
+        _migrate_add_provider_auth_id_column()
+        _migrate_add_supports_tools_column()
+        _migrate_add_task_run_model_column()
+        _migrate_add_owner_column()
+        _migrate_add_document_archived_column()
+        _migrate_add_last_message_at_column()
+        _migrate_add_folder_column()
+        _migrate_add_token_columns()
+        _migrate_add_mode_column()
+        _migrate_add_multiuser_owner_columns()
+        _migrate_add_gallery_caption_column()
+        _migrate_add_api_token_scopes_column()
+        _migrate_backfill_document_owner_from_session()
+        _migrate_assign_legacy_owner()
+        _migrate_add_tidy_verdict()
+        _migrate_add_doc_source_email_cols()
+        _migrate_add_oauth_config()
+        _migrate_add_email_oauth_columns()
+        _migrate_add_task_automation_columns()
+        _migrate_add_disabled_tools()
+        _migrate_add_mcp_oauth_tokens_column()
+        _migrate_add_task_v2_columns()
+        _migrate_add_notifications_enabled()
+        _migrate_drop_ping_notes_tasks()
+        _migrate_add_crew_member_id()
+        _migrate_add_assistant_columns()
+        _migrate_add_email_smtp_security()
+        _migrate_seed_email_account()
+        _migrate_add_calendar_metadata()
+        _migrate_add_calendar_is_utc()
+        _migrate_add_calendar_origin()
+        _migrate_add_calendar_account_id()
+        _migrate_add_caldav_sync_columns()
+        _migrate_add_calendar_recurrence_exdates()
+        _migrate_calendar_event_identity()
+        _migrate_chat_messages_fts()
+        _migrate_encrypt_email_passwords()
+        _migrate_encrypt_signatures()
+        _migrate_encrypt_endpoint_keys()
+        _migrate_backfill_task_folders()
+        _initialized_database_key = database_key
 
 
 def _migrate_backfill_task_folders():
@@ -2233,6 +2452,106 @@ def _migrate_add_calendar_recurrence_exdates():
         except Exception:
             pass
 
+
+def _migrate_calendar_event_identity():
+    """Give events and delete tombstones calendar-scoped identities.
+
+    VEVENT UIDs are unique within a calendar, not across every account. Both
+    tables therefore use a surrogate row id plus ``(calendar_id, uid)``
+    uniqueness. Existing rows are copied in one transaction and receive fresh
+    integer ids automatically.
+    """
+    if engine.dialect.name != "sqlite":
+        return
+
+    migrated_tables: list[str] = []
+
+    def _needs_rebuild(cursor, table_name: str) -> bool:
+        info = _sqlite_table_info(cursor, table_name)
+        if not info:
+            return False
+        primary_keys = {row[1] for row in info if row[5]}
+        return (
+            "id" not in {row[1] for row in info}
+            or primary_keys != {"id"}
+            or not _sqlite_has_composite_unique(cursor, table_name, ("calendar_id", "uid"))
+        )
+
+    def _rebuild(cursor):
+        rebuild_events = _needs_rebuild(cursor, "calendar_events")
+        rebuild_tombstones = _needs_rebuild(cursor, "caldav_deleted_events")
+        if not rebuild_events and not rebuild_tombstones:
+            return
+
+        replacements: dict[str, str] = {}
+        if rebuild_events:
+            event_columns = {
+                row[1] for row in _sqlite_table_info(cursor, "calendar_events")
+            }
+            replacements["calendar_events"] = _sqlite_prepare_replacement(
+                cursor,
+                CalendarEvent.__table__,
+                event_columns,
+                {
+                    "summary": "''",
+                    "description": "''",
+                    "location": "''",
+                    "all_day": "0",
+                    "is_utc": "0",
+                    "rrule": "''",
+                    "recurrence_exdates": "''",
+                    "status": "'confirmed'",
+                    "importance": "'normal'",
+                    "created_at": "CURRENT_TIMESTAMP",
+                    "updated_at": "CURRENT_TIMESTAMP",
+                },
+            )
+        if rebuild_tombstones:
+            tombstone_columns = {
+                row[1] for row in _sqlite_table_info(cursor, "caldav_deleted_events")
+            }
+            replacements["caldav_deleted_events"] = _sqlite_prepare_replacement(
+                cursor,
+                CalendarDeletedEvent.__table__,
+                tombstone_columns,
+                {
+                    "created_at": "CURRENT_TIMESTAMP",
+                    "updated_at": "CURRENT_TIMESTAMP",
+                },
+            )
+
+        for table_name in ("calendar_events", "caldav_deleted_events"):
+            if table_name in replacements:
+                cursor.execute(f"DROP TABLE {_sqlite_quote_identifier(table_name)}")
+        for table, table_name in (
+            (CalendarEvent.__table__, "calendar_events"),
+            (CalendarDeletedEvent.__table__, "caldav_deleted_events"),
+        ):
+            temporary_name = replacements.get(table_name)
+            if not temporary_name:
+                continue
+            cursor.execute(
+                f"ALTER TABLE {_sqlite_quote_identifier(temporary_name)} "
+                f"RENAME TO {_sqlite_quote_identifier(table_name)}"
+            )
+            _sqlite_create_current_indexes(cursor, table)
+            migrated_tables.append(table_name)
+
+    try:
+        _sqlite_run_rebuild(
+            _rebuild,
+            foreign_key_check_tables=("calendar_events",),
+        )
+    except Exception:
+        logger.exception("calendar event identity migration failed")
+        raise
+    if migrated_tables:
+        logger.info(
+            "Migrated calendar-scoped event identity for %s",
+            ", ".join(migrated_tables),
+        )
+
+
 def get_db():
     """
     Dependency to get a database session.
@@ -2398,8 +2717,3 @@ def archive_session(session_id: str):
             db.commit()
             return True
     return False
-
-# Initialize the database by creating all tables
-
-
-init_db()

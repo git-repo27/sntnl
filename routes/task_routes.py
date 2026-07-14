@@ -29,9 +29,9 @@ def _maybe_cascade_calendar_event(task) -> None:
     """Delete the linked calendar event when a cookbook_serve task is
     removed. Two lookup strategies:
 
-      1. PRIMARY — `cookbook_event_uid` marker stashed in task.prompt
-         by cookbookSchedule.js right after creating the event. Direct
-         UID match, no ambiguity.
+      1. PRIMARY — `cookbook_event_uid` + `cookbook_event_calendar` markers
+         stashed in task.prompt by cookbookSchedule.js right after creating
+         the event. Together they form the event's unambiguous identity.
 
       2. FALLBACK — for tasks created before the marker was wired up
          (or when the PATCH to add the marker failed silently), scan
@@ -51,19 +51,24 @@ def _maybe_cascade_calendar_event(task) -> None:
 
     # Strategy 1: explicit UID marker in prompt.
     event_uid = ""
+    event_calendar_id = ""
     if task.prompt:
         try:
             cfg = json.loads(task.prompt)
             if isinstance(cfg, dict):
                 event_uid = (cfg.get("cookbook_event_uid") or "").strip()
+                event_calendar_id = (
+                    cfg.get("cookbook_event_calendar") or ""
+                ).strip()
         except Exception:
             pass
 
-    def _try_delete(uid: str) -> bool:
+    def _try_delete(uid: str, calendar_id: str = "") -> bool:
         try:
             with httpx.Client(timeout=10) as client:
                 r = client.delete(
                     f"{internal_api_base()}/api/calendar/events/{uid}",
+                    params={"calendar_id": calendar_id} if calendar_id else None,
                     headers=headers,
                 )
                 if r.status_code >= 400:
@@ -78,7 +83,7 @@ def _maybe_cascade_calendar_event(task) -> None:
             return False
 
     if event_uid:
-        _try_delete(event_uid)
+        _try_delete(event_uid, event_calendar_id)
         return
 
     # Strategy 2: scan the Cookbook calendar for matching summaries.
@@ -128,7 +133,7 @@ def _maybe_cascade_calendar_event(task) -> None:
                 if uid:
                     uids_to_delete.add(uid)
             for uid in uids_to_delete:
-                _try_delete(uid)
+                _try_delete(uid, cal_href)
             if uids_to_delete:
                 logger.info(
                     f"task delete: cascade matched {len(uids_to_delete)} calendar event(s) "

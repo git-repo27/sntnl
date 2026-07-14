@@ -39,12 +39,18 @@ croutes.SessionLocal = _TS
 def calls(monkeypatch):
     recorded = []
 
-    async def _fake_create(owner, uid):
-        recorded.append({"uid": uid, "delete": False, "action": "create"})
+    async def _fake_create(owner, uid, calendar_id=None):
+        recorded.append({
+            "uid": uid, "calendar_id": calendar_id,
+            "delete": False, "action": "create",
+        })
         return {"ok": True}
 
-    async def _fake_delete(owner, uid):
-        recorded.append({"uid": uid, "delete": True, "action": "delete"})
+    async def _fake_delete(owner, uid, calendar_id=None):
+        recorded.append({
+            "uid": uid, "calendar_id": calendar_id,
+            "delete": True, "action": "delete",
+        })
         return {"ok": True}
 
     monkeypatch.setattr(csync, "push_event_create", _fake_create)

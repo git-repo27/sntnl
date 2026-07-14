@@ -45,9 +45,9 @@ def test_http_calendar_writes_mark_pending_and_push_after_commit():
 
     assert 'caldav_sync_pending="create" if cal.source == "caldav" else None' in source
     assert 'ev.caldav_sync_pending = "update"' in source
-    assert 'await _push_caldav_event_after_commit(owner, uid, "create")' in source
-    assert 'await _push_caldav_event_after_commit(owner, base_uid, "update")' in source
-    assert 'await _push_caldav_event_after_commit(owner, base_uid, "delete")' in source
+    assert 'owner, uid, "create", cal.id' in source
+    assert 'owner, base_uid, "update", ev.calendar_id' in source
+    assert 'owner, base_uid, "delete", event_calendar_id' in source
     assert "_record_caldav_delete_tombstone(db, ev, owner)" in source
     assert 'not result.get("ok")' in source
 
@@ -58,9 +58,9 @@ def test_agent_calendar_writes_share_caldav_push_path():
     assert "_push_caldav_event_after_commit" in source
     assert 'caldav_sync_pending="create" if cal.source == "caldav" else None' in source
     assert 'ev.caldav_sync_pending = "update"' in source
-    assert 'await _push_caldav_event_after_commit(owner, uid, "create")' in source
-    assert 'await _push_caldav_event_after_commit(owner, base_uid, "update")' in source
-    assert 'await _push_caldav_event_after_commit(owner, base_uid, "delete")' in source
+    assert 'owner, uid, "create", cal.id' in source
+    assert 'owner, base_uid, "update", ev.calendar_id' in source
+    assert 'owner, base_uid, "delete", event_calendar_id' in source
     assert "_record_caldav_delete_tombstone(db, ev, owner)" in source
 
 
@@ -90,6 +90,7 @@ def test_failed_remote_delete_leaves_tombstone_and_later_retry_cleans_up(tmp_pat
     dbmod = importlib.util.module_from_spec(spec)
     monkeypatch.setitem(sys.modules, "core.database", dbmod)
     spec.loader.exec_module(dbmod)
+    dbmod.init_db()
 
     CalendarCal = dbmod.CalendarCal
     CalendarDeletedEvent = dbmod.CalendarDeletedEvent
@@ -131,7 +132,9 @@ def test_failed_remote_delete_leaves_tombstone_and_later_retry_cleans_up(tmp_pat
         session.commit()
 
         assert session.query(CalendarEvent).filter_by(uid="evt-delete").first() is None
-        tombstone = session.query(CalendarDeletedEvent).filter_by(uid="evt-delete").first()
+        tombstone = session.query(CalendarDeletedEvent).filter_by(
+            calendar_id="caldav-test", uid="evt-delete"
+        ).first()
         assert tombstone is not None
         assert tombstone.remote_href.endswith("evt-delete.ics")
     finally:
@@ -147,7 +150,9 @@ def test_failed_remote_delete_leaves_tombstone_and_later_retry_cleans_up(tmp_pat
 
     session = TestingSessionLocal()
     try:
-        tombstone = session.query(CalendarDeletedEvent).filter_by(uid="evt-delete").first()
+        tombstone = session.query(CalendarDeletedEvent).filter_by(
+            calendar_id="caldav-test", uid="evt-delete"
+        ).first()
         assert tombstone is not None
         assert "temporary remote delete failure" in tombstone.last_error
     finally:
@@ -163,7 +168,9 @@ def test_failed_remote_delete_leaves_tombstone_and_later_retry_cleans_up(tmp_pat
 
     session = TestingSessionLocal()
     try:
-        assert session.query(CalendarDeletedEvent).filter_by(uid="evt-delete").first() is None
+        assert session.query(CalendarDeletedEvent).filter_by(
+            calendar_id="caldav-test", uid="evt-delete"
+        ).first() is None
         assert session.query(CalendarEvent).filter_by(uid="evt-delete").first() is None
     finally:
         session.close()

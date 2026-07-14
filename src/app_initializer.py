@@ -30,7 +30,12 @@ def create_directories():
     for directory in (DATA_DIR, PERSONAL_DIR, RUNBOOK_DIR, UPLOAD_DIR):
         os.makedirs(directory, exist_ok=True)
         
-def initialize_managers(base_dir: str, rag_manager=None) -> Dict[str, Any]:
+def initialize_managers(
+    base_dir: str,
+    rag_manager=None,
+    *,
+    load_sessions: bool = True,
+) -> Dict[str, Any]:
     """
     Initialize all manager and handler instances.
 
@@ -46,7 +51,7 @@ def initialize_managers(base_dir: str, rag_manager=None) -> Dict[str, Any]:
     # Initialize core managers
     memory_manager = MemoryManager(DATA_DIR)
     skills_manager = SkillsManager(DATA_DIR)
-    session_manager = SessionManager(SESSIONS_FILE)
+    session_manager = SessionManager(SESSIONS_FILE, load_sessions=load_sessions)
     set_session_manager(session_manager)  # Enable Session.add_message() persistence
     upload_handler = UploadHandler(base_dir, UPLOAD_DIR)
     personal_docs_manager = PersonalDocsManager(PERSONAL_DIR, rag_manager)

@@ -166,14 +166,9 @@ def _to_utc_naive(dt):
 def _find_existing_event(db, pending, uid_val, calendar_id):
     """Find the event to update for THIS calendar.
 
-    CalendarEvent.uid is the global primary key, so an unscoped lookup by uid
-    returns whatever row holds that VEVENT uid — including another owner's.
-    The old code then reassigned that row's calendar_id, moving (stealing)
-    another user's event into the syncing calendar whenever the two share a
-    uid (shared/subscribed/public calendars, or two accounts on one server).
-    Scope the lookup to the calendar being synced; a genuine cross-user uid
-    collision then fails the PK insert inside the per-calendar try/except
-    instead of hijacking the row. (import_ics was already fixed this way.)
+    VEVENT UIDs are only unique within a calendar. Keeping the lookup scoped to
+    ``(calendar_id, uid)`` lets shared/subscribed events coexist across users
+    and accounts without moving another calendar's row.
     """
     from core.database import CalendarEvent
     return pending.get(uid_val) or db.query(CalendarEvent).filter(
@@ -505,17 +500,35 @@ def _event_payload(ev) -> dict:
     }
 
 
-def _load_event_for_writeback(owner: str, uid: str) -> tuple[str, str, dict] | None:
+def _load_event_for_writeback(
+    owner: str,
+    uid: str,
+    calendar_id: str | None = None,
+) -> tuple[str, str, dict] | None:
     from core.database import CalendarCal, CalendarEvent, SessionLocal
 
     db = SessionLocal()
     try:
-        ev = (
+        query = (
             db.query(CalendarEvent)
             .join(CalendarCal)
             .filter(CalendarEvent.uid == uid, CalendarCal.owner == owner)
-            .first()
         )
+        if calendar_id:
+            query = query.filter(CalendarEvent.calendar_id == calendar_id)
+        matches = query.limit(2).all()
+        if len(matches) != 1:
+            if len(matches) > 1:
+                logger.warning(
+                    "Refusing ambiguous CalDAV write-back for owner=%s uid=%s",
+                    owner,
+                    uid,
+                )
+                raise ValueError(
+                    f"calendar_id is required for ambiguous event uid {uid!r}"
+                )
+            return None
+        ev = matches[0]
         if not ev or not ev.calendar or ev.calendar.source != "caldav":
             return None
         return ev.calendar.source, ev.calendar.id, _event_payload(ev)
@@ -523,24 +536,52 @@ def _load_event_for_writeback(owner: str, uid: str) -> tuple[str, str, dict] | N
         db.close()
 
 
-def _load_delete_for_writeback(owner: str, uid: str) -> tuple[str, str, dict] | None:
+def _load_delete_for_writeback(
+    owner: str,
+    uid: str,
+    calendar_id: str | None = None,
+) -> tuple[str, str, dict] | None:
     from core.database import CalendarCal, CalendarDeletedEvent, CalendarEvent, SessionLocal
 
     db = SessionLocal()
     try:
-        tombstone = db.query(CalendarDeletedEvent).filter(
+        tombstone_query = db.query(CalendarDeletedEvent).filter(
             CalendarDeletedEvent.uid == uid,
             CalendarDeletedEvent.owner == owner,
-        ).first()
-        if tombstone:
+        )
+        if calendar_id:
+            tombstone_query = tombstone_query.filter(
+                CalendarDeletedEvent.calendar_id == calendar_id
+            )
+        tombstones = tombstone_query.limit(2).all()
+        if len(tombstones) == 1:
+            tombstone = tombstones[0]
             return "caldav", tombstone.calendar_id, {"uid": uid}
+        if len(tombstones) > 1:
+            logger.warning(
+                "Refusing ambiguous CalDAV delete write-back for owner=%s uid=%s",
+                owner,
+                uid,
+            )
+            raise ValueError(
+                f"calendar_id is required for ambiguous deleted event uid {uid!r}"
+            )
 
-        ev = (
+        event_query = (
             db.query(CalendarEvent)
             .join(CalendarCal)
             .filter(CalendarEvent.uid == uid, CalendarCal.owner == owner)
-            .first()
         )
+        if calendar_id:
+            event_query = event_query.filter(CalendarEvent.calendar_id == calendar_id)
+        events = event_query.limit(2).all()
+        if len(events) != 1:
+            if len(events) > 1:
+                raise ValueError(
+                    f"calendar_id is required for ambiguous event uid {uid!r}"
+                )
+            return None
+        ev = events[0]
         if not ev or not ev.calendar or ev.calendar.source != "caldav":
             return None
         return ev.calendar.source, ev.calendar.id, {"uid": uid}
@@ -548,13 +589,13 @@ def _load_delete_for_writeback(owner: str, uid: str) -> tuple[str, str, dict] | 
         db.close()
 
 
-def _pending_writeback_uids(owner: str) -> tuple[list[str], list[str]]:
+def _pending_writeback_uids(owner: str) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
     from core.database import CalendarCal, CalendarDeletedEvent, CalendarEvent, SessionLocal
 
     db = SessionLocal()
     try:
         rows = (
-            db.query(CalendarEvent.uid)
+            db.query(CalendarEvent.calendar_id, CalendarEvent.uid)
             .join(CalendarCal)
             .filter(
                 CalendarCal.owner == owner,
@@ -568,11 +609,11 @@ def _pending_writeback_uids(owner: str) -> tuple[list[str], list[str]]:
             .all()
         )
         delete_rows = (
-            db.query(CalendarDeletedEvent.uid)
+            db.query(CalendarDeletedEvent.calendar_id, CalendarDeletedEvent.uid)
             .filter(CalendarDeletedEvent.owner == owner)
             .all()
         )
-        return [row[0] for row in rows], [row[0] for row in delete_rows]
+        return [(row[0], row[1]) for row in rows], [(row[0], row[1]) for row in delete_rows]
     finally:
         db.close()
 
@@ -654,8 +695,8 @@ async def sync_caldav(owner: str) -> dict:
     return totals
 
 
-async def push_event_create(owner: str, uid: str) -> dict:
-    loaded = _load_event_for_writeback(owner, uid)
+async def push_event_create(owner: str, uid: str, calendar_id: str | None = None) -> dict:
+    loaded = _load_event_for_writeback(owner, uid, calendar_id)
     if not loaded:
         return {"ok": True, "skipped": True}
     source, calendar_id, payload = loaded
@@ -663,12 +704,12 @@ async def push_event_create(owner: str, uid: str) -> dict:
     return await writeback_event(owner, source, calendar_id, payload)
 
 
-async def push_event_update(owner: str, uid: str) -> dict:
-    return await push_event_create(owner, uid)
+async def push_event_update(owner: str, uid: str, calendar_id: str | None = None) -> dict:
+    return await push_event_create(owner, uid, calendar_id)
 
 
-async def push_event_delete(owner: str, uid: str) -> dict:
-    loaded = _load_delete_for_writeback(owner, uid)
+async def push_event_delete(owner: str, uid: str, calendar_id: str | None = None) -> dict:
+    loaded = _load_delete_for_writeback(owner, uid, calendar_id)
     if not loaded:
         return {"ok": True, "skipped": True}
     source, calendar_id, payload = loaded
@@ -679,9 +720,9 @@ async def push_event_delete(owner: str, uid: str) -> dict:
 async def push_pending_events(owner: str) -> dict:
     result = {"events": 0, "errors": []}
     uids, delete_uids = _pending_writeback_uids(owner)
-    for event_uid in uids:
+    for calendar_id, event_uid in uids:
         try:
-            out = await push_event_update(owner, event_uid)
+            out = await push_event_update(owner, event_uid, calendar_id)
             if out.get("ok"):
                 result["events"] += 1
             elif not out.get("skipped"):
@@ -689,9 +730,9 @@ async def push_pending_events(owner: str) -> dict:
         except Exception as e:
             logger.warning("CalDAV pending push failed for uid=%s: %s", event_uid, e)
             result["errors"].append(f"{event_uid}: {str(e)[:160]}")
-    for event_uid in delete_uids:
+    for calendar_id, event_uid in delete_uids:
         try:
-            out = await push_event_delete(owner, event_uid)
+            out = await push_event_delete(owner, event_uid, calendar_id)
             if out.get("ok"):
                 result["events"] += 1
             elif not out.get("skipped"):

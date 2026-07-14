@@ -65,7 +65,7 @@ from core.constants import (
     BASE_DIR, STATIC_DIR, SESSIONS_FILE,
     REQUEST_TIMEOUT, OPENAI_API_KEY, AUTH_FILE,
 )
-from core.database import SessionLocal, ApiToken
+from core.database import SessionLocal, ApiToken, init_db
 from core.middleware import SecurityHeadersMiddleware, is_cors_preflight
 from core.auth import AuthManager, normalize_known_username
 from core.exceptions import (
@@ -531,7 +531,7 @@ from src.config import config
 # ========= COMPONENT INITIALIZATION =========
 from src.app_initializer import initialize_managers
 
-components = initialize_managers(BASE_DIR, rag_manager)
+components = initialize_managers(BASE_DIR, rag_manager, load_sessions=False)
 
 session_manager   = components["session_manager"]
 from src.assistant_log import set_session_manager as _set_asst_sm
@@ -958,6 +958,10 @@ app.router.lifespan_context = _lifespan
 async def _startup_event():
     global upload_cleanup_task
     logger.info("Application starting up...")
+    # Schema creation/migrations are an explicit application-lifecycle action.
+    # This must precede the incognito purge, session cache hydration, scheduler,
+    # and every other startup path that opens a table.
+    init_db()
     webhook_manager.set_loop(asyncio.get_running_loop())
     # Wipe any leftover incognito sessions from previous process — they're
     # ephemeral by design and must not survive a restart.
@@ -976,6 +980,7 @@ async def _startup_event():
             _db.close()
     except Exception as e:
         logger.debug(f"Incognito purge skipped: {e}")
+    session_manager.load_sessions()
     # Strong refs to fire-and-forget startup tasks. Without this, Python may
     # GC tasks created with `asyncio.create_task(...)` before they finish.
     _startup_tasks: list[asyncio.Task] = getattr(app.state, "_startup_tasks", [])

@@ -69,10 +69,11 @@ class SessionManager:
         session = manager.get_session(session_id)
     """
 
-    def __init__(self, sessions_file: str = None):
+    def __init__(self, sessions_file: str = None, *, load_sessions: bool = True):
         # sessions_file kept for backward compat, not used
         self.sessions: Dict[str, Session] = {}
-        self.load_sessions()
+        if load_sessions:
+            self.load_sessions()
 
     # ------------------------------------------------------------------
     # Loading
