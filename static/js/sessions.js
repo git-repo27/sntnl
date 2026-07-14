@@ -1039,7 +1039,7 @@ function _renderSessionListImpl() {
 
   // Get saved order from localStorage
   const savedOrder = Storage.get('session-order');
-  let orderedSessions = sessions.filter(s => !s.archived && s.folder !== 'Assistant' && !_isIncognitoSession(s.id) && (s.name || '').trim() !== 'Nobody' && (s.name || '').trim() !== 'Incognito');
+  let orderedSessions = sessions.filter(s => !s.archived && !s.transient && s.folder !== 'Assistant' && !_isIncognitoSession(s.id));
 
   if (savedOrder) {
     try {
@@ -1655,19 +1655,18 @@ export async function loadSessions() {
     }
 
     const activeSessions = sessions.filter(s => !s.archived);
-    // "Transient" sessions = the singleton Assistant chat + any task-output
-    // session. Treat them as not-restorable so coming back to the app lands
-    // on the user's last actual conversation, not whichever check-in task
-    // most recently appended a message.
-    const _isTransient = (s) => !!s && (s.folder === 'Assistant' || s.folder === 'Tasks');
-    const _realSessions = activeSessions.filter(s => !_isTransient(s));
+    // Real transient chats plus the singleton Assistant/task-output sessions
+    // are not restoration targets. Coming back to the app should land on a
+    // durable user conversation, not a private or automated live-only chat.
+    const _isNonRestorable = (s) => !!s && (!!s.transient || s.folder === 'Assistant' || s.folder === 'Tasks');
+    const _realSessions = activeSessions.filter(s => !_isNonRestorable(s));
     const hashId = window.location.hash.replace('#', '');
     let savedId = Storage.get('lastSessionId');
     // If the persisted lastSessionId points to a transient session (legacy
     // state from before the persistence-guard was added), drop it.
     if (savedId) {
       const _saved = activeSessions.find(s => s.id === savedId);
-      if (_saved && _isTransient(_saved)) {
+      if (_saved && _isNonRestorable(_saved)) {
         Storage.remove('lastSessionId');
         savedId = null;
       }
@@ -1803,7 +1802,18 @@ export async function selectSession(id, { keepSidebar = false, showLoading = tru
     // landing them on the auto-firing task-log chat instead of their last
     // real conversation.
     const _meta = sessions.find(s => s.id === id);
-    const _isTransientChat = !!_meta && (_meta.folder === 'Assistant' || _meta.folder === 'Tasks');
+    const _isTransientChat = _isIncognitoSession(id) || !!_meta?.transient ||
+      (!!_meta && (_meta.folder === 'Assistant' || _meta.folder === 'Tasks'));
+    // Sidebar entries are durable. Clear a stale Nobody checkbox before a
+    // turn can be sent under a misleading "not saved" indicator.
+    if (!_isTransientChat) {
+      const incognitoChk = document.getElementById('incognito-toggle');
+      if (incognitoChk?.checked) {
+        const incognitoBtn = document.getElementById('incognito-btn');
+        if (incognitoBtn) incognitoBtn.click();
+        else incognitoChk.checked = false;
+      }
+    }
     if (!_isTransientChat) {
       Storage.set('lastSessionId', id);
       // Update URL hash without triggering hashchange handler
@@ -2175,6 +2185,7 @@ export async function materializePendingSession() {
   if (pending.endpointId) {
     fd.append('endpoint_id', pending.endpointId);
   }
+  fd.append('transient', isIncognito ? 'true' : 'false');
 
   let res;
   try {
@@ -2196,7 +2207,7 @@ export async function materializePendingSession() {
     return false;
   }
 
-  if (isIncognito && payload.id) {
+  if (payload.transient && payload.id) {
     _markIncognito(payload.id);
   }
 
@@ -2205,7 +2216,8 @@ export async function materializePendingSession() {
     try { window.documentModule.clearSelection(); } catch {}
   }
   currentSessionId = payload.id;
-  Storage.set('lastSessionId', payload.id);
+  if (payload.transient) Storage.remove('lastSessionId');
+  else Storage.set('lastSessionId', payload.id);
   history.replaceState(null, '', '#' + payload.id);
 
   // Reload sidebar to show the new session — await it so the session

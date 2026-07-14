@@ -10,7 +10,14 @@ import logging
 from core.session_manager import SessionManager
 from core.models import ChatMessage
 from src.request_models import SessionResponse
-from core.database import Session as DbSession, SessionLocal, Document, GalleryImage, utcnow_naive
+from core.database import (
+    Session as DbSession,
+    ChatMessage as DbChatMessage,
+    SessionLocal,
+    Document,
+    GalleryImage,
+    utcnow_naive,
+)
 from src.auth_helpers import effective_user, _auth_disabled, owner_filter
 from src.session_actions import is_session_recently_active
 
@@ -26,6 +33,7 @@ def _sanitize_export_filename(name: str) -> str:
 # model must never surface in the session list / sidebar — otherwise a blind
 # comparison can be de-anonymized before the user votes (issue #1285).
 COMPARE_SESSION_PREFIX = "[CMP] "
+TRANSIENT_SESSION_LEASE_MINUTES = 10
 
 
 def _public_model(name: str, model: str) -> str:
@@ -122,8 +130,6 @@ def _verify_session_owner(request: Request, session_id: str, session_manager=Non
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api", tags=["sessions"])
-
 def _current_user_is_admin(request: Request, user: str | None) -> bool:
     if not user:
         return False
@@ -203,8 +209,86 @@ def _pick_endpoint_for_sort(owner=None):
         return url, model, headers
     return None, None, None
 
+
+def _purge_inactive_transient_sessions(
+    session_manager: SessionManager,
+    user: str | None,
+    *,
+    now: datetime | None = None,
+) -> int:
+    """Delete only the caller's abandoned transient session rows.
+
+    ``last_accessed`` is the activity lease.  A running detached agent stream
+    always wins over an expired lease so a long generation cannot be deleted
+    mid-turn.  In authenticated mode an unresolved owner is restricted to
+    ownerless rows; only explicit single-user mode may treat all rows as one
+    operator's data.
+    """
+    from datetime import timedelta
+    from sqlalchemy import and_, or_
+    from src import agent_runs
+
+    cutoff = (now or utcnow_naive()) - timedelta(
+        minutes=TRANSIENT_SESSION_LEASE_MINUTES
+    )
+    db = SessionLocal()
+    purged_ids: list[str] = []
+    try:
+        expired = or_(
+            DbSession.last_accessed < cutoff,
+            and_(
+                DbSession.last_accessed.is_(None),
+                DbSession.created_at < cutoff,
+            ),
+        )
+        query = db.query(DbSession).filter(
+            DbSession.transient == True,  # noqa: E712
+            expired,
+        )
+        if user:
+            query = query.filter(DbSession.owner == user)
+        elif not _auth_disabled():
+            query = query.filter(DbSession.owner.is_(None))
+
+        for row in query.all():
+            try:
+                if agent_runs.is_active(row.id):
+                    continue
+            except Exception:
+                # Failure to prove inactivity must not destroy a live turn.
+                logger.warning(
+                    "Could not verify active-run state for transient session %s",
+                    row.id,
+                    exc_info=True,
+                )
+                continue
+            db.query(DbChatMessage).filter(
+                DbChatMessage.session_id == row.id
+            ).delete(synchronize_session=False)
+            db.delete(row)
+            purged_ids.append(row.id)
+
+        if purged_ids:
+            db.commit()
+    except Exception:
+        db.rollback()
+        logger.warning("Failed to purge inactive transient sessions", exc_info=True)
+        return 0
+    finally:
+        db.close()
+
+    cache = getattr(session_manager, "sessions", None)
+    if isinstance(cache, dict):
+        for session_id in purged_ids:
+            cache.pop(session_id, None)
+    return len(purged_ids)
+
 def setup_session_routes(session_manager: SessionManager, config: dict, webhook_manager=None):
     """Setup session routes with the provided manager and config"""
+
+    # A fresh router per assembly prevents repeated factories from accumulating
+    # duplicate registrations on a module-global APIRouter.
+    router = APIRouter(prefix="/api", tags=["sessions"])
 
     REQUEST_TIMEOUT = config.get("REQUEST_TIMEOUT", 20)
     OPENAI_API_KEY = config.get("OPENAI_API_KEY")
@@ -213,106 +297,85 @@ def setup_session_routes(session_manager: SessionManager, config: dict, webhook_
     @router.get("/sessions")
     def list_sessions(request: Request):
         user = effective_user(request)
-        # Lazy purge: incognito sessions are ephemeral by design — wipe leftovers
-        # from the DB and session_manager so they vanish on the next page refresh.
-        # BUT: skip sessions that were created within the last 10 minutes.
-        # Without that guard, the purge nukes the active "Nobody" session on the
-        # very first /api/sessions call after creation, killing the in-flight
-        # chat. The frontend's own _cleanupIncognitoSessions handler knows which
-        # session is current and won't delete the live one — this server-side
-        # purge exists only to catch ghosts the frontend missed (tab close,
-        # crash). Only clean up rows old enough to be definitely orphaned.
-        try:
-            from datetime import timedelta as _td
-            _cutoff = utcnow_naive() - _td(minutes=10)
-            _purge_db = SessionLocal()
-            try:
-                from core.database import ChatMessage as _DbMsg
-                _ghosts = _purge_db.query(DbSession).filter(
-                    DbSession.name.in_(("Nobody", "Incognito")),
-                    DbSession.created_at < _cutoff,
-                ).all()
-                for _g in _ghosts:
-                    _purge_db.query(_DbMsg).filter(_DbMsg.session_id == _g.id).delete()
-                    _purge_db.delete(_g)
-                    if hasattr(session_manager, "delete_session"):
-                        try:
-                            session_manager.delete_session(_g.id)
-                        except Exception:
-                            pass
-                if _ghosts:
-                    _purge_db.commit()
-            finally:
-                _purge_db.close()
-        except Exception:
-            pass
-        user_sessions = session_manager.get_sessions_for_user(user)
-        # Fetch folder info from DB for each session
+        _purge_inactive_transient_sessions(session_manager, user)
+
+        # The sidebar is sourced from an owner-scoped database query.  The
+        # SessionManager cache is deliberately not consulted: it is only a
+        # hydration layer for chats a process has opened, and may contain just
+        # a recent subset after startup.
         db = SessionLocal()
         try:
-            folder_map = {}
-            token_map = {}
-            important_map = {}
-            created_map = {}
-            updated_map = {}
-            last_msg_map = {}
-            mode_map = {}
-            msg_count_map = {}
-            q = db.query(DbSession.id, DbSession.folder, DbSession.total_input_tokens, DbSession.total_output_tokens, DbSession.is_important, DbSession.created_at, DbSession.updated_at, DbSession.last_message_at, DbSession.mode, DbSession.message_count).filter(DbSession.archived == False)
+            q = db.query(DbSession).filter(
+                DbSession.archived == False,  # noqa: E712
+                DbSession.transient == False,  # noqa: E712
+            )
             q = owner_filter(q, DbSession, user)
-            rows = q.all()
-            for row in rows:
-                folder_map[row.id] = row.folder
-                token_map[row.id] = (row.total_input_tokens or 0) + (row.total_output_tokens or 0)
-                important_map[row.id] = row.is_important or False
-                created_map[row.id] = row.created_at.isoformat() if row.created_at else None
-                updated_map[row.id] = row.updated_at.isoformat() if row.updated_at else None
-                # Fall back to updated_at then created_at so sessions that
-                # predate the column (or have no messages) still sort sanely.
-                last_msg_map[row.id] = (
-                    row.last_message_at.isoformat() if row.last_message_at
-                    else (row.updated_at.isoformat() if row.updated_at
-                          else (row.created_at.isoformat() if row.created_at else None))
-                )
-                mode_map[row.id] = row.mode
-                msg_count_map[row.id] = row.message_count or 0
+            rows = q.order_by(
+                DbSession.last_message_at.desc(),
+                DbSession.last_accessed.desc(),
+                DbSession.created_at.desc(),
+            ).all()
+            visible_ids = {
+                row.id
+                for row in rows
+                if (row.name or "").strip() not in _HIDDEN_SYSTEM_SESSION_NAMES
+            }
             # Sessions with active documents that have content
             from sqlalchemy import func
-            doc_session_ids = set(
-                r[0] for r in owner_filter(
-                    db.query(Document.session_id)
-                    .filter(Document.is_active == True,
-                            Document.current_content != None,
-                            func.trim(Document.current_content) != ""),
-                    Document, user)
-                .distinct().all()
-            )
-            img_session_ids = set(
-                r[0] for r in owner_filter(
-                    db.query(GalleryImage.session_id)
-                    .filter(GalleryImage.session_id != None),
-                    GalleryImage, user)
-                .distinct().all()
-            )
+            if visible_ids:
+                doc_session_ids = set(
+                    r[0] for r in owner_filter(
+                        db.query(Document.session_id)
+                        .filter(Document.session_id.in_(visible_ids),
+                                Document.is_active == True,
+                                Document.current_content != None,
+                                func.trim(Document.current_content) != ""),
+                        Document, user)
+                    .distinct().all()
+                )
+                img_session_ids = set(
+                    r[0] for r in owner_filter(
+                        db.query(GalleryImage.session_id)
+                        .filter(GalleryImage.session_id.in_(visible_ids)),
+                        GalleryImage, user)
+                    .distinct().all()
+                )
+            else:
+                doc_session_ids = set()
+                img_session_ids = set()
+
+            sessions = [
+                {
+                    "id": row.id,
+                    "name": row.name,
+                    "model": _public_model(row.name, row.model),
+                    "endpoint_url": row.endpoint_url,
+                    "rag": row.rag,
+                    "archived": row.archived,
+                    "transient": False,
+                    "folder": row.folder,
+                    "total_tokens": (
+                        (row.total_input_tokens or 0)
+                        + (row.total_output_tokens or 0)
+                    ),
+                    "is_important": row.is_important or False,
+                    "created_at": row.created_at.isoformat() if row.created_at else None,
+                    "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+                    "last_message_at": (
+                        row.last_message_at.isoformat() if row.last_message_at
+                        else (row.updated_at.isoformat() if row.updated_at
+                              else (row.created_at.isoformat() if row.created_at else None))
+                    ),
+                    "has_documents": row.id in doc_session_ids,
+                    "has_images": row.id in img_session_ids,
+                    "mode": row.mode,
+                    "message_count": row.message_count or 0,
+                }
+                for row in rows
+                if row.id in visible_ids
+            ]
         finally:
             db.close()
-
-        sessions = [{"id": s.id, "name": s.name, "model": _public_model(s.name, s.model),
-                     "endpoint_url": s.endpoint_url, "rag": s.rag,
-                     "archived": s.archived, "folder": folder_map.get(s.id),
-                     "total_tokens": token_map.get(s.id, 0),
-                     "is_important": important_map.get(s.id, False),
-                     "created_at": created_map.get(s.id),
-                     "updated_at": updated_map.get(s.id),
-                     "last_message_at": last_msg_map.get(s.id),
-                     "has_documents": s.id in doc_session_ids,
-                     "has_images": s.id in img_session_ids,
-                     "mode": mode_map.get(s.id),
-                     "message_count": msg_count_map.get(s.id, 0)}
-                    for s in user_sessions.values()
-                    if not s.archived
-                    and (s.name or "").strip() not in ("Nobody", "Incognito")
-                    and (s.name or "").strip() not in _HIDDEN_SYSTEM_SESSION_NAMES]
 
         return sessions
     
@@ -326,6 +389,7 @@ def setup_session_routes(session_manager: SessionManager, config: dict, webhook_
         skip_validation: str = Form(None),
         api_key: str = Form(""),
         endpoint_id: str = Form(""),
+        transient: str = Form(None),
     ):
         skip_val = str(skip_validation).lower() == "true"
         user = effective_user(request)
@@ -421,6 +485,7 @@ def setup_session_routes(session_manager: SessionManager, config: dict, webhook_
             model=model_to_use,
             rag=str(rag).lower() == "true" if rag else False,
             owner=user,
+            transient=str(transient).lower() == "true" if transient else False,
         )
         # Set auth headers for custom API-key endpoints
         resolved_key = request_api_key
@@ -445,7 +510,8 @@ def setup_session_routes(session_manager: SessionManager, config: dict, webhook_
             name=session.name,
             model=model_to_use,
             rag=str(rag).lower() == "true" if rag else False,
-            archived=False
+            archived=False,
+            transient=session.transient,
         )    
     @router.patch("/session/{sid}")
     def rename_session(
@@ -1041,16 +1107,12 @@ def setup_session_routes(session_manager: SessionManager, config: dict, webhook_
             )
             cleanup_now = utcnow_naive()
             for row in rows:
+                # Transient chats have their own inactivity-lease cleanup and
+                # are invisible to Tidy; never delete a live one here.
+                if getattr(row, "transient", False):
+                    continue
                 # Never delete important sessions
                 if getattr(row, 'is_important', False):
-                    continue
-                # Always delete incognito sessions during cleanup
-                if (row.name or "").strip() == "Incognito":
-                    should_delete = True
-                    deleted_throwaway += 1
-                    db.delete(row)
-                    if hasattr(session_manager, 'delete_session'):
-                        session_manager.delete_session(row.id)
                     continue
                 if is_session_recently_active(row, now=cleanup_now):
                     continue
@@ -1117,7 +1179,7 @@ def setup_session_routes(session_manager: SessionManager, config: dict, webhook_
         TIDY_BATCH_SIZE = 15
         all_candidates = []
         for s in user_sessions.values():
-            if s.archived or s.name == "Incognito":
+            if s.archived or getattr(s, "transient", False):
                 continue
             if folder_map.get(s.id):
                 # Already in a folder — skip on this pass.

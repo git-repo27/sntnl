@@ -22,6 +22,8 @@ from .models import set_session_manager_instance, get_session_manager_instance
 
 logger = logging.getLogger(__name__)
 
+_MESSAGE_PERSIST_ATTEMPTS = 2
+
 
 def _message_timestamp_iso(value: Optional[datetime]) -> Optional[str]:
     """Return a stable ISO timestamp for chat message metadata."""
@@ -132,6 +134,7 @@ class SessionManager:
             history=[],
             owner=getattr(db_session, "owner", None),
             is_important=getattr(db_session, "is_important", False) or False,
+            transient=getattr(db_session, "transient", False) or False,
         )
         session.message_count = getattr(db_session, "message_count", 0) or 0
         return session
@@ -190,6 +193,7 @@ class SessionManager:
             history=history,
             owner=getattr(db_session, 'owner', None),
             is_important=getattr(db_session, 'is_important', False) or False,
+            transient=getattr(db_session, 'transient', False) or False,
         )
 
         session.message_count = getattr(db_session, 'message_count', len(history))
@@ -216,65 +220,150 @@ class SessionManager:
         session._history = session.history
         session.message_count = len(session.history)
 
-        self._persist_message(session_id, message)
+        if session.transient:
+            self._touch_session(session_id)
+            return True
+        return self._persist_message(session_id, message)
 
-    def _persist_message(self, session_id: str, message: ChatMessage):
-        """Persist a single message to the database."""
-        db = SessionLocal()
-        try:
-            db_session = db.query(DbSession).filter(DbSession.id == session_id).first()
-            if db_session is None:
-                # A stream/tool callback can outlive a session delete. Do not
-                # create a chat_messages row with no parent session; also drop
-                # any stale cached session so later writes fail closed too.
-                self.sessions.pop(session_id, None)
-                logger.warning("Dropping message for deleted session %s", session_id)
-                return
+    def _persist_message(self, session_id: str, message: ChatMessage) -> bool:
+        """Persist one message, retrying one failed transaction.
 
-            msg_id = str(uuid.uuid4())
-            msg_time = datetime.utcnow()
-            if message.metadata is None:
-                message.metadata = {}
-            message.metadata.setdefault('timestamp', _message_timestamp_iso(msg_time))
-            # Multimodal content (image/audio attachments) is a list — serialize
-            # to JSON so the Text column can store it.  On reload, _db_to_session
-            # detects the JSON-array prefix and parses it back.
-            _content = message.content
-            if isinstance(_content, list):
-                _content = json.dumps(_content)
-            db_message = DbChatMessage(
-                id=msg_id,
-                session_id=session_id,
-                role=message.role,
-                content=_content,
-                meta_data=json.dumps(message.metadata) if message.metadata else None,
-                timestamp=msg_time,
-            )
-            db.add(db_message)
+        The in-memory transcript is updated before this method is called.  If
+        both database attempts fail, keep that entry in the transcript but
+        mark it explicitly as unsaved so stream callers can tell the user and
+        never mistake the live-only entry for a durable one.
+        """
+        if message.metadata is None:
+            message.metadata = {}
+        message.metadata.pop("unsaved", None)
+        message.metadata.pop("persistence_error", None)
+        message.metadata.pop("_db_id", None)
 
-            if session_id in self.sessions:
-                db_session.message_count = len(self.sessions[session_id].history)
-            else:
-                db_session.message_count = 0
-            _now = datetime.now(timezone.utc)
-            db_session.last_accessed = _now
-            # Clean "last conversation" timestamp — only bumped here on a
-            # real message persist, so it powers an accurate "Last active"
-            # sort that ignores renames / model swaps / mere opens.
-            db_session.last_message_at = _now
+        msg_id = str(uuid.uuid4())
+        msg_time = datetime.utcnow()
+        message.metadata.setdefault("timestamp", _message_timestamp_iso(msg_time))
 
-            db.commit()
+        last_error = None
+        for attempt in range(1, _MESSAGE_PERSIST_ATTEMPTS + 1):
+            db = None
+            try:
+                # Multimodal content (image/audio attachments) is a list —
+                # serialize it inside the guarded attempt so even malformed
+                # attachment payloads become an explicit unsaved message
+                # instead of escaping before the retry/error path.
+                content = message.content
+                if isinstance(content, list):
+                    content = json.dumps(content)
 
-            # Store DB ID on the in-memory message for edit/delete by ID
-            message.metadata['_db_id'] = msg_id
+                db = SessionLocal()
+                db_session = db.query(DbSession).filter(DbSession.id == session_id).first()
+                if db_session is None:
+                    # A stream/tool callback can outlive a session delete. Do
+                    # not create an orphan message row; also drop a stale cache
+                    # entry so later writes fail closed too.
+                    self.sessions.pop(session_id, None)
+                    message.metadata["unsaved"] = True
+                    message.metadata["persistence_error"] = {
+                        "type": "SessionDeleted",
+                        "message": "The parent session no longer exists.",
+                        "attempts": 0,
+                    }
+                    logger.warning("Dropping message for deleted session %s", session_id)
+                    return False
 
-            logger.debug(f"Persisted message to session {session_id}")
+                # Defense in depth for a stale/mismatched in-memory Session:
+                # the database flag is authoritative and a transient parent
+                # must never gain a chat_messages row. Lease refresh is
+                # best-effort, matching _touch_session; it is not a failed
+                # durability promise because these messages are intentionally
+                # live-only.
+                if getattr(db_session, "transient", False):
+                    try:
+                        db_session.last_accessed = datetime.now(timezone.utc)
+                        db.commit()
+                    except Exception as error:
+                        db.rollback()
+                        logger.warning(
+                            "Failed to refresh transient-session lease for %s: %s",
+                            session_id,
+                            error,
+                        )
+                    message.metadata.pop("unsaved", None)
+                    message.metadata.pop("persistence_error", None)
+                    message.metadata.pop("_db_id", None)
+                    return True
 
-        except Exception as e:
-            logger.error(f"Error persisting message: {e}")
-            db.rollback()
-        finally:
-            db.close()
+                db_message = DbChatMessage(
+                    id=msg_id,
+                    session_id=session_id,
+                    role=message.role,
+                    content=content,
+                    meta_data=json.dumps(message.metadata) if message.metadata else None,
+                    timestamp=msg_time,
+                )
+                db.add(db_message)
+                # Flush before counting so the new row is included. Counting
+                # authoritative DB rows avoids advertising an earlier failed,
+                # live-only entry when a later message commits successfully.
+                db.flush()
+                db_session.message_count = (
+                    db.query(DbChatMessage)
+                    .filter(DbChatMessage.session_id == session_id)
+                    .count()
+                )
+                now = datetime.now(timezone.utc)
+                db_session.last_accessed = now
+                # Clean "last conversation" timestamp — only bumped here on a
+                # real message persist, so it powers an accurate "Last active"
+                # sort that ignores renames / model swaps / mere opens.
+                db_session.last_message_at = now
+
+                db.commit()
+
+                # Store the DB ID only after a successful commit. Its presence
+                # is the in-memory proof that edit/delete can address a durable
+                # row rather than a live-only transcript entry.
+                message.metadata["_db_id"] = msg_id
+                message.metadata.pop("unsaved", None)
+                message.metadata.pop("persistence_error", None)
+                logger.debug("Persisted message to session %s", session_id)
+                return True
+            except Exception as error:
+                last_error = error
+                if db is not None:
+                    try:
+                        db.rollback()
+                    except Exception:
+                        logger.exception(
+                            "Rollback failed after message persistence error for session %s",
+                            session_id,
+                        )
+                log = logger.warning if attempt < _MESSAGE_PERSIST_ATTEMPTS else logger.error
+                log(
+                    "Message persistence attempt %d/%d failed for session %s: %s",
+                    attempt,
+                    _MESSAGE_PERSIST_ATTEMPTS,
+                    session_id,
+                    error,
+                )
+            finally:
+                if db is not None:
+                    try:
+                        db.close()
+                    except Exception:
+                        logger.exception(
+                            "Failed to close message transaction for session %s",
+                            session_id,
+                        )
+
+        message.metadata.pop("_db_id", None)
+        message.metadata["unsaved"] = True
+        message.metadata["persistence_error"] = {
+            "type": type(last_error).__name__ if last_error is not None else "PersistenceError",
+            "message": str(last_error)[:500] if last_error is not None else "Unknown persistence error",
+            "attempts": _MESSAGE_PERSIST_ATTEMPTS,
+        }
+        return False
 
     def truncate_messages(self, session_id: str, keep_count: int) -> bool:
         """Truncate session history, keeping only the first `keep_count` messages."""
@@ -282,6 +371,13 @@ class SessionManager:
 
         if keep_count < 0:
             return False
+
+        if session.transient:
+            session.history = session.history[:keep_count]
+            session._history = session.history
+            session.message_count = len(session.history)
+            self._touch_session(session_id)
+            return True
 
         db = SessionLocal()
         try:
@@ -321,6 +417,12 @@ class SessionManager:
     def replace_messages(self, session_id: str, messages: list) -> bool:
         """Replace a session's persisted and in-memory history atomically."""
         session = self.get_session(session_id)
+        if session.transient:
+            session.history = list(messages)
+            session._history = session.history
+            session.message_count = len(messages)
+            self._touch_session(session_id)
+            return True
         db = SessionLocal()
         try:
             db.query(DbChatMessage).filter(DbChatMessage.session_id == session_id).delete()
@@ -419,7 +521,11 @@ class SessionManager:
             session.archived = db_session.archived
             session.owner = getattr(db_session, "owner", None)
             session.is_important = getattr(db_session, "is_important", False) or False
-            session.message_count = getattr(db_session, "message_count", session.message_count) or 0
+            session.transient = getattr(db_session, "transient", False) or False
+            if session.transient:
+                session.message_count = len(session.history)
+            else:
+                session.message_count = getattr(db_session, "message_count", session.message_count) or 0
             return True
         except Exception as e:
             logger.error(f"Error syncing session metadata {session_id}: {e}")
@@ -475,7 +581,8 @@ class SessionManager:
         endpoint_url: str,
         model: str,
         rag: bool = False,
-        owner: str = None
+        owner: str = None,
+        transient: bool = False,
     ) -> Session:
         """Create a new session and save to database."""
         db = SessionLocal()
@@ -488,6 +595,7 @@ class SessionManager:
                 rag=rag,
                 headers={},
                 owner=owner,
+                transient=transient,
                 created_at=datetime.now(timezone.utc),
                 updated_at=datetime.now(timezone.utc)
             )
@@ -502,6 +610,7 @@ class SessionManager:
                 rag=rag,
                 headers={},
                 owner=owner,
+                transient=transient,
             )
 
             self.sessions[session_id] = session

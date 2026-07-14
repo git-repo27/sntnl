@@ -1667,6 +1667,24 @@ import { wireArrowUpRecall, getLastUserMessageFromChatHistory } from './composer
                 _nextIsError = false;
                 const errMsg = json.text || json.error?.message || `Error ${json.status || 'unknown'}`;
                 console.error('Stream error:', errMsg);
+                // A persistence failure does not invalidate the live model
+                // response. Keep consuming the stream, but put a durable
+                // warning outside the assistant body (the final markdown
+                // render replaces that body's contents).
+                if (json.code === 'message_persistence_failed') {
+                  if (uiModule?.showError) uiModule.showError(errMsg);
+                  if (!_isBg) {
+                    const chatBox = document.getElementById('chat-history');
+                    if (chatBox) {
+                      const note = document.createElement('div');
+                      note.className = 'stopped-indicator message-persistence-warning';
+                      note.dataset.role = json.role || 'message';
+                      note.textContent = errMsg;
+                      chatBox.appendChild(note);
+                    }
+                  }
+                  continue;
+                }
                 if (spinner && spinner.element) spinner.destroy();
                 typewriterInto(roundHolder.querySelector('.body'), errMsg);
                 break;

@@ -99,6 +99,9 @@ class ChatContext:
     uprefs: dict
     preset: PresetInfo
     preprocessed: PreprocessedMessage
+    # Exact in-memory entry created for this turn. Persistence failures are
+    # annotated on this object by SessionManager and surfaced by the stream.
+    user_message: Optional[ChatMessage] = None
     # Documents auto-created server-side during preprocess (e.g. when an
     # attached fillable PDF gets rendered into a markdown editor doc).
     # The chat route emits a doc_update SSE event for each before streaming
@@ -431,9 +434,68 @@ def add_user_message(sess, chat_handler, preprocessed: PreprocessedMessage, inco
     In incognito mode, still add to in-memory history (for conversation context)
     but skip session name update (which would persist)."""
     user_meta = {"attachments": preprocessed.attachment_meta} if preprocessed.attachment_meta else None
-    sess.add_message(ChatMessage("user", preprocessed.user_content, metadata=user_meta))
+    user_message = ChatMessage("user", preprocessed.user_content, metadata=user_meta)
+    sess.add_message(user_message)
     if not incognito:
         chat_handler.update_session_name_if_needed(sess, preprocessed.text_for_context)
+    return user_message
+
+
+def message_persistence_error_event(message: ChatMessage, *, role: str = None) -> Optional[str]:
+    """Return an SSE error event when ``message`` is live-only after DB failure.
+
+    The detailed database exception stays on the in-memory message for logs and
+    diagnostics. The stream gets a stable, non-sensitive error code and plain
+    text that the existing SSE client already knows how to display.
+    """
+    metadata = (
+        message.get("metadata")
+        if isinstance(message, dict)
+        else getattr(message, "metadata", None)
+    )
+    if not isinstance(metadata, dict) or not metadata.get("unsaved"):
+        return None
+
+    failed_role = role or (
+        message.get("role") if isinstance(message, dict) else getattr(message, "role", None)
+    ) or "message"
+    if failed_role == "assistant":
+        text = "The assistant reply is visible now, but it could not be saved. Copy it before reloading."
+    else:
+        text = "Your message is visible now, but it could not be saved. Copy it before reloading."
+    payload = {
+        "status": 500,
+        "text": text,
+        "error": "Message persistence failed",
+        "code": "message_persistence_failed",
+        "role": failed_role,
+        "unsaved": True,
+    }
+    return f"event: error\ndata: {json.dumps(payload)}\n\n"
+
+
+def message_persistence_error_detail(message: ChatMessage, *, role: str = None) -> Optional[dict]:
+    """Return the stable API error detail for a live-only message."""
+    metadata = (
+        message.get("metadata")
+        if isinstance(message, dict)
+        else getattr(message, "metadata", None)
+    )
+    if not isinstance(metadata, dict) or not metadata.get("unsaved"):
+        return None
+    failed_role = role or (
+        message.get("role") if isinstance(message, dict) else getattr(message, "role", None)
+    ) or "message"
+    return {
+        "code": "message_persistence_failed",
+        "role": failed_role,
+        "unsaved": True,
+        "message": (
+            "The assistant reply could not be saved."
+            if failed_role == "assistant"
+            else "Your message could not be saved."
+        ),
+    }
 
 
 def fire_message_event(request, webhook_manager, session_id: str, sess, message: str, compare_mode: bool = False):
@@ -689,7 +751,7 @@ async def build_chat_context(
     )
 
     # Add user message to history
-    add_user_message(sess, chat_handler, preprocessed, incognito=incognito)
+    user_message = add_user_message(sess, chat_handler, preprocessed, incognito=incognito)
 
     # Fire events
     if not incognito:
@@ -821,6 +883,7 @@ async def build_chat_context(
         uprefs=uprefs,
         preset=preset,
         preprocessed=preprocessed,
+        user_message=user_message,
         auto_opened_docs=auto_opened_docs,
         uploaded_files=uploaded_files,
     )
@@ -1077,27 +1140,18 @@ def save_assistant_response(
         _content = _think_info["reply"]
     else:
         _content = full_response
-    sess.add_message(ChatMessage("assistant", _content, metadata=md))
+    saved_message = ChatMessage("assistant", _content, metadata=md)
+    sess.add_message(saved_message)
 
     if not incognito:
         from core.database import update_session_last_accessed
         update_session_last_accessed(session_id)
         session_manager.save_sessions()
 
-    # Return the persisted message's DB id so the stream can wire it onto the
-    # freshly-rendered bubble — lets the user edit/delete a just-streamed reply
-    # without reloading. Incognito returns None: those messages are ephemeral,
-    # so we don't hand out an edit/delete handle for them.
-    if incognito:
-        return None
-    try:
-        _last = sess.history[-1]
-        _meta = getattr(_last, "metadata", None)
-        if isinstance(_meta, dict):
-            return _meta.get("_db_id")
-    except (IndexError, AttributeError):
-        pass
-    return None
+    # Return the exact entry we appended. Stream generators can suspend while
+    # emitting SSE, so inspecting sess.history[-1] afterward can race with a
+    # second turn and accidentally report the wrong message's save state.
+    return saved_message
 
 
 def _is_session_stream_active(session_id: str) -> bool:

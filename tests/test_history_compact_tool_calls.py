@@ -1,68 +1,29 @@
-from types import SimpleNamespace
+import sys
+import time
+from unittest.mock import MagicMock
 
-from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
 
+# tests/conftest.py provides this lightweight compatibility module. app.py's
+# webhook setup needs the model re-export while assembling the full router.
+if "src.database" in sys.modules and not hasattr(sys.modules["src.database"], "Webhook"):
+    sys.modules["src.database"].Webhook = MagicMock()
+
+import app as app_module
 from core.models import ChatMessage
-import routes.history_routes as history_routes
+from routes.auth_routes import SESSION_COOKIE
 import routes.session_routes as session_routes
-
-
-class _FakeQuery:
-    def __init__(self, rows=None, first_row=None):
-        self._rows = rows or []
-        self._first_row = first_row
-
-    def filter(self, *args, **kwargs):
-        return self
-
-    def order_by(self, *args, **kwargs):
-        return self
-
-    def all(self):
-        return self._rows
-
-    def first(self):
-        return self._first_row
-
-
-class _FakeDb:
-    def __init__(self):
-        self.added = []
-        self.deleted = []
-        self.session_row = SimpleNamespace(message_count=0, updated_at=None)
-
-    def query(self, model):
-        if model is history_routes.DbSession:
-            return _FakeQuery(first_row=self.session_row)
-        return _FakeQuery(rows=[])
-
-    def add(self, row):
-        self.added.append(row)
-
-    def delete(self, row):
-        self.deleted.append(row)
-
-    def commit(self):
-        pass
-
-    def close(self):
-        pass
 
 
 class _FakeSessionManager:
     def __init__(self, session):
         self.session = session
-        self.saved = False
         self.replaced_messages = None
 
     def get_session(self, session_id):
         if session_id != self.session.id:
             raise KeyError(session_id)
         return self.session
-
-    def save_sessions(self):
-        self.saved = True
 
     def replace_messages(self, session_id, messages):
         if session_id != self.session.id:
@@ -85,66 +46,25 @@ class _FakeSession:
         self.history = history
         self.message_count = len(history)
 
-    def get_context_messages(self):
-        return [
-            msg.to_dict() if isinstance(msg, ChatMessage) else msg
-            for msg in self.history
-        ]
+
+def _iter_app_routes(routes):
+    """Flatten FastAPI's lazy included-router wrappers for route assertions."""
+    for route in routes:
+        original_router = getattr(route, "original_router", None)
+        if original_router is not None:
+            yield from _iter_app_routes(original_router.routes)
+        else:
+            yield route
 
 
-def _compact_prompt_for(monkeypatch, history):
+def _full_app_compact_response(monkeypatch, history, active_run=False):
     captured = {}
 
     async def fake_llm_call_async(endpoint_url, model, messages, **kwargs):
         captured["messages"] = messages
         return "Summary text"
 
-    monkeypatch.setattr(history_routes, "_verify_session_owner", lambda request, session_id: None)
-    monkeypatch.setattr(history_routes, "SessionLocal", lambda: _FakeDb())
-
-    import src.agent_runs as agent_runs
-    import src.endpoint_resolver as endpoint_resolver
-    import src.llm_core as llm_core
-    import src.model_context as model_context
-
-    monkeypatch.setattr(agent_runs, "is_active", lambda session_id: False)
-    def fake_resolve_endpoint(kind, owner=None):
-        captured.setdefault("resolve_calls", []).append((kind, owner))
-        return None, None, {}
-
-    monkeypatch.setattr(endpoint_resolver, "resolve_endpoint", fake_resolve_endpoint)
-    monkeypatch.setattr(llm_core, "llm_call_async", fake_llm_call_async)
-    monkeypatch.setattr(model_context, "estimate_tokens", lambda messages: 100)
-    monkeypatch.setattr(model_context, "get_context_length", lambda endpoint_url, model: 1000)
-
-    session = _FakeSession(history)
-    manager = _FakeSessionManager(session)
-    app = FastAPI()
-    app.include_router(history_routes.setup_history_routes(manager))
-
-    response = TestClient(app).post("/api/session/session-1/compact")
-
-    assert response.status_code == 200
-    assert response.json()["status"] == "ok"
-    assert manager.saved is True
-    return captured["messages"][1]["content"]
-
-
-def _registered_compact_response(monkeypatch, history, active_run=False):
-    captured = {}
-
-    async def fake_llm_call_async(endpoint_url, model, messages, **kwargs):
-        captured["messages"] = messages
-        return "Summary text"
-
-    monkeypatch.setattr(
-        session_routes,
-        "router",
-        APIRouter(prefix="/api", tags=["sessions"]),
-    )
     monkeypatch.setattr(session_routes, "_verify_session_owner", lambda request, session_id: None)
-    monkeypatch.setattr(history_routes, "_verify_session_owner", lambda request, session_id: None)
-    monkeypatch.setattr(history_routes, "SessionLocal", lambda: _FakeDb())
 
     import src.agent_runs as agent_runs
     import src.endpoint_resolver as endpoint_resolver
@@ -160,48 +80,43 @@ def _registered_compact_response(monkeypatch, history, active_run=False):
 
     session = _FakeSession(history)
     manager = _FakeSessionManager(session)
-    app = FastAPI()
-    app.include_router(session_routes.setup_session_routes(manager, {}))
-    app.include_router(history_routes.setup_history_routes(manager))
+    monkeypatch.setattr(app_module.session_manager, "get_session", manager.get_session)
+    monkeypatch.setattr(app_module.session_manager, "replace_messages", manager.replace_messages)
 
-    response = TestClient(app).post("/api/session/session-1/compact")
+    token = "compact-route-test-token"
+    monkeypatch.setattr(
+        app_module.auth_manager,
+        "_config",
+        {"users": {"session-owner": {"password_hash": "unused", "is_admin": True}}},
+    )
+    monkeypatch.setattr(
+        app_module.auth_manager,
+        "_sessions",
+        {token: {"username": "session-owner", "expiry": time.time() + 3600}},
+    )
+
+    response = TestClient(
+        app_module.app,
+        cookies={SESSION_COOKIE: token},
+        follow_redirects=False,
+    ).post("/api/session/session-1/compact")
     return response, captured, manager
 
 
-def test_manual_compact_tolerates_chatmessage_with_none_content(monkeypatch):
-    compact_prompt = _compact_prompt_for(
-        monkeypatch,
-        [
-            ChatMessage(role="user", content="start"),
-            ChatMessage(role="assistant", content=None),
-            ChatMessage(role="tool", content="tool result"),
-            ChatMessage(role="assistant", content="done"),
-            ChatMessage(role="user", content="next"),
-            ChatMessage(role="assistant", content="final"),
-        ],
-    )
-    assert "ASSISTANT: None" not in compact_prompt
-    assert "ASSISTANT: " in compact_prompt
+def test_full_app_registers_one_manual_compact_route():
+    compact_routes = [
+        route
+        for route in _iter_app_routes(app_module.app.routes)
+        if getattr(route, "path", None) == "/api/session/{session_id}/compact"
+        and "POST" in getattr(route, "methods", set())
+    ]
+
+    assert len(compact_routes) == 1
+    assert compact_routes[0].endpoint.__module__ == "routes.session_routes"
 
 
-def test_manual_compact_tolerates_dict_message_with_none_content(monkeypatch):
-    compact_prompt = _compact_prompt_for(
-        monkeypatch,
-        [
-            {"role": "user", "content": "start"},
-            {"role": "assistant", "content": None},
-            ChatMessage(role="tool", content="tool result"),
-            ChatMessage(role="assistant", content="done"),
-            ChatMessage(role="user", content="next"),
-            ChatMessage(role="assistant", content="final"),
-        ],
-    )
-    assert "ASSISTANT: None" not in compact_prompt
-    assert "ASSISTANT: " in compact_prompt
-
-
-def test_registered_manual_compact_route_tolerates_none_content(monkeypatch):
-    response, captured, manager = _registered_compact_response(
+def test_full_app_manual_compact_tolerates_chatmessage_with_none_content(monkeypatch):
+    response, captured, manager = _full_app_compact_response(
         monkeypatch,
         [
             ChatMessage(role="user", content="start"),
@@ -221,8 +136,29 @@ def test_registered_manual_compact_route_tolerates_none_content(monkeypatch):
     assert manager.replaced_messages is not None
 
 
-def test_registered_manual_compact_route_uses_session_owner(monkeypatch):
-    response, captured, manager = _registered_compact_response(
+def test_full_app_manual_compact_tolerates_dict_message_with_none_content(monkeypatch):
+    response, captured, manager = _full_app_compact_response(
+        monkeypatch,
+        [
+            {"role": "user", "content": "start"},
+            {"role": "assistant", "content": None},
+            ChatMessage(role="tool", content="tool result"),
+            ChatMessage(role="assistant", content="done"),
+            ChatMessage(role="user", content="next"),
+            ChatMessage(role="assistant", content="final"),
+        ],
+    )
+
+    assert response.status_code == 200
+    assert response.json()["ok"] is True
+    compact_prompt = captured["messages"][1]["content"]
+    assert "ASSISTANT: None" not in compact_prompt
+    assert "ASSISTANT: " in compact_prompt
+    assert manager.replaced_messages is not None
+
+
+def test_full_app_manual_compact_route_uses_session_owner(monkeypatch):
+    response, captured, manager = _full_app_compact_response(
         monkeypatch,
         [
             ChatMessage(role="user", content="start"),
@@ -239,8 +175,8 @@ def test_registered_manual_compact_route_uses_session_owner(monkeypatch):
     assert ("utility", "session-owner") in captured["resolve_calls"]
 
 
-def test_registered_manual_compact_route_rejects_active_agent_run(monkeypatch):
-    response, captured, manager = _registered_compact_response(
+def test_full_app_manual_compact_route_rejects_active_agent_run(monkeypatch):
+    response, captured, manager = _full_app_compact_response(
         monkeypatch,
         [
             ChatMessage(role="user", content="start"),

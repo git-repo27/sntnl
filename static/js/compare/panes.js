@@ -386,6 +386,8 @@ async function _createAndAppendPane(m) {
   fd.append('name', '[CMP] ' + (state._blindMode ? 'Model ' + _slotChar(i) : m.name));
   fd.append('endpoint_url', m.url || '');
   fd.append('model', m.id || '');
+  const incognitoChk = document.getElementById('incognito-toggle');
+  if (incognitoChk?.checked) fd.append('transient', 'true');
   if (m.endpointId) {
     fd.append('endpoint_id', m.endpointId);
     fd.append('skip_validation', 'true');
@@ -589,6 +591,8 @@ function _showModelSwapDropdown(paneIdx, titleBtn) {
       fd.append('name', '[CMP] ' + (state._blindMode ? 'Model ' + _slotChar(paneIdx) : m.name));
       fd.append('endpoint_url', m.url || '');
       fd.append('model', m.id || '');
+      const incognitoChk = document.getElementById('incognito-toggle');
+      if (incognitoChk?.checked) fd.append('transient', 'true');
       if (m.endpointId) {
         fd.append('endpoint_id', m.endpointId);
         fd.append('skip_validation', 'true');

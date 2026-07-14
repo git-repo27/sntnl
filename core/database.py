@@ -122,6 +122,11 @@ class Session(TimestampMixin, Base):
     # Configuration flags
     rag = Column(Boolean, default=False)
     archived = Column(Boolean, default=False)
+    # Transient sessions keep their live transcript in the process-local
+    # Session object only.  The row persists just long enough to carry model,
+    # ownership, and activity-lease metadata; chat_messages must never be
+    # written for it.
+    transient = Column(Boolean, default=False, nullable=False)
 
     # Organization
     folder = Column(String, nullable=True, default=None)
@@ -143,6 +148,7 @@ class Session(TimestampMixin, Base):
     __table_args__ = (
         Index('ix_sessions_active', 'archived', 'last_accessed'),
         Index('ix_sessions_search', 'name', 'archived'),
+        Index('ix_sessions_transient_owner_activity', 'transient', 'owner', 'last_accessed'),
     )
     
     # Properties
@@ -170,6 +176,7 @@ class Session(TimestampMixin, Base):
             'endpoint_url': self.endpoint_url,
             'rag': self.rag,
             'archived': self.archived,
+            'transient': self.transient,
             'created_at': self.created_at.isoformat() if self.created_at else None,
             'updated_at': self.updated_at.isoformat() if self.updated_at else None,
             'last_accessed': self.last_accessed.isoformat() if self.last_accessed else None,
@@ -753,6 +760,50 @@ def _migrate_add_last_message_at_column():
             conn.close()
         except Exception:
             pass
+
+
+def _migrate_add_session_transient_column_and_scrub():
+    """Add the real transient-session flag and scrub legacy incognito rows.
+
+    The scrub deliberately runs only while upgrading a database that does not
+    yet have the column.  That makes it a one-time migration: after upgrade,
+    an ordinary persistent chat is free to be named ``Nobody`` or
+    ``Incognito`` without being deleted on a later startup.
+    """
+    if engine.dialect.name != "sqlite":
+        return
+
+    with engine.begin() as conn:
+        columns = {
+            row[1]
+            for row in conn.exec_driver_sql("PRAGMA table_info(sessions)").fetchall()
+        }
+        if not columns or "transient" in columns:
+            return
+
+        conn.exec_driver_sql(
+            "ALTER TABLE sessions ADD COLUMN transient BOOLEAN NOT NULL DEFAULT 0"
+        )
+        # Legacy incognito turns were stored as normal rows and can therefore
+        # contain sensitive chat_messages.  Remove both explicitly in the same
+        # migration transaction, even though the FK also has ON DELETE CASCADE.
+        conn.exec_driver_sql(
+            "DELETE FROM chat_messages WHERE session_id IN ("
+            "SELECT id FROM sessions WHERE TRIM(name) IN ('Nobody', 'Incognito')"
+            ")"
+        )
+        deleted = conn.exec_driver_sql(
+            "DELETE FROM sessions WHERE TRIM(name) IN ('Nobody', 'Incognito')"
+        ).rowcount
+        conn.exec_driver_sql(
+            "CREATE INDEX IF NOT EXISTS ix_sessions_transient_owner_activity "
+            "ON sessions(transient, owner, last_accessed)"
+        )
+
+    logger.info(
+        "Migrated transient sessions and scrubbed %d legacy incognito row(s)",
+        max(deleted or 0, 0),
+    )
 
 def _migrate_add_document_archived_column():
     """Add `archived` to documents (soft-archive flag). Guarded + idempotent."""
@@ -2047,6 +2098,7 @@ def init_db():
         _migrate_add_supports_tools_column()
         _migrate_add_task_run_model_column()
         _migrate_add_owner_column()
+        _migrate_add_session_transient_column_and_scrub()
         _migrate_add_document_archived_column()
         _migrate_add_last_message_at_column()
         _migrate_add_folder_column()

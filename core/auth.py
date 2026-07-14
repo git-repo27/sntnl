@@ -3,6 +3,7 @@ Authentication module — multi-user password hashing, session tokens, config pe
 Config stored in data/auth.json. Uses bcrypt directly.
 """
 
+import copy
 import enum
 import json
 import os
@@ -51,6 +52,40 @@ ADMIN_PRIVILEGES["block_all_models"] = False
 from src.constants import AUTH_FILE, PASSWORD_MIN_LENGTH
 DEFAULT_AUTH_PATH = AUTH_FILE
 TOKEN_TTL = 60 * 60 * 24 * 7  # 7 days
+_PRIVATE_FILE_MODE = 0o600
+
+
+# AuthManager is normally app-scoped, but a few policy helpers construct short-
+# lived managers against the same files.  Instance-local locks do not serialize
+# those readers/writers: a second manager could prune an old sessions.json
+# snapshot after the live manager had persisted a newly returned login token.
+# Share one re-entrant lock for every canonical destination in this process.
+_DESTINATION_LOCKS: Dict[str, Any] = {}
+_DESTINATION_SESSION_STATES: Dict[str, Dict[str, Dict[str, Any]]] = {}
+_DESTINATION_LOCKS_GUARD = threading.Lock()
+
+
+def _destination_key(path: str) -> str:
+    return os.path.normcase(os.path.realpath(os.path.abspath(os.fspath(path))))
+
+
+def _destination_lock(path: str) -> Any:
+    """Return the process-wide re-entrant lock for a filesystem destination."""
+    canonical = _destination_key(path)
+    with _DESTINATION_LOCKS_GUARD:
+        lock = _DESTINATION_LOCKS.get(canonical)
+        if lock is None:
+            lock = threading.RLock()
+            _DESTINATION_LOCKS[canonical] = lock
+        return lock
+
+
+def _destination_session_state(path: str) -> Dict[str, Dict[str, Any]]:
+    """Return the shared live token map for one sessions.json destination."""
+    canonical = _destination_key(path)
+    with _DESTINATION_LOCKS_GUARD:
+        return _DESTINATION_SESSION_STATES.setdefault(canonical, {})
+
 
 # Usernames the auth + middleware layer reserve as internal "synthetic owner"
 # sentinels; they must never belong to a real account. The most dangerous is
@@ -101,14 +136,23 @@ class AuthManager:
         self.auth_path = auth_path
         self._sessions_path = os.path.join(os.path.dirname(auth_path), "sessions.json")
         self._config: Dict[str, Any] = {}
-        self._sessions: Dict[str, Dict[str, Any]] = {}  # token -> {username, expiry}
-        # Guards mutations of self._sessions and the on-disk sessions.json.
-        # Validate/create/revoke run concurrently from the FastAPI threadpool.
-        self._sessions_lock = threading.RLock()
+        # Managers aimed at the same sessions.json share both the lock and the
+        # live token map. A shared lock alone is insufficient: two managers
+        # could otherwise serialize writes of different stale snapshots and
+        # the second login would still erase the first.
+        self._sessions = _destination_session_state(self._sessions_path)
+        # These locks are shared by every manager using the same canonical
+        # destinations. Validate/create/revoke run concurrently from the
+        # FastAPI threadpool, and short-lived AuthManagers may load the same
+        # files while the app-scoped manager is writing them.
+        self._sessions_lock = _destination_lock(self._sessions_path)
         # Guards all mutations of self._config and the on-disk auth.json so
         # concurrent create/delete/rename/privilege operations don't interleave
         # and corrupt the user database.
-        self._config_lock = threading.Lock()
+        # Re-entrant because _save() also takes this lock, making callers that
+        # forgot to enter a critical section safe while preserving the common
+        # mutate-then-save call pattern below.
+        self._config_lock = _destination_lock(self.auth_path)
         # Guards the first-run setup check-and-write so concurrent requests
         # cannot both observe is_configured==False and both create admin accounts.
         self._setup_lock = threading.Lock()
@@ -118,64 +162,92 @@ class AuthManager:
         # would let anyone claim admin — and any save would overwrite a file
         # the operator could otherwise recover (2026-07-13 review P1-03).
         self.load_failed = False
-        self._load()
+        # Keep auth load plus its startup migrations in one destination-wide
+        # critical section. This prevents another manager from changing
+        # auth.json between our read and a migration write based on that read.
+        with self._config_lock:
+            self._load()
+            self._migrate_single_user()
+            self._drop_reserved_loaded_users()
+            self._migrate_legacy_admin_role()
         self._load_sessions()
-        self._migrate_single_user()
-        self._drop_reserved_loaded_users()
-        self._migrate_legacy_admin_role()
 
     def _load(self):
-        try:
-            if os.path.exists(self.auth_path):
-                with open(self.auth_path, "r", encoding="utf-8") as f:
-                    self._config = json.load(f)
-                # Normalize all stored usernames to lowercase so they match
-                # the .strip().lower() applied at login/verify time. Fixes
-                # "Invalid credentials" when auth.json was written with
-                # mixed-case keys (e.g. via manual edit or a future migration).
-                if "users" in self._config:
-                    self._config["users"] = {
-                        k.strip().lower(): v
-                        for k, v in self._config["users"].items()
-                    }
-                logger.info("Auth config loaded")
-            else:
+        with self._config_lock:
+            try:
+                if os.path.exists(self.auth_path):
+                    self._enforce_private_mode(self.auth_path)
+                    with open(self.auth_path, "r", encoding="utf-8") as f:
+                        self._config = json.load(f)
+                    # Normalize all stored usernames to lowercase so they match
+                    # the .strip().lower() applied at login/verify time. Fixes
+                    # "Invalid credentials" when auth.json was written with
+                    # mixed-case keys (e.g. via manual edit or a future migration).
+                    if "users" in self._config:
+                        self._config["users"] = {
+                            k.strip().lower(): v
+                            for k, v in self._config["users"].items()
+                        }
+                    logger.info("Auth config loaded")
+                else:
+                    self._config = {}
+                    logger.info("No auth config found — first-run setup required")
+            except Exception as e:
+                logger.error(
+                    "Failed to load existing auth config %s: %s — locking auth "
+                    "store: first-run setup and all auth.json writes are refused "
+                    "until the file is restored from backup or removed manually.",
+                    self.auth_path, e,
+                )
                 self._config = {}
-                logger.info("No auth config found — first-run setup required")
-        except Exception as e:
-            logger.error(
-                "Failed to load existing auth config %s: %s — locking auth "
-                "store: first-run setup and all auth.json writes are refused "
-                "until the file is restored from backup or removed manually.",
-                self.auth_path, e,
-            )
-            self._config = {}
-            self.load_failed = True
+                self.load_failed = True
 
     def _load_sessions(self):
         """Load persisted session tokens from disk, pruning expired ones."""
-        try:
-            if os.path.exists(self._sessions_path):
-                with open(self._sessions_path, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                now = time.time()
-                self._sessions = {k: v for k, v in data.items() if v.get("expiry", 0) > now}
-                pruned = len(data) - len(self._sessions)
-                if pruned > 0:
-                    self._save_sessions()
-                logger.info(f"Loaded {len(self._sessions)} session(s) from disk")
-        except Exception as e:
-            logger.error(f"Failed to load sessions: {e}")
-            self._sessions = {}
+        # The read must use the same destination lock as prune/save. Otherwise
+        # a second manager can read an old snapshot, wait for a new login write,
+        # then replace that newer snapshot with its stale pruned copy.
+        with self._sessions_lock:
+            try:
+                loaded = {}
+                if os.path.exists(self._sessions_path):
+                    self._enforce_private_mode(self._sessions_path)
+                    with open(self._sessions_path, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                    now = time.time()
+                    loaded = {
+                        k: v for k, v in data.items() if v.get("expiry", 0) > now
+                    }
+                    self._sessions.clear()
+                    self._sessions.update(loaded)
+                    pruned = len(data) - len(loaded)
+                    if pruned > 0:
+                        self._save_sessions()
+                    logger.info(f"Loaded {len(self._sessions)} session(s) from disk")
+                else:
+                    self._sessions.clear()
+            except Exception as e:
+                logger.error(f"Failed to load sessions: {e}")
+                self._sessions.clear()
+
+    @staticmethod
+    def _enforce_private_mode(path: str) -> None:
+        """Relock a pre-existing credential file during startup."""
+        if os.name != "nt":
+            os.chmod(path, _PRIVATE_FILE_MODE)
 
     def _save_sessions(self):
-        """Persist session tokens to disk (atomic, lock-guarded)."""
-        try:
-            with self._sessions_lock:
-                snapshot = dict(self._sessions)
-            _atomic_write_json(self._sessions_path, snapshot)
-        except Exception as e:
-            logger.error(f"Failed to save sessions: {e}")
+        """Persist session tokens while holding the mutation lock."""
+        with self._sessions_lock:
+            try:
+                snapshot = copy.deepcopy(self._sessions)
+                _atomic_write_json(
+                    self._sessions_path,
+                    snapshot,
+                    mode=_PRIVATE_FILE_MODE,
+                )
+            except Exception as e:
+                logger.error(f"Failed to save sessions: {e}")
 
     def _migrate_single_user(self):
         """Migrate old single-user format to multi-user format."""
@@ -228,22 +300,30 @@ class AuthManager:
 
     def _migrate_legacy_admin_role(self):
         """Normalize setup.py's old role='admin' marker to is_admin=True."""
-        changed = False
-        for username, user in self.users.items():
-            if user.get("role") == "admin" and "is_admin" not in user:
-                user["is_admin"] = True
-                changed = True
-                logger.info(f"Migrated legacy admin role for '{username}'")
-        if changed:
-            self._save()
+        with self._config_lock:
+            changed = False
+            for username, user in self.users.items():
+                if user.get("role") == "admin" and "is_admin" not in user:
+                    user["is_admin"] = True
+                    changed = True
+                    logger.info(f"Migrated legacy admin role for '{username}'")
+            if changed:
+                self._save()
 
     def _save(self):
-        if self.load_failed:
-            raise RuntimeError(
-                "auth.json exists but failed to load; refusing to overwrite it. "
-                "Restore the file from backup or remove it, then restart."
+        with self._config_lock:
+            if self.load_failed:
+                raise RuntimeError(
+                    "auth.json exists but failed to load; refusing to overwrite it. "
+                    "Restore the file from backup or remove it, then restart."
+                )
+            snapshot = copy.deepcopy(self._config)
+            _atomic_write_json(
+                self.auth_path,
+                snapshot,
+                indent=2,
+                mode=_PRIVATE_FILE_MODE,
             )
-        _atomic_write_json(self.auth_path, self._config, indent=2)
 
     @property
     def users(self) -> Dict[str, Any]:
@@ -356,8 +436,8 @@ class AuthManager:
             for tok in to_drop:
                 self._sessions.pop(tok, None)
                 revoked += 1
-        if revoked:
-            self._save_sessions()
+            if revoked:
+                self._save_sessions()
         logger.info(f"Deleted user '{username}' (by {requesting_user}); revoked {revoked} active session(s)")
         return True
 
@@ -388,8 +468,8 @@ class AuthManager:
                 if sess_user == old_username:
                     sess["username"] = new_username
                     renamed_sessions += 1
-        if renamed_sessions:
-            self._save_sessions()
+            if renamed_sessions:
+                self._save_sessions()
         logger.info(
             "Renamed user '%s' -> '%s' (by %s); updated %d active session(s)",
             old_username, new_username, requesting_user, renamed_sessions,
@@ -630,7 +710,7 @@ class AuthManager:
                     "username": username,
                     "expiry": time.time() + TOKEN_TTL,
                 }
-        self._save_sessions()
+                self._save_sessions()
         return token
 
     def validate_token(self, token: Optional[str]) -> bool:
@@ -653,8 +733,9 @@ class AuthManager:
                 if session.get("username") not in self.users:
                     self._sessions.pop(token, None)
                     deleted_user = True
+            if expired or deleted_user:
+                self._save_sessions()
         if expired or deleted_user:
-            self._save_sessions()
             return False
         return True
 
@@ -679,14 +760,14 @@ class AuthManager:
                     deleted_user = True
                 else:
                     return _u
-        if expired or deleted_user:
-            self._save_sessions()
+            if expired or deleted_user:
+                self._save_sessions()
         return None
 
     def revoke_token(self, token: str):
         with self._sessions_lock:
             self._sessions.pop(token, None)
-        self._save_sessions()
+            self._save_sessions()
 
     def revoke_user_sessions(self, username: str, except_token: Optional[str] = None) -> int:
         """Revoke active browser sessions for a user, optionally preserving one."""

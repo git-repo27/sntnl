@@ -256,6 +256,7 @@ class ResearchHandler:
         extraction_timeout: int = None,
         extraction_concurrency: int = None,
         owner: str = "",
+        persist_result: bool = True,
     ) -> dict:
         """Start research as a background task. Returns task info dict.
 
@@ -304,6 +305,9 @@ class ResearchHandler:
             "category": category,
             # SECURITY: track ownership so all reads / saves can filter by user.
             "owner": owner or "",
+            # Nobody-mode research remains available to the live stream but
+            # must never create a report file on disk.
+            "persist_result": bool(persist_result),
         }
         self._active_tasks[session_id] = entry
 
@@ -319,6 +323,14 @@ class ResearchHandler:
             _completed = True
             if on_complete:
                 on_complete(*args, **kwargs)
+
+        def _maybe_save_result():
+            if persist_result:
+                self._save_result(session_id, entry)
+                return
+            researcher = entry.get("researcher")
+            if researcher and researcher.findings:
+                entry["sources"] = self._extract_sources(researcher.findings)
 
         async def _run():
             # Hard wall-clock timeout — saves partial results if an LLM call hangs
@@ -344,7 +356,7 @@ class ResearchHandler:
                 )
                 entry["result"] = result
                 entry["status"] = "done"
-                self._save_result(session_id, entry)
+                _maybe_save_result()
                 # Persist to DB via callback (ensures result survives even if SSE disconnected)
                 try:
                     sources = entry.get("sources", [])
@@ -364,7 +376,7 @@ class ResearchHandler:
                         researcher.get_stats(), hard_timeout,
                     )
                     entry["status"] = "done"
-                    self._save_result(session_id, entry)
+                    _maybe_save_result()
                     try:
                         sources = self._extract_sources(researcher.findings) if researcher.findings else []
                         findings = self._extract_raw_findings(researcher.findings) if researcher.findings else []
@@ -388,7 +400,7 @@ class ResearchHandler:
                         researcher.get_stats(), _elapsed,
                     )
                     entry["status"] = "done"
-                    self._save_result(session_id, entry)
+                    _maybe_save_result()
                     try:
                         sources = self._extract_sources(researcher.findings) if researcher.findings else []
                         findings = self._extract_raw_findings(researcher.findings) if researcher.findings else []
@@ -586,7 +598,9 @@ class ResearchHandler:
 
         Keeps the JSON on disk so visual reports can be generated later.
         """
-        self._active_tasks.pop(session_id, None)
+        entry = self._active_tasks.pop(session_id, None)
+        if entry is not None and not entry.get("persist_result", True):
+            return
         path = _research_json_path(session_id)
         if path is None:
             return

@@ -79,6 +79,8 @@ async function _runSynthForPane(modelToUse, synthPrompt, synthBody, spinner, his
   fd.append('name', 'Synthesis');
   fd.append('endpoint_url', modelToUse.endpoint || '');
   fd.append('model', modelToUse.model || '');
+  const incognitoChk = document.getElementById('incognito-toggle');
+  if (incognitoChk?.checked) fd.append('transient', 'true');
   if (modelToUse.endpointId) {
     fd.append('endpoint_id', modelToUse.endpointId);
     fd.append('skip_validation', 'true');
@@ -97,7 +99,11 @@ async function _runSynthForPane(modelToUse, synthPrompt, synthBody, spinner, his
     const streamRes = await fetch(`${state.API_BASE}/api/chat_stream`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ session: createData.id, message: synthPrompt }),
+      body: JSON.stringify({
+        session: createData.id,
+        message: synthPrompt,
+        incognito: !!incognitoChk?.checked,
+      }),
       signal: synthAc.signal,
     });
 

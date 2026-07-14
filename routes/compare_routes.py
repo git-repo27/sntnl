@@ -78,6 +78,7 @@ def setup_compare_routes(session_manager: SessionManager):
         endpoint_a_id: str = Form(""),
         endpoint_b_id: str = Form(""),
         is_blind: str = Form("true"),
+        transient: str = Form("false"),
     ):
         """Create two ephemeral sessions and a comparison record.
 
@@ -91,6 +92,7 @@ def setup_compare_routes(session_manager: SessionManager):
 
         # Blind mapping: randomly assign left/right
         blind = str(is_blind).lower() == "true"
+        transient_mode = str(transient).lower() == "true"
         if blind:
             mapping = {"left": "a", "right": "b"}
             if random.random() > 0.5:
@@ -191,6 +193,7 @@ def setup_compare_routes(session_manager: SessionManager):
                 model=model,
                 rag=False,
                 owner=user,
+                transient=transient_mode,
             )
             if headers:
                 s = session_manager.sessions.get(sid)

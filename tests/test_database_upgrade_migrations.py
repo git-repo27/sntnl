@@ -420,8 +420,8 @@ def test_importing_core_database_does_not_create_database_file(tmp_path):
     assert not data_path.exists()
 
 
-def test_app_startup_initializes_database_before_table_and_session_use(tmp_path):
-    """The real app startup coroutine must initialize before its first DB use.
+def test_app_startup_initializes_database_before_session_hydration(tmp_path):
+    """The real app startup coroutine must initialize before session hydration.
 
     Run this in an isolated interpreter because importing ``app`` constructs its
     process-wide managers and route graph. Chroma-backed managers are replaced
@@ -461,46 +461,21 @@ def test_app_startup_initializes_database_before_table_and_session_use(tmp_path)
         memory_vector.MemoryVectorStore = _OfflineVectorStore
 
         import app as app_module
-        import core.database as database
-
         events = []
 
         def _init_db():
             events.append("init_db")
 
-        class _Query:
-            def filter(self, *args, **kwargs):
-                return self
-
-            def all(self):
-                return []
-
-            def delete(self):
-                raise AssertionError("empty incognito query unexpectedly deleted rows")
-
-        class _DatabaseSession:
-            def query(self, *args, **kwargs):
-                return _Query()
-
-            def close(self):
-                pass
-
-        def _session_factory():
-            assert events == ["init_db"], events
-            events.append("table_use")
-            return _DatabaseSession()
-
         class _StopAfterHydration(Exception):
             pass
 
         def _load_sessions():
-            assert events == ["init_db", "table_use"], events
+            assert events == ["init_db"], events
             events.append("session_load")
             raise _StopAfterHydration
 
         app_module.init_db = _init_db
         app_module.webhook_manager.set_loop = lambda loop: None
-        database.SessionLocal = _session_factory
         app_module.session_manager.load_sessions = _load_sessions
 
         try:
@@ -510,7 +485,7 @@ def test_app_startup_initializes_database_before_table_and_session_use(tmp_path)
         else:
             raise AssertionError("startup did not reach deferred session hydration")
 
-        assert events == ["init_db", "table_use", "session_load"], events
+        assert events == ["init_db", "session_load"], events
         """
     )
     subprocess.run(

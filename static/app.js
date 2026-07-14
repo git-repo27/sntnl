@@ -2359,10 +2359,11 @@ function initializeEventListeners() {
   if (incognitoBtn) {
     incognitoBtn.addEventListener('mousedown', (e) => e.preventDefault());
     incognitoBtn.addEventListener('click', () => {
-      // Don't toggle mid-chat — incognito only changeable from welcome screen
+      // Nobody mode can only be enabled from the welcome screen. It may be
+      // disabled while leaving a transient chat for a durable sidebar chat.
       const ws = el('welcome-screen');
-      if (ws && ws.classList.contains('hidden')) return;
       const chk = el('incognito-toggle');
+      if (ws && ws.classList.contains('hidden') && !chk.checked) return;
       chk.checked = !chk.checked;
       incognitoBtn.classList.toggle('active', chk.checked);
       const tipEl = el('welcome-tip');

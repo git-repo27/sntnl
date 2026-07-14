@@ -74,6 +74,7 @@ class Session:
     owner: Optional[str] = None
     is_important: bool = False
     message_count: int = 0
+    transient: bool = False
 
     def __post_init__(self):
         if self.headers is None:
@@ -91,7 +92,7 @@ class Session:
     def _history(self, messages: List[ChatMessage]):
         self.history = messages
 
-    def add_message(self, message: ChatMessage):
+    def add_message(self, message: ChatMessage) -> bool:
         """
         Add a message to this session.
 
@@ -102,9 +103,15 @@ class Session:
         self.history.append(message)
         self.message_count = len(self.history)
 
-        # Delegate to session manager for persistence
+        # Delegate durable sessions to the manager for persistence. Transient
+        # chats intentionally keep the transcript in this process only; touch
+        # their activity lease without ever creating a chat_messages row.
         if _SESSION_MANAGER_INSTANCE:
-            _SESSION_MANAGER_INSTANCE._persist_message(self.id, message)
+            if self.transient:
+                _SESSION_MANAGER_INSTANCE._touch_session(self.id)
+                return True
+            return _SESSION_MANAGER_INSTANCE._persist_message(self.id, message)
+        return True
 
     def get_context_messages(self) -> List[Dict[str, Any]]:
         """Get messages in format for LLM API.

@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import os
+import stat
 from pathlib import Path
 
 
@@ -24,6 +25,8 @@ def test_create_default_admin_normalizes_env_username(tmp_path, monkeypatch):
     data = json.loads(auth_path.read_text(encoding="utf-8"))
     assert "adminuser" in data["users"]
     assert "AdminUser" not in data["users"]
+    if os.name != "nt":
+        assert stat.S_IMODE(auth_path.stat().st_mode) == 0o600
 
 
 def test_main_loads_admin_password_from_env_file(tmp_path, monkeypatch):

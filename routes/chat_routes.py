@@ -36,6 +36,8 @@ from routes.chat_helpers import (
     resolve_session_auth,
     build_chat_context,
     save_assistant_response,
+    message_persistence_error_event,
+    message_persistence_error_detail,
     run_post_response_tasks,
     clean_thinking_for_save,
     _enforce_chat_privileges,
@@ -48,6 +50,25 @@ logger = logging.getLogger(__name__)
 # Track active streams for partial-save safety net
 _active_streams: Dict[str, dict] = {}
 _IMAGE_MODEL_PREFIXES = ("gpt-image", "dall-e", "chatgpt-image")
+
+
+def _resolve_transient_mode(sess, requested_incognito: bool) -> bool:
+    """Resolve Nobody mode from the durable session flag.
+
+    Older test doubles do not expose ``transient`` and retain the legacy
+    request-field behavior. Real sessions always expose it after the schema
+    migration; for those, a client cannot label a durable session private
+    while its messages are actually being persisted.
+    """
+    transient = getattr(sess, "transient", None)
+    if transient is None:
+        return bool(requested_incognito)
+    if requested_incognito and not transient:
+        raise HTTPException(
+            409,
+            "Nobody mode requires a transient session. Start a new Nobody chat.",
+        )
+    return bool(transient)
 
 
 def _stream_set(session_id: str, **fields) -> None:
@@ -364,6 +385,7 @@ def setup_chat_routes(
             sess = session_manager.get_session(session)
         except KeyError:
             raise HTTPException(404, f"Session '{session}' not found")
+        incognito = _resolve_transient_mode(sess, False)
         owner = effective_user(request)
         if _clear_orphaned_session_endpoint(sess, owner=owner):
             raise HTTPException(400, "Selected model endpoint was removed. Pick another model in Settings.")
@@ -387,7 +409,7 @@ def setup_chat_routes(
 
         # Inline memory command
         memory_response = None
-        if not tool_policy.blocks("manage_memory"):
+        if not incognito and not tool_policy.blocks("manage_memory"):
             memory_response = await chat_handler.handle_memory_command(sess, message)
         if memory_response:
             return {"response": memory_response}
@@ -403,7 +425,13 @@ def setup_chat_routes(
             time_filter=time_filter,
             webhook_manager=webhook_manager,
             allow_tool_preprocessing=allow_tool_preprocessing,
+            incognito=incognito,
         )
+        user_persistence_error = message_persistence_error_detail(
+            getattr(ctx, "user_message", None), role="user"
+        )
+        if user_persistence_error:
+            raise HTTPException(status_code=500, detail=user_persistence_error)
 
         # Research injection
         research_blocked_by_policy = (
@@ -434,20 +462,27 @@ def setup_chat_routes(
             session_id=session,
         )
         _clean_reply, _clean_md = clean_thinking_for_save(reply, {"model": sess.model})
-        sess.add_message(ChatMessage("assistant", _clean_reply, metadata=_clean_md))
+        assistant_message = ChatMessage("assistant", _clean_reply, metadata=_clean_md)
+        sess.add_message(assistant_message)
+        assistant_persistence_error = message_persistence_error_detail(
+            assistant_message, role="assistant"
+        )
+        if assistant_persistence_error:
+            raise HTTPException(status_code=500, detail=assistant_persistence_error)
 
         from core.database import update_session_last_accessed
         update_session_last_accessed(session)
         session_manager.save_sessions()
 
         # Background tasks (memory, webhook, auto-name)
-        run_post_response_tasks(
-            sess, session_manager, session, message, reply, None,
-            ctx.uprefs, memory_manager, memory_vector, webhook_manager,
-            character_name=ctx.preset.character_name,
-            owner=ctx.user,
-            allow_background_extraction=not tool_policy.block_all_tool_calls,
-        )
+        if not incognito:
+            run_post_response_tasks(
+                sess, session_manager, session, message, reply, None,
+                ctx.uprefs, memory_manager, memory_vector, webhook_manager,
+                character_name=ctx.preset.character_name,
+                owner=ctx.user,
+                allow_background_extraction=not tool_policy.block_all_tool_calls,
+            )
 
         return {"response": reply}
 
@@ -486,7 +521,9 @@ def setup_chat_routes(
         use_rag = form_data.get("use_rag")
         search_context = form_data.get("search_context")  # pre-fetched web search results (compare mode)
         compare_mode = str(form_data.get("compare_mode", "")).lower() == "true"
-        incognito = str(form_data.get("incognito", "")).lower() == "true"
+        requested_incognito = str(
+            form_data.get("incognito", "") or (body or {}).get("incognito", "")
+        ).lower() == "true"
         # Plan mode is not part of the merge-ready UI. Ignore stale clients or
         # manual form posts that still send plan_mode=true.
         plan_mode = False
@@ -604,6 +641,10 @@ def setup_chat_routes(
             # but BEFORE loading. Prevents cross-user session hijack.
             _verify_session_owner(request, session)
             sess = session_manager.get_session(session)
+            # The database flag is authoritative. A stale/tampered client must
+            # neither persist a transient turn by omitting the legacy field nor
+            # advertise a durable session as private while writing its rows.
+            incognito = _resolve_transient_mode(sess, requested_incognito)
             owner = effective_user(request)
             if _clear_orphaned_session_endpoint(sess, owner=owner):
                 raise HTTPException(400, "Selected model endpoint was removed. Pick another model in Settings.")
@@ -922,6 +963,16 @@ def setup_chat_routes(
             # Register active stream for partial-save safety net
             _active_streams[session] = {"status": "streaming", "partial": "", "query": message, "is_research": effective_do_research, "mode": _effective_mode}
 
+            # The user entry was appended while building context. Persistence
+            # failures are live-only, so surface them explicitly before the
+            # model starts instead of letting the successful response imply
+            # the whole turn is durable.
+            user_persistence_event = message_persistence_error_event(
+                getattr(ctx, "user_message", None), role="user"
+            )
+            if user_persistence_event:
+                yield user_persistence_event
+
             # The client sent a workspace the server refused to bind (deleted
             # folder, file path, sensitive dir, filesystem root). Tell it up
             # front so the UI can clear the pill instead of displaying a
@@ -981,10 +1032,10 @@ def setup_chat_routes(
 
                 if not _skip_research:
                     # Phase 2: Start actual research
+                    _research_saved = {"message": None}
+
                     def _on_research_done(_sid, _result, _sources, _findings):
-                        """Persist research to DB when background task finishes."""
-                        if incognito:
-                            return
+                        """Add the report to live history and persist when durable."""
                         try:
                             _s = session_manager.get_session(_sid)
                             if not _s:
@@ -996,9 +1047,19 @@ def setup_chat_routes(
                             if _findings:
                                 _md["research_findings"] = _findings
                             _clean_res, _md = clean_thinking_for_save(_result, _md)
-                            _s.add_message(ChatMessage("assistant", _clean_res, metadata=_md))
-                            session_manager.save_sessions()
-                            logger.info(f"Research result persisted to DB for session {_sid}")
+                            _message = ChatMessage("assistant", _clean_res, metadata=_md)
+                            _s.add_message(_message)
+                            _research_saved["message"] = _message
+                            if message_persistence_error_event(_message, role="assistant"):
+                                logger.error(
+                                    "Research result is live-only after persistence failure for session %s",
+                                    _sid,
+                                )
+                            elif incognito:
+                                logger.info("Research result kept transient for session %s", _sid)
+                            else:
+                                session_manager.save_sessions()
+                                logger.info("Research result persisted to DB for session %s", _sid)
                         except Exception as _e:
                             logger.error(f"Failed to persist research to DB: {_e}")
 
@@ -1029,6 +1090,7 @@ def setup_chat_routes(
                         prior_urls=_prior_urls,
                         on_complete=_on_research_done,
                         owner=_user,
+                        persist_result=not incognito,
                     )
 
                     _heartbeat_counter = 0
@@ -1062,6 +1124,22 @@ def setup_chat_routes(
                     research_findings = research_handler.get_raw_findings(session)
                     if research_findings:
                         yield f"data: {json.dumps({'type': 'research_findings', 'data': research_findings})}\n\n"
+
+                    _research_message = _research_saved.get("message")
+                    _research_persistence_event = message_persistence_error_event(
+                        _research_message, role="assistant"
+                    )
+                    if _research_persistence_event:
+                        yield _research_persistence_event
+                    else:
+                        _research_meta = getattr(_research_message, "metadata", None)
+                        _research_id = (
+                            _research_meta.get("_db_id")
+                            if isinstance(_research_meta, dict)
+                            else None
+                        )
+                        if _research_id:
+                            yield f'data: {json.dumps({"type": "message_saved", "id": _research_id})}\n\n'
 
                     # Signal frontend to fetch and render the research result
                     yield f"data: {json.dumps({'type': 'research_done', 'data': {'session_id': session}})}\n\n"
@@ -1125,14 +1203,30 @@ def setup_chat_routes(
                 _desc = _img_result.get("results", _img_result.get("error", "Image generation complete"))
                 full_response = _desc
                 yield f'data: {json.dumps({"delta": _desc})}\n\n'
-                # Save to session history
+                # Keep every live transcript complete. Session.add_message
+                # persists durable chats and only touches the lease for a
+                # transient one.
+                _ev = {"round": 1, "tool": "generate_image", "command": _user_msg[:100], "output": _img_output, "exit_code": 0 if "error" not in _img_result else 1}
+                for _ek in ("image_url", "image_id", "image_prompt", "image_model", "image_size", "image_quality"):
+                    if _img_result.get(_ek):
+                        _ev[_ek] = _img_result[_ek]
+                _image_message = ChatMessage(
+                    "assistant",
+                    full_response,
+                    metadata={"tool_events": [_ev], "model": sess.model},
+                )
+                sess.add_message(_image_message)
                 if not incognito:
-                    _ev = {"round": 1, "tool": "generate_image", "command": _user_msg[:100], "output": _img_output, "exit_code": 0 if "error" not in _img_result else 1}
-                    for _ek in ("image_url", "image_id", "image_prompt", "image_model", "image_size", "image_quality"):
-                        if _img_result.get(_ek):
-                            _ev[_ek] = _img_result[_ek]
-                    sess.add_message(ChatMessage("assistant", full_response, metadata={"tool_events": [_ev], "model": sess.model}))
                     session_manager.save_sessions()
+                assistant_persistence_event = message_persistence_error_event(
+                    _image_message, role="assistant"
+                )
+                if assistant_persistence_event:
+                    yield assistant_persistence_event
+                else:
+                    _image_id = (_image_message.metadata or {}).get("_db_id")
+                    if _image_id:
+                        yield f'data: {json.dumps({"type": "message_saved", "id": _image_id})}\n\n'
                 yield f'data: {json.dumps({"type": "metrics", "data": {"total_time": 0}})}\n\n'
                 yield "data: [DONE]\n\n"
                 _active_streams.pop(session, None)
@@ -1229,7 +1323,7 @@ def setup_chat_routes(
                                 }
                                 yield f'data: {json.dumps({"type": "metrics", "data": last_metrics})}\n\n'
                             if full_response:
-                                _saved_id = save_assistant_response(
+                                _saved_message = save_assistant_response(
                                     sess, session_manager, session, full_response, last_metrics,
                                     character_name=ctx.preset.character_name,
                                     web_sources=web_sources,
@@ -1239,16 +1333,23 @@ def setup_chat_routes(
                                     do_research=effective_do_research,
                                     incognito=incognito,
                                 )
+                                _saved_id = (_saved_message.metadata or {}).get("_db_id")
                                 if _saved_id:
                                     yield f'data: {json.dumps({"type": "message_saved", "id": _saved_id})}\n\n'
-                                run_post_response_tasks(
-                                    sess, session_manager, session, message, full_response,
-                                    last_metrics, ctx.uprefs, memory_manager, memory_vector, webhook_manager,
-                                    incognito=incognito, compare_mode=compare_mode,
-                                    character_name=ctx.preset.character_name,
-                                    owner=_user,
-                                    allow_background_extraction=not tool_policy.block_all_tool_calls,
+                                assistant_persistence_event = message_persistence_error_event(
+                                    _saved_message, role="assistant"
                                 )
+                                if assistant_persistence_event:
+                                    yield assistant_persistence_event
+                                else:
+                                    run_post_response_tasks(
+                                        sess, session_manager, session, message, full_response,
+                                        last_metrics, ctx.uprefs, memory_manager, memory_vector, webhook_manager,
+                                        incognito=incognito, compare_mode=compare_mode,
+                                        character_name=ctx.preset.character_name,
+                                        owner=_user,
+                                        allow_background_extraction=not tool_policy.block_all_tool_calls,
+                                    )
                             _stream_set(session, status="done")
                             yield chunk
                 except (asyncio.CancelledError, GeneratorExit):
@@ -1377,7 +1478,7 @@ def setup_chat_routes(
                             _has_tool_events = bool((last_metrics or {}).get("tool_events"))
                             if full_response or _has_tool_events:
                                 _response_to_save = full_response or "Done."
-                                _saved_id = save_assistant_response(
+                                _saved_message = save_assistant_response(
                                     sess, session_manager, session, _response_to_save, last_metrics,
                                     character_name=ctx.preset.character_name,
                                     web_sources=web_sources,
@@ -1385,20 +1486,27 @@ def setup_chat_routes(
                                     used_memories=ctx.used_memories,
                                     incognito=incognito,
                                 )
+                                _saved_id = (_saved_message.metadata or {}).get("_db_id")
                                 if _saved_id:
                                     yield f'data: {json.dumps({"type": "message_saved", "id": _saved_id})}\n\n'
-                                run_post_response_tasks(
-                                    sess, session_manager, session, message, _response_to_save,
-                                    last_metrics, ctx.uprefs, memory_manager, memory_vector, webhook_manager,
-                                    incognito=incognito, compare_mode=compare_mode,
-                                    character_name=ctx.preset.character_name,
-                                                            agent_rounds=_agent_rounds,
-                                    agent_tool_calls=_agent_tool_calls,
-                                    skills_manager=skills_manager,
-                                    owner=_user,
-                                    extract_skills=user_requested_agent,
-                                    allow_background_extraction=not tool_policy.block_all_tool_calls,
+                                assistant_persistence_event = message_persistence_error_event(
+                                    _saved_message, role="assistant"
                                 )
+                                if assistant_persistence_event:
+                                    yield assistant_persistence_event
+                                else:
+                                    run_post_response_tasks(
+                                        sess, session_manager, session, message, _response_to_save,
+                                        last_metrics, ctx.uprefs, memory_manager, memory_vector, webhook_manager,
+                                        incognito=incognito, compare_mode=compare_mode,
+                                        character_name=ctx.preset.character_name,
+                                        agent_rounds=_agent_rounds,
+                                        agent_tool_calls=_agent_tool_calls,
+                                        skills_manager=skills_manager,
+                                        owner=_user,
+                                        extract_skills=user_requested_agent,
+                                        allow_background_extraction=not tool_policy.block_all_tool_calls,
+                                    )
                             _stream_set(session, status="done")
                             yield chunk
                 except (asyncio.CancelledError, GeneratorExit):
@@ -1621,32 +1729,93 @@ def setup_chat_routes(
                         from src.research_utils import strip_thinking
                         full_response = strip_thinking(full_response).strip() or full_response
                         if full_response:
+                            memory_message = None
                             for msg in reversed(sess.history):
                                 if (isinstance(msg, ChatMessage) and msg.role == 'assistant') or \
                                    (isinstance(msg, dict) and msg.get('role') == 'assistant'):
+                                    memory_message = msg
                                     if isinstance(msg, ChatMessage):
                                         msg.content = full_response
                                     else:
                                         msg['content'] = full_response
                                     break
-                            # Update in DB too
-                            db = SessionLocal()
-                            try:
-                                db_msg = (
-                                    db.query(DBChatMessage)
-                                    .filter(DBChatMessage.session_id == session_id, DBChatMessage.role == 'assistant')
-                                    .order_by(DBChatMessage.timestamp.desc())
-                                    .first()
-                                )
-                                if db_msg:
-                                    db_msg.content = full_response
-                                    db.commit()
-                            except Exception as e:
-                                logger.warning("Failed to update rewritten message in DB: %s", e)
-                                db.rollback()
-                            finally:
-                                db.close()
-                            session_manager.save_sessions()
+                            if memory_message is None:
+                                raise RuntimeError("Assistant message to rewrite no longer exists")
+
+                            if not getattr(sess, "transient", False):
+                                last_error = None
+                                persisted = False
+                                for attempt in range(1, 3):
+                                    db = None
+                                    try:
+                                        db = SessionLocal()
+                                        query = db.query(DBChatMessage).filter(
+                                            DBChatMessage.session_id == session_id,
+                                            DBChatMessage.role == 'assistant',
+                                        )
+                                        memory_meta = (
+                                            memory_message.metadata
+                                            if isinstance(memory_message, ChatMessage)
+                                            else memory_message.get("metadata", {})
+                                        ) or {}
+                                        db_id = memory_meta.get("_db_id")
+                                        if db_id:
+                                            query = query.filter(DBChatMessage.id == db_id)
+                                        db_msg = query.order_by(
+                                            DBChatMessage.timestamp.desc()
+                                        ).first()
+                                        if db_msg is None:
+                                            raise RuntimeError("Assistant message is missing from storage")
+                                        db_msg.content = full_response
+                                        db.commit()
+                                        persisted = True
+                                        memory_meta.pop("unsaved", None)
+                                        memory_meta.pop("persistence_error", None)
+                                        break
+                                    except Exception as e:
+                                        last_error = e
+                                        if db is not None:
+                                            try:
+                                                db.rollback()
+                                            except Exception:
+                                                logger.exception(
+                                                    "Rollback failed for rewritten message in session %s",
+                                                    session_id,
+                                                )
+                                        logger.warning(
+                                            "Rewritten-message persistence attempt %d/2 failed for session %s: %s",
+                                            attempt,
+                                            session_id,
+                                            e,
+                                        )
+                                    finally:
+                                        if db is not None:
+                                            try:
+                                                db.close()
+                                            except Exception:
+                                                logger.exception(
+                                                    "Failed to close rewritten-message transaction for session %s",
+                                                    session_id,
+                                                )
+
+                                if not persisted:
+                                    if isinstance(memory_message, ChatMessage):
+                                        if memory_message.metadata is None:
+                                            memory_message.metadata = {}
+                                        memory_meta = memory_message.metadata
+                                    else:
+                                        memory_meta = memory_message.setdefault("metadata", {})
+                                    memory_meta["unsaved"] = True
+                                    memory_meta["persistence_error"] = {
+                                        "type": type(last_error).__name__ if last_error else "PersistenceError",
+                                        "message": str(last_error)[:500] if last_error else "Unknown persistence error",
+                                        "attempts": 2,
+                                    }
+                                    yield message_persistence_error_event(
+                                        memory_message, role="assistant"
+                                    )
+                                else:
+                                    session_manager.save_sessions()
                         yield chunk
             except Exception as e:
                 logger.error("Rewrite stream error: %s", e)

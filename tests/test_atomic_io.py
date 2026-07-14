@@ -12,6 +12,10 @@ replace, and when ``os.replace`` itself fails.
 """
 import importlib.util
 import json
+import os
+import stat
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -82,6 +86,46 @@ def test_atomic_write_json_leaves_no_tmp_file(tmp_path):
     atomic_write_json(str(target), {"a": 1})
 
     assert _tmp_siblings(tmp_path, "data.json") == []
+
+
+def test_concurrent_writers_use_distinct_sibling_temp_files(tmp_path, monkeypatch):
+    """Same-process writers must never truncate or replace each other's tmp."""
+    target = tmp_path / "data.json"
+    real_replace = atomic_io.os.replace
+    replace_barrier = threading.Barrier(2)
+    sources = []
+    sources_lock = threading.Lock()
+
+    def synchronized_replace(src, dst):
+        with sources_lock:
+            sources.append(src)
+        replace_barrier.wait(timeout=5)
+        real_replace(src, dst)
+
+    monkeypatch.setattr(atomic_io.os, "replace", synchronized_replace)
+    payloads = ({"writer": 1}, {"writer": 2})
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(lambda payload: atomic_write_json(str(target), payload), payloads))
+
+    assert len(set(sources)) == 2
+    assert all(Path(src).parent == tmp_path for src in sources)
+    assert json.loads(target.read_text(encoding="utf-8")) in payloads
+    assert _tmp_siblings(tmp_path, "data.json") == []
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits only")
+def test_explicit_mode_is_exact_and_default_still_uses_umask(tmp_path):
+    secure = tmp_path / "secure.json"
+    ordinary = tmp_path / "ordinary.json"
+    previous_umask = os.umask(0o022)
+    try:
+        atomic_write_json(str(secure), {"secret": True}, mode=0o600)
+        atomic_write_json(str(ordinary), {"ordinary": True})
+    finally:
+        os.umask(previous_umask)
+
+    assert stat.S_IMODE(secure.stat().st_mode) == 0o600
+    assert stat.S_IMODE(ordinary.stat().st_mode) == 0o644
 
 
 # ---------------------------------------------------------------------------
