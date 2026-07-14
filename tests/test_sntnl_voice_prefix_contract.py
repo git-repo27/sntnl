@@ -71,8 +71,9 @@ def test_brain_search_exports_voice_hook_and_command_runner_uses_it_immediately(
 
     command_src = _src(_VOICE_COMMANDS_JS)
     assert "export async function runBrainVoiceSearch(capture)" in command_src
-    assert "runVoiceSearch(query);" in command_src
+    assert "if (await runVoiceSearch(query))" in command_src
     assert "return { ok: true, label: 'SEARCH BRAIN', ack: 'searching' };" in command_src
+    assert "return { ok: false, label: 'SEARCH FAILED', ack: 'search failed' };" in command_src
 
 
 def test_voice_js_uses_match_shape_and_renders_prefix_capture_before_async_result():
@@ -103,8 +104,9 @@ def test_voice_js_failure_result_from_prefix_runner_updates_strip_and_ack():
     assert "function handleCommandRunResult(commandResult, voiceCommand)" in src
     result_idx = src.index("function handleCommandRunResult(commandResult, voiceCommand)")
     result_block = src[result_idx:src.index("async function handleTranscriptionPayload")]
-    assert "if (!voiceCommand.capture) return;" in result_block
+    assert "if (!voiceCommand.capture) return;" not in result_block
     assert "if (result?.ok === false && result.label) {" in result_block
     assert "setStatus(result.label);" in result_block
     assert "options.onCommandResult({ label: result.label }, null);" in result_block
-    assert "if (result?.ack) options.speak(result.ack);" in result_block
+    assert "if (result?.ack)" in result_block
+    assert "options.speak(result.ack);" in result_block

@@ -65,10 +65,21 @@ function themeClassic() {
 const BRIEF_URL = '/api/sntnl/brief/run';
 const RESEARCH_URL = '/api/research/start';
 
-function runMarketBrief() {
+export async function runMarketBrief() {
   // Deterministic server-side brief → note in the Second Brain trail.
-  // Fire-and-forget: the trail refresh shows the result on its next poll.
-  fetch(BRIEF_URL, { method: 'POST', credentials: 'same-origin' }).catch(() => {});
+  try {
+    const response = await fetch(BRIEF_URL, {
+      method: 'POST',
+      credentials: 'same-origin'
+    });
+    if (response.ok) {
+      return { ok: true, label: 'MARKET BRIEF', ack: 'market brief started' };
+    }
+    if (response.status === 409) {
+      return { ok: false, label: 'BRIEF RUNNING', ack: 'brief already running' };
+    }
+  } catch (_) {}
+  return { ok: false, label: 'BRIEF FAILED', ack: 'brief failed' };
 }
 
 export async function runDeepResearch(topic) {
@@ -89,8 +100,10 @@ export async function runDeepResearch(topic) {
 
 export async function runBrainVoiceSearch(capture) {
   const query = String(capture || '').trim();
-  runVoiceSearch(query);
-  return { ok: true, label: 'SEARCH BRAIN', ack: 'searching' };
+  if (await runVoiceSearch(query)) {
+    return { ok: true, label: 'SEARCH BRAIN', ack: 'searching' };
+  }
+  return { ok: false, label: 'SEARCH FAILED', ack: 'search failed' };
 }
 
 // Hardcoded spoken reply — matched like any command, so it skips the

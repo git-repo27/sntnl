@@ -5,6 +5,8 @@ import io
 import wave
 import logging
 import hashlib
+import json
+import os
 import re
 import time
 import httpx
@@ -20,6 +22,14 @@ KOKORO_ONNX_MODEL_PATH = Path(DATA_DIR) / "models" / "tts" / "kokoro-v1.0.onnx"
 KOKORO_ONNX_VOICES_PATH = Path(DATA_DIR) / "models" / "tts" / "voices-v1.0.bin"
 ESPEAK_NG_DATA_PATH = "/usr/lib/x86_64-linux-gnu/espeak-ng-data"
 _SENTENCE_RE = re.compile(r"[^.!?]+(?:[.!?]+|$)")
+
+# Generated speech is a disposable acceleration cache, not permanent data.
+# Bound both its lifetime and cardinality so unattended use cannot grow the
+# cache directory forever.  File mtimes are refreshed on hits and therefore
+# double as a process-independent LRU ordering.
+TTS_CACHE_MAX_ENTRIES = 256
+TTS_CACHE_TTL_SECONDS = 7 * 24 * 60 * 60
+_TTS_CACHE_SUFFIXES = {".mp3", ".wav"}
 
 
 def _safe_speed(value, default: float = 1.0) -> float:
@@ -86,9 +96,17 @@ class TTSService:
       "endpoint:<id>"   — OpenAI-compatible /audio/speech via ModelEndpoint
     """
 
-    def __init__(self, cache_dir: str = TTS_CACHE_DIR):
+    def __init__(
+        self,
+        cache_dir: str = TTS_CACHE_DIR,
+        *,
+        cache_max_entries: int = TTS_CACHE_MAX_ENTRIES,
+        cache_ttl_seconds: float = TTS_CACHE_TTL_SECONDS,
+    ):
         self.cache_dir = Path(cache_dir)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
+        self.cache_max_entries = max(1, int(cache_max_entries))
+        self.cache_ttl_seconds = max(0.0, float(cache_ttl_seconds))
         self._kokoro = None  # lazy-init
         self._model_load_ms = None
         self._latency_runs = deque(maxlen=20)
@@ -106,16 +124,23 @@ class TTSService:
             "tts_speed": saved.get("tts_speed", "1"),
         }
 
+    @staticmethod
+    def _browser_mode(settings: dict) -> bool:
+        return settings.get("tts_enabled") is not False and settings["tts_provider"] == "browser"
+
     @property
-    def available(self) -> bool:
-        settings = self._load_settings()
+    def browser_mode(self) -> bool:
+        return self._browser_mode(self._load_settings())
+
+    def _server_available(self, settings: dict) -> bool:
+        """Return server readiness for one internally consistent settings snapshot."""
         if settings.get("tts_enabled") is False:
             return False
         provider = settings["tts_provider"]
         if provider == "disabled":
             return False
         if provider == "browser":
-            return True  # handled client-side
+            return False  # handled client-side; server synthesis cannot serve it
         if provider == "local":
             kokoro = self._get_kokoro()
             return kokoro is not None and kokoro.available
@@ -123,22 +148,84 @@ class TTSService:
             return True  # assume reachable; errors surface at synthesis time
         return False
 
+    @property
+    def server_available(self) -> bool:
+        return self._server_available(self._load_settings())
+
+    @property
+    def available(self) -> bool:
+        """Compatibility alias for server-side synthesis readiness."""
+        return self.server_available
+
     # ── Cache ──
 
     def _cache_key(self, text: str, provider: str, model: str, voice: str, speed: float = 1.0) -> str:
-        raw = f"{provider}|{model}|{voice}|{speed}|{text}"
+        # JSON array boundaries keep arbitrary provider/model/voice text from
+        # aliasing another profile (delimiter-joined fields are ambiguous).
+        raw = json.dumps(
+            [provider, model, voice, speed, text],
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
         return hashlib.sha256(raw.encode()).hexdigest()
 
+    def _cache_files(self) -> list[Path]:
+        return [
+            path for path in self.cache_dir.iterdir()
+            if path.is_file() and path.suffix.lower() in _TTS_CACHE_SUFFIXES
+        ]
+
+    def _evict_cache(self) -> int:
+        """Remove expired entries, then least-recently-used overflow entries."""
+        now = time.time()
+        live: list[tuple[int, Path]] = []
+        evicted = 0
+
+        for path in self._cache_files():
+            try:
+                stat = path.stat()
+                if self.cache_ttl_seconds and now - stat.st_mtime > self.cache_ttl_seconds:
+                    path.unlink()
+                    evicted += 1
+                    continue
+                live.append((stat.st_mtime_ns, path))
+            except FileNotFoundError:
+                continue
+
+        overflow = max(0, len(live) - self.cache_max_entries)
+        for _, path in sorted(live, key=lambda item: item[0])[:overflow]:
+            try:
+                path.unlink()
+                evicted += 1
+            except FileNotFoundError:
+                pass
+
+        if evicted:
+            logger.info("Evicted %d cached TTS file(s)", evicted)
+        return evicted
+
     def _get_cached(self, key: str) -> Optional[bytes]:
+        self._evict_cache()
         for ext in (".mp3", ".wav"):
             path = self.cache_dir / f"{key}{ext}"
-            if path.exists():
-                return path.read_bytes()
+            try:
+                data = path.read_bytes()
+                os.utime(path, None)
+                return data
+            except FileNotFoundError:
+                continue
         return None
 
     def _put_cache(self, key: str, data: bytes):
         ext = ".mp3" if (len(data) >= 3 and (data[:3] == b'ID3' or (data[0] == 0xff and (data[1] & 0xe0) == 0xe0))) else ".wav"
-        (self.cache_dir / f"{key}{ext}").write_bytes(data)
+        path = self.cache_dir / f"{key}{ext}"
+        other_path = self.cache_dir / f"{key}{'.wav' if ext == '.mp3' else '.mp3'}"
+        try:
+            other_path.unlink()
+        except FileNotFoundError:
+            pass
+        path.write_bytes(data)
+        self._evict_cache()
 
     def clear_cache(self):
         count = 0
@@ -277,18 +364,20 @@ class TTSService:
     def get_stats(self) -> Dict[str, Any]:
         settings = self._load_settings()
         provider = settings["tts_provider"]
-        tts_enabled = settings.get("tts_enabled", True)
 
-        cache_files = list(self.cache_dir.glob("*.wav")) + list(self.cache_dir.glob("*.mp3"))
+        cache_files = self._cache_files()
         cache_size = sum(f.stat().st_size for f in cache_files)
 
-        is_available = self.available and tts_enabled
+        browser_mode = self._browser_mode(settings)
+        server_available = self._server_available(settings)
         runs = len(self._latency_runs)
         last_latency_ms = self._latency_runs[-1]["ms"] if runs else None
         avg_latency_ms = round(sum(run["ms"] for run in self._latency_runs) / runs, 1) if runs else None
         stats = {
-            "available": is_available,
-            "ready": is_available,
+            "available": server_available,
+            "ready": server_available,
+            "server_available": server_available,
+            "browser_mode": browser_mode,
             "provider": provider,
             "model": settings["tts_model"],
             "voice": settings["tts_voice"],

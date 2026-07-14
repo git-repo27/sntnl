@@ -57,21 +57,35 @@ class STTService:
             "voice_input_device": saved.get("voice_input_device", ""),
         }
 
-    @property
-    def available(self) -> bool:
-        settings = self._load_settings()
+    def _server_available(self, settings: dict) -> bool:
+        """Return whether the configured provider can transcribe server-side."""
         if settings.get("stt_enabled") is False:
             return False
         provider = settings["stt_provider"]
-        if provider == "disabled":
+        if provider in ("disabled", "browser"):
             return False
-        if provider == "browser":
-            return True  # handled client-side
         if provider == "local":
             return self._get_whisper() is not None
         if provider.startswith("endpoint:"):
             return True  # assume reachable
         return False
+
+    @property
+    def server_available(self) -> bool:
+        return self._server_available(self._load_settings())
+
+    @property
+    def browser_mode(self) -> bool:
+        settings = self._load_settings()
+        return bool(
+            settings.get("stt_enabled", False)
+            and settings.get("stt_provider") == "browser"
+        )
+
+    @property
+    def available(self) -> bool:
+        """Compatibility alias for server-side transcription readiness."""
+        return self.server_available
 
     # ── Local Whisper ──
 
@@ -326,6 +340,8 @@ class STTService:
         settings = self._load_settings()
         provider = settings["stt_provider"]
         stt_enabled = settings.get("stt_enabled", False)
+        server_available = self._server_available(settings)
+        browser_mode = bool(stt_enabled and provider == "browser")
         # If toggle is off, report as disabled
         effective_provider = provider if stt_enabled else "disabled"
         runs = len(self._latency_runs)
@@ -336,7 +352,12 @@ class STTService:
             streaming = self._remote_ready()
 
         stats = {
-            "available": self.available and stt_enabled,
+            # ``available`` remains for older clients, but now means the same
+            # honest thing as ``server_available``. Browser Web Speech is a
+            # separate client-side capability and cannot satisfy API calls.
+            "available": server_available,
+            "server_available": server_available,
+            "browser_mode": browser_mode,
             "provider": effective_provider,
             "model": settings["stt_model"],
             "language": settings.get("stt_language", ""),

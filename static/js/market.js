@@ -647,15 +647,17 @@ export async function runBriefing() {
   try {
     await postBriefRun();
     await pollBriefingStatus();
+    return { ok: true };
   } catch (err) {
     if (err.status === 409) {
       setStatus(refs.marketBriefStatus, err.message || 'Briefing already running');
       await pollBriefingStatus();
-      return;
+      return { ok: false, reason: 'already-running' };
     }
     if (refs.marketBriefRun) refs.marketBriefRun.disabled = false;
     setStatus(refs.marketBriefStatus, err.message || 'Failed to start brief', 'error');
     showError(err.message || 'Failed to start brief');
+    return { ok: false, reason: 'failed' };
   }
 }
 

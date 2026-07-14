@@ -1,6 +1,10 @@
 // static/js/tts-ai.js
 // AI Text-to-Speech Module — supports server TTS and browser Web Speech API
 
+// Object URLs retain their Blob until revoked, so keep this cache deliberately
+// small and evict least-recently-used entries as new speech is synthesized.
+const MAX_TTS_CACHE_ENTRIES = 32;
+
 class AITTSManager {
     constructor() {
         this.currentAudio = null;
@@ -10,6 +14,8 @@ class AITTSManager {
         this.browserVoice = '';
         this.playbackSpeed = 1;
         this._provider = 'disabled';
+        this._model = '';
+        this._voice = '';
         this.autoPlay = false;
         this.cache = new Map(); // Client-side audio cache
 
@@ -29,6 +35,11 @@ class AITTSManager {
     }
 
     async checkAvailability() {
+        // Availability may be refreshed after settings change. Fail closed so
+        // a previously selected browser provider cannot keep speaking after
+        // TTS is disabled or switched to a server provider that is not ready.
+        this.useBrowserTTS = false;
+        this.browserVoice = '';
         try {
             // Check user setting first — if TTS is disabled in settings, don't show buttons
             try {
@@ -46,10 +57,12 @@ class AITTSManager {
             this.available = stats.available && stats.ready;
             this.playbackSpeed = stats.speed || 1;
             this._provider = stats.provider || 'disabled';
+            this._model = stats.model || '';
+            this._voice = stats.voice || '';
 
-            if (stats.provider === 'browser') {
+            if (stats.browser_mode === true) {
                 this.useBrowserTTS = true;
-                this.browserVoice = stats.voice || '';
+                this.browserVoice = this._voice;
                 this.available = 'speechSynthesis' in window;
                 if (!this.available) {
                     console.warn('TTS: browser mode selected but speechSynthesis not supported');
@@ -92,15 +105,45 @@ class AITTSManager {
         return text;
     }
 
-    getCacheKey(text) {
-        // Simple hash function for cache key
-        let hash = 0;
-        for (let i = 0; i < text.length; i++) {
-            const char = text.charCodeAt(i);
-            hash = ((hash << 5) - hash) + char;
-            hash = hash & hash;
+    async getCacheKey(text) {
+        const textBytes = new TextEncoder().encode(text);
+        const digestBuffer = await window.crypto.subtle.digest('SHA-256', textBytes);
+        const textDigest = Array.from(new Uint8Array(digestBuffer), (byte) =>
+            byte.toString(16).padStart(2, '0')
+        ).join('');
+        const profile = JSON.stringify({
+            provider: this._provider,
+            model: this._model,
+            voice: this._voice,
+            speed: this.playbackSpeed
+        });
+        return `${profile}|sha256:${textDigest}`;
+    }
+
+    _getCachedAudio(cacheKey) {
+        const audioUrl = this.cache.get(cacheKey);
+        if (!audioUrl) return null;
+
+        // Map iteration order gives us a compact LRU: a hit becomes newest.
+        this.cache.delete(cacheKey);
+        this.cache.set(cacheKey, audioUrl);
+        return audioUrl;
+    }
+
+    _cacheAudio(cacheKey, audioUrl) {
+        const replacedUrl = this.cache.get(cacheKey);
+        if (replacedUrl && replacedUrl !== audioUrl) {
+            URL.revokeObjectURL(replacedUrl);
         }
-        return hash.toString(36);
+        this.cache.delete(cacheKey);
+        this.cache.set(cacheKey, audioUrl);
+
+        while (this.cache.size > MAX_TTS_CACHE_ENTRIES) {
+            const oldestKey = this.cache.keys().next().value;
+            const evictedUrl = this.cache.get(oldestKey);
+            this.cache.delete(oldestKey);
+            if (evictedUrl) URL.revokeObjectURL(evictedUrl);
+        }
     }
 
     async synthesize(text, onProgress = null) {
@@ -119,12 +162,11 @@ class AITTSManager {
             return '__browser_tts__';
         }
 
-        const cacheKey = this.getCacheKey(plainText);
+        const cacheKey = await this.getCacheKey(plainText);
 
         // Check cache first
-        if (this.cache.has(cacheKey)) {
-            return this.cache.get(cacheKey);
-        }
+        const cachedAudio = this._getCachedAudio(cacheKey);
+        if (cachedAudio) return cachedAudio;
 
         try {
             if (onProgress) onProgress('synthesizing');
@@ -148,8 +190,8 @@ class AITTSManager {
             const audioBlob = await response.blob();
             const audioUrl = URL.createObjectURL(audioBlob);
 
-            // Cache the result
-            this.cache.set(cacheKey, audioUrl);
+            // Cache the result and release the Blob behind any LRU eviction.
+            this._cacheAudio(cacheKey, audioUrl);
 
             if (onProgress) onProgress('complete');
 
@@ -174,6 +216,7 @@ class AITTSManager {
     async play(text) {
         // Stop current audio if playing
         this.stop();
+        if (!this.available) return;
 
         const plainText = this.extractPlainText(text);
         if (!plainText) return;

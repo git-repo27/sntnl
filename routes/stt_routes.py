@@ -16,6 +16,10 @@ from routes.auth_routes import SESSION_COOKIE
 
 logger = logging.getLogger(__name__)
 
+BROWSER_STT_SERVER_MESSAGE = (
+    "Browser STT is client-side only; STT server endpoints are unavailable"
+)
+
 
 def _reject_cross_site(request: Request):
     if request.headers.get("sec-fetch-site") == "cross-site":
@@ -95,10 +99,18 @@ def setup_stt_routes(stt_service, vad_probe=None):
         """Transcribe uploaded audio file to text"""
         require_user_or_scope(request, "speech")
         try:
-            if not stt_service.available:
+            if getattr(stt_service, "browser_mode", False):
                 raise HTTPException(
                     status_code=503,
-                    detail={"message": "STT service not available or set to browser mode"}
+                    detail={"message": BROWSER_STT_SERVER_MESSAGE},
+                )
+            server_available = getattr(stt_service, "server_available", None)
+            if server_available is None:
+                server_available = getattr(stt_service, "available", False)
+            if not server_available:
+                raise HTTPException(
+                    status_code=503,
+                    detail={"message": "STT server transcription is not available"},
                 )
 
             audio_bytes = await read_upload_limited(file, STT_MAX_AUDIO_BYTES, "Audio file")
@@ -128,6 +140,11 @@ def setup_stt_routes(stt_service, vad_probe=None):
         """Probe a short uploaded audio chunk for local speech activity."""
         require_user_or_scope(request, "speech")
         try:
+            if getattr(stt_service, "browser_mode", False):
+                raise HTTPException(
+                    status_code=503,
+                    detail={"message": BROWSER_STT_SERVER_MESSAGE},
+                )
             probe = vad_probe
             if probe is None:
                 from services.stt.vad import get_vad_probe

@@ -34,10 +34,24 @@ def setup_tts_routes(tts_service):
         """Synthesize speech from text"""
         require_user_or_scope(http_request, "speech")
         try:
-            if not tts_service.available:
+            if getattr(tts_service, "browser_mode", False):
                 raise HTTPException(
                     status_code=503,
-                    detail={"message": "TTS service not available"}
+                    detail={
+                        "message": (
+                            "Browser TTS runs in a Web Speech-capable client; "
+                            "the server synthesis endpoint is unavailable"
+                        )
+                    },
+                )
+
+            server_available = getattr(tts_service, "server_available", None)
+            if server_available is None:
+                server_available = getattr(tts_service, "available", False)
+            if not server_available:
+                raise HTTPException(
+                    status_code=503,
+                    detail={"message": "Server TTS service not available"}
                 )
             
             if request.format == "base64":

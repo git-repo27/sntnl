@@ -653,19 +653,25 @@ export function createVoiceCore(userOptions = {}) {
   }
 
   function handleCommandRunResult(commandResult, voiceCommand) {
-    if (!voiceCommand.capture) return;
     Promise.resolve(commandResult)
       .then((result) => {
         if (result?.ok === false && result.label) {
           setStatus(result.label);
           options.onCommandResult({ label: result.label }, null);
         }
-        if (result?.ack) options.speak(result.ack);
+        if (result?.ack) {
+          options.speak(result.ack);
+        } else if (!voiceCommand.capture) {
+          // Some UI-only commands are asynchronous but have no structured
+          // result. Preserve their ordinary ack, after completion, while
+          // endpoint-backed commands supply an explicit success/failure ack.
+          options.speak(options.ackPhraseForCommand(voiceCommand.command));
+        }
       })
       .catch(() => {
-        setStatus('NO MODEL CONNECTED');
-        options.onCommandResult({ label: 'NO MODEL CONNECTED' }, null);
-        options.speak('no model connected');
+        setStatus('COMMAND FAILED');
+        options.onCommandResult({ label: 'COMMAND FAILED' }, null);
+        options.speak('command failed');
       });
   }
 
@@ -722,7 +728,11 @@ export function createVoiceCore(userOptions = {}) {
       setStatusWithLatency('COMMAND', latencyMs, payload.engine);
       options.onExecute();
       options.onCommandResult(voiceCommand.command, voiceCommand.capture);
-      if (voiceCommand.capture) {
+      const returnsResult = commandResult !== null && commandResult !== undefined;
+      if (voiceCommand.capture || returnsResult) {
+        // Endpoint-backed runners return a Promise<{ok, ack}>. Do not speak a
+        // success-style default acknowledgement until that result says the
+        // response succeeded; failures use the same structured ack pathway.
         handleCommandRunResult(commandResult, voiceCommand);
       } else {
         options.speak(options.ackPhraseForCommand(voiceCommand.command));
@@ -974,8 +984,11 @@ export function createVoiceCore(userOptions = {}) {
     try {
       const response = await fetch(STATS_URL, { credentials: 'same-origin' });
       const stats = response.ok ? await response.json() : {};
-      state.available = Boolean(stats.available);
-      state.streamingAvailable = Boolean(stats.streaming);
+      // This core posts audio to server-only endpoints. Browser Web Speech is
+      // implemented by other surfaces, so browser_mode must remain NOT READY
+      // here rather than being mistaken for server availability.
+      state.available = stats.server_available === true && stats.browser_mode !== true;
+      state.streamingAvailable = state.available && Boolean(stats.streaming);
       applyVoicePrefs({
         hotkey: stats.voice_hotkey,
         toggle: stats.voice_hotkey_toggle,
@@ -985,7 +998,7 @@ export function createVoiceCore(userOptions = {}) {
       state.available = false;
       state.streamingAvailable = false;
     }
-    setStatus(state.available ? 'READY' : 'OFFLINE');
+    setStatus(state.available ? 'READY' : 'NOT READY');
   }
 
   function destroy() {

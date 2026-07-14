@@ -36,7 +36,14 @@ function openMarketCommand() {
 
 async function runMarketBriefCommand() {
   openMarket();
-  await runBriefing();
+  const result = await runBriefing();
+  if (result?.ok) {
+    return { ok: true, label: 'MARKET BRIEF', ack: 'market brief started' };
+  }
+  if (result?.reason === 'already-running') {
+    return { ok: false, label: 'BRIEF RUNNING', ack: 'brief already running' };
+  }
+  return { ok: false, label: 'BRIEF FAILED', ack: 'brief failed' };
 }
 
 async function openCookbookCommand() {

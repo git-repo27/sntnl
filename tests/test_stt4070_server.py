@@ -1,5 +1,8 @@
+import asyncio
 import importlib.util
 import re
+import threading
+import time
 import uuid
 from pathlib import Path
 
@@ -37,6 +40,60 @@ class RecordingTranscriber(StubTranscriber):
     def transcribe(self, audio: bytes):
         self.calls.append(audio)
         return super().transcribe(audio)
+
+
+class SlowRecordingTranscriber(StubTranscriber):
+    def __init__(self, delay_s=0.3):
+        super().__init__()
+        self.delay_s = delay_s
+        self.calls = []
+        self._calls_changed = threading.Condition()
+
+    def transcribe(self, audio: bytes):
+        with self._calls_changed:
+            self.calls.append(audio)
+            self._calls_changed.notify_all()
+        time.sleep(self.delay_s)
+        return {
+            "text": f"heard-{len(audio)}",
+            "language": "en",
+            "duration_s": 4.0,
+            "inference_ms": self.delay_s * 1000,
+        }
+
+    def wait_for_call_count(self, count: int, timeout_s=1.0):
+        with self._calls_changed:
+            return self._calls_changed.wait_for(
+                lambda: len(self.calls) >= count,
+                timeout=timeout_s,
+            )
+
+
+class ConcurrentRecordingTranscriber(StubTranscriber):
+    def __init__(self, delay_s=0.05):
+        super().__init__()
+        self.delay_s = delay_s
+        self.calls = []
+        self.active = 0
+        self.max_active = 0
+        self._lock = threading.Lock()
+
+    def transcribe(self, audio: bytes):
+        with self._lock:
+            self.calls.append(audio)
+            self.active += 1
+            self.max_active = max(self.max_active, self.active)
+        try:
+            time.sleep(self.delay_s)
+            return {
+                "text": audio.decode(),
+                "language": "en",
+                "duration_s": 1.0,
+                "inference_ms": self.delay_s * 1000,
+            }
+        finally:
+            with self._lock:
+                self.active -= 1
 
 
 def _load_server(monkeypatch, token_path: Path, token: str = "test-token"):
@@ -157,11 +214,108 @@ def test_stream_sends_partial_after_threshold_and_final_on_end(monkeypatch, tmp_
 
         ws.send_text('{"type":"end"}')
         final = ws.receive_json()
+        while final["type"] == "partial":
+            # A partial that completed before the server received ``end`` is
+            # valid; the final still has priority over any queued partial job.
+            final = ws.receive_json()
 
     assert final["type"] == "final"
     assert final["text"] == "hello sentinel"
     assert "inference_ms" in final
     assert stub.calls[-1] == (b"a" * 10000) + (b"b" * 5000)
+
+
+def test_stream_coalesces_slow_partials_and_prioritizes_final(monkeypatch, tmp_path):
+    server = _load_server(monkeypatch, tmp_path / "token", token="secret")
+    server.STREAM_PARTIAL_BYTES = 100
+    stub = SlowRecordingTranscriber(delay_s=0.3)
+    client = _client_for(server, stub)
+
+    with client.websocket_connect("/stream") as ws:
+        ws.send_text('{"type":"auth","token":"secret"}')
+
+        # Hold the first pass in flight, then cross eight more thresholds. The
+        # worker must collapse all of those triggers into one latest snapshot.
+        ws.send_bytes(b"a" * 100)
+        assert stub.wait_for_call_count(1)
+        for _ in range(8):
+            ws.send_bytes(b"b" * 100)
+
+        assert ws.receive_json() == {"type": "partial", "text": "heard-100"}
+        assert stub.wait_for_call_count(2)
+        assert len(stub.calls[1]) == 900
+
+        # Cross another eight thresholds during that coalesced pass, then end.
+        # The queued partial is stale and must not run ahead of the final pass.
+        for _ in range(8):
+            ws.send_bytes(b"c" * 100)
+        end_sent = time.monotonic()
+        ws.send_text('{"type":"end"}')
+
+        final = ws.receive_json()
+        while final["type"] == "partial":
+            final = ws.receive_json()
+        final_elapsed_s = time.monotonic() - end_sent
+
+    assert final == {
+        "type": "final",
+        "text": "heard-1700",
+        "inference_ms": 300.0,
+    }
+    assert final_elapsed_s < 1.2
+    assert [len(audio) for audio in stub.calls] == [100, 900, 1700]
+
+
+def test_app_inference_coordinator_serializes_model_and_prioritizes_final(monkeypatch, tmp_path):
+    server = _load_server(monkeypatch, tmp_path / "token", token="secret")
+    stub = ConcurrentRecordingTranscriber()
+    app = server.create_app(transcriber=stub)
+
+    async def exercise_coordinator():
+        coordinator = app.state.inference
+        running = coordinator.submit(
+            b"running-partial",
+            priority=server.INFERENCE_PRIORITY_PARTIAL,
+        )
+        while not stub.calls:
+            # This heartbeat progresses while the synchronous fake is off-loop.
+            await asyncio.sleep(0.001)
+
+        queued_partial = coordinator.submit(
+            b"queued-partial",
+            priority=server.INFERENCE_PRIORITY_PARTIAL,
+        )
+        stale_partial = coordinator.submit(
+            b"stale-partial",
+            priority=server.INFERENCE_PRIORITY_PARTIAL,
+        )
+        stale_partial.cancel()
+        request = coordinator.submit(
+            b"buffered-request",
+            priority=server.INFERENCE_PRIORITY_REQUEST,
+        )
+        final = coordinator.submit(
+            b"final",
+            priority=server.INFERENCE_PRIORITY_FINAL,
+        )
+        return await asyncio.gather(running, queued_partial, request, final)
+
+    results = asyncio.run(exercise_coordinator())
+
+    assert [result["text"] for result in results] == [
+        "running-partial",
+        "queued-partial",
+        "buffered-request",
+        "final",
+    ]
+    assert stub.calls == [
+        b"running-partial",
+        b"final",
+        b"buffered-request",
+        b"queued-partial",
+    ]
+    assert b"stale-partial" not in stub.calls
+    assert stub.max_active == 1
 
 
 def test_server_source_pins_loopback_port_and_no_transcript_logging():

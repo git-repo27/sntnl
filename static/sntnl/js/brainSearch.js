@@ -52,12 +52,14 @@ async function runSearch(query) {
     const response = await fetch(`${SEARCH_URL}?q=${encodeURIComponent(query)}`, {
       credentials: 'same-origin'
     });
-    if (!response.ok || activeQuery !== query) return;
+    if (!response.ok || activeQuery !== query) return false;
     const payload = await response.json();
-    if (activeQuery !== query) return; // stale response — a newer query won
+    if (activeQuery !== query) return false; // stale response — a newer query won
     renderRows(Array.isArray(payload.results) ? payload.results : []);
+    return true;
   } catch (_) {
     /* network hiccup: keep whatever is on screen */
+    return false;
   }
 }
 

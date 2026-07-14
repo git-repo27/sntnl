@@ -236,7 +236,7 @@ def test_voice_js_tap_mode_has_distinct_status_and_unavailable_countdown_fallbac
 def test_voice_js_streaming_uses_same_origin_stt_websocket_literal():
     src = _src(_VOICE_CORE_JS)
     assert "new WebSocket('/api/stt/stream')" in src
-    assert "state.streamingAvailable = Boolean(stats.streaming);" in src
+    assert "state.streamingAvailable = state.available && Boolean(stats.streaming);" in src
     assert "state.streamSocket.send(event.data);" in src
     assert "new WebSocket(" not in _src(_VOICE_JS)
 

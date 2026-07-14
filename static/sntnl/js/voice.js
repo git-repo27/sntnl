@@ -75,7 +75,9 @@ async function ensureTtsAvailable() {
   try {
     const response = await fetch(TTS_STATS_URL, { credentials: 'same-origin' });
     const stats = response.ok ? await response.json() : {};
-    state.ttsAvailable = Boolean(stats.available);
+    // This HUD adapter only speaks through /api/tts/synthesize. Browser mode
+    // belongs to clients that implement Web Speech and is not server-ready.
+    state.ttsAvailable = stats.server_available === true;
   } catch (_) {
     state.ttsAvailable = false;
   }
