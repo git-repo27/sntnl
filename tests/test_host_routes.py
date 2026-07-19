@@ -164,9 +164,46 @@ def test_ports_shape_process_name_and_loopback_flag(monkeypatch):
 
     assert out["available"] is True
     assert out["ports"] == [
-        {"port": 7000, "address": "127.0.0.1", "pid": 123, "process": "python", "loopback": True},
-        {"port": 8100, "address": "0.0.0.0", "pid": 456, "process": "chromadb", "loopback": False},
+        {
+            "port": 7000,
+            "address": "127.0.0.1",
+            "pid": 123,
+            "process": "python",
+            "cmd": None,
+            "hint": None,
+            "loopback": True,
+        },
+        {
+            "port": 8100,
+            "address": "0.0.0.0",
+            "pid": 456,
+            "process": "chromadb",
+            "cmd": None,
+            "hint": "chromadb",
+            "loopback": False,
+        },
     ]
+
+
+def test_ports_without_visible_owner_carry_well_known_hint(monkeypatch):
+    conn_dns = SimpleNamespace(status="LISTEN", laddr=("127.0.0.53", 53), pid=None)
+
+    class _Psutil:
+        CONN_LISTEN = "LISTEN"
+
+        @staticmethod
+        def net_connections(kind):
+            return [conn_dns]
+
+    monkeypatch.setattr(host_routes, "psutil", _Psutil)
+    target = _route_endpoint("/api/host/ports", "GET")
+
+    out = asyncio.run(target(request=_fake_request()))
+
+    row = out["ports"][0]
+    assert row["pid"] is None
+    assert row["process"] is None
+    assert row["hint"] == "dns"
 
 
 def test_kill_process_rejects_non_int_pid(monkeypatch):
@@ -194,7 +231,7 @@ def test_kill_process_404s_when_pid_not_in_fresh_top_sample(monkeypatch):
     assert exc.value.status_code == 404
 
 
-@pytest.mark.parametrize("protected_pid", [1, 999])
+@pytest.mark.parametrize("protected_pid", [1, 999, 998])
 def test_kill_process_guards_pid_1_and_app_process(monkeypatch, protected_pid):
     killed = []
     monkeypatch.setattr(
@@ -206,7 +243,7 @@ def test_kill_process_guards_pid_1_and_app_process(monkeypatch, protected_pid):
     monkeypatch.setattr(
         host_routes,
         "os",
-        SimpleNamespace(getpid=lambda: 999, kill=lambda pid, sig: killed.append((pid, sig))),
+        SimpleNamespace(getpid=lambda: 999, getppid=lambda: 998, kill=lambda pid, sig: killed.append((pid, sig))),
         raising=False,
     )
     monkeypatch.setattr(host_routes, "signal", SimpleNamespace(SIGTERM=15), raising=False)
@@ -230,7 +267,7 @@ def test_kill_process_uses_current_top_sample_then_sigterm(monkeypatch):
     monkeypatch.setattr(
         host_routes,
         "os",
-        SimpleNamespace(getpid=lambda: 999, kill=lambda pid, sig: killed.append((pid, sig))),
+        SimpleNamespace(getpid=lambda: 999, getppid=lambda: 998, kill=lambda pid, sig: killed.append((pid, sig))),
         raising=False,
     )
     monkeypatch.setattr(host_routes, "signal", SimpleNamespace(SIGTERM=15), raising=False)
@@ -240,6 +277,205 @@ def test_kill_process_uses_current_top_sample_then_sigterm(monkeypatch):
 
     assert out == {"ok": True, "pid": 321}
     assert killed == [(321, 15)]
+
+
+def _port_row(port: int, pid: int | None, *, address: str = "127.0.0.1") -> dict:
+    return {
+        "port": port,
+        "address": address,
+        "pid": pid,
+        "process": "python" if pid else None,
+        "cmd": None,
+        "hint": None,
+        "loopback": True,
+    }
+
+
+@pytest.mark.parametrize("bad_port", ["abc", "0", "-1", "65536"])
+def test_close_port_rejects_invalid_port(monkeypatch, bad_port):
+    target = _route_endpoint("/api/host/ports/{port}/close", "POST")
+
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(target(port=bad_port, request=_fake_request()))
+
+    assert exc.value.status_code == 400
+
+
+def test_close_port_404s_when_port_not_in_fresh_listing(monkeypatch):
+    monkeypatch.setattr(host_routes, "_listening_ports", lambda: [_port_row(7322, 123)])
+    target = _route_endpoint("/api/host/ports/{port}/close", "POST")
+
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(target(port="9999", request=_fake_request()))
+
+    assert exc.value.status_code == 404
+
+
+def test_close_port_409s_when_owner_not_visible(monkeypatch):
+    killed = []
+    monkeypatch.setattr(host_routes, "_listening_ports", lambda: [_port_row(53, None)])
+    monkeypatch.setattr(
+        host_routes,
+        "os",
+        SimpleNamespace(getpid=lambda: 999, getppid=lambda: 998, kill=lambda pid, sig: killed.append((pid, sig))),
+        raising=False,
+    )
+    target = _route_endpoint("/api/host/ports/{port}/close", "POST")
+
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(target(port="53", request=_fake_request()))
+
+    assert exc.value.status_code == 409
+    assert killed == []
+
+
+def test_close_port_guards_protected_pids(monkeypatch):
+    killed = []
+    monkeypatch.setattr(host_routes, "_listening_ports", lambda: [_port_row(7000, 999)])
+    monkeypatch.setattr(
+        host_routes,
+        "os",
+        SimpleNamespace(getpid=lambda: 999, getppid=lambda: 998, kill=lambda pid, sig: killed.append((pid, sig))),
+        raising=False,
+    )
+    target = _route_endpoint("/api/host/ports/{port}/close", "POST")
+
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(target(port="7000", request=_fake_request()))
+
+    assert exc.value.status_code == 400
+    assert killed == []
+
+
+def test_close_port_sigterms_every_visible_owner_from_fresh_listing(monkeypatch):
+    killed = []
+    monkeypatch.setattr(
+        host_routes,
+        "_listening_ports",
+        lambda: [
+            _port_row(7322, 321),
+            _port_row(7322, 322, address="::1"),
+            _port_row(8100, 456),
+        ],
+    )
+    monkeypatch.setattr(
+        host_routes,
+        "os",
+        SimpleNamespace(getpid=lambda: 999, getppid=lambda: 998, kill=lambda pid, sig: killed.append((pid, sig))),
+        raising=False,
+    )
+    monkeypatch.setattr(host_routes, "signal", SimpleNamespace(SIGTERM=15), raising=False)
+    target = _route_endpoint("/api/host/ports/{port}/close", "POST")
+
+    out = asyncio.run(target(port="7322", request=_fake_request()))
+
+    assert out == {"ok": True, "port": 7322, "pids": [321, 322]}
+    assert killed == [(321, 15), (322, 15)]
+
+
+_SS_SAMPLE = """\
+LISTEN 0 4096 127.0.0.53%lo:53 0.0.0.0:* users:(("systemd-resolve",pid=743,fd=18))
+LISTEN 0 511 *:80 *:* users:(("nginx",pid=1200,fd=6),("nginx",pid=1201,fd=6))
+LISTEN 0 128 [::1]:631 [::]:* users:(("cupsd",pid=901,fd=7))
+LISTEN 0 128 0.0.0.0:22 0.0.0.0:*
+"""
+
+
+def test_parse_ss_owner_map_handles_scopes_wildcards_and_missing_owners():
+    owners = host_routes._parse_ss_owner_map(_SS_SAMPLE)
+
+    assert owners[("127.0.0.53", 53)] == {"process": "systemd-resolve", "pid": 743}
+    assert owners[("", 80)] == {"process": "nginx", "pid": 1200}
+    assert owners[("::1", 631)] == {"process": "cupsd", "pid": 901}
+    assert ("0.0.0.0", 22) not in owners  # no users:() field -> no owner claim
+
+
+def test_merge_port_owners_fills_only_unowned_rows_and_flags_them():
+    rows = [
+        _port_row(53, None, address="127.0.0.53"),
+        _port_row(80, None, address="0.0.0.0"),
+        _port_row(7000, 123),
+    ]
+    owners = host_routes._parse_ss_owner_map(_SS_SAMPLE)
+
+    merged = host_routes._merge_port_owners(rows, owners)
+
+    assert merged[0]["pid"] == 743
+    assert merged[0]["process"] == "systemd-resolve"
+    assert merged[0]["identified"] is True
+    assert merged[1]["pid"] == 1200  # wildcard listener matches concrete address
+    assert merged[2]["pid"] == 123
+    assert "identified" not in merged[2]
+
+
+@pytest.fixture()
+def _clear_identify_failures():
+    host_routes._IDENTIFY_FAILURES.clear()
+    yield
+    host_routes._IDENTIFY_FAILURES.clear()
+
+
+def test_identify_requires_password(_clear_identify_failures):
+    target = _route_endpoint("/api/host/ports/identify", "POST")
+
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(target(payload={}, request=_fake_request()))
+
+    assert exc.value.status_code == 400
+
+
+def test_identify_wrong_password_403s_and_counts_failure(monkeypatch, _clear_identify_failures):
+    async def _fail_scan(password):
+        return 1, ""
+
+    monkeypatch.setattr(host_routes, "_run_identify_scan", _fail_scan)
+    target = _route_endpoint("/api/host/ports/identify", "POST")
+
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(target(payload={"password": "nope"}, request=_fake_request()))
+
+    assert exc.value.status_code == 403
+    assert len(host_routes._IDENTIFY_FAILURES) == 1
+
+
+def test_identify_throttles_after_repeated_failures(monkeypatch, _clear_identify_failures):
+    async def _fail_scan(password):
+        return 1, ""
+
+    monkeypatch.setattr(host_routes, "_run_identify_scan", _fail_scan)
+    target = _route_endpoint("/api/host/ports/identify", "POST")
+
+    for _ in range(3):
+        with pytest.raises(HTTPException):
+            asyncio.run(target(payload={"password": "nope"}, request=_fake_request()))
+
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(target(payload={"password": "nope"}, request=_fake_request()))
+
+    assert exc.value.status_code == 429
+
+
+def test_identify_success_merges_owners_into_fresh_listing(monkeypatch, _clear_identify_failures):
+    async def _ok_scan(password):
+        assert password == "hunter2"
+        return 0, _SS_SAMPLE
+
+    monkeypatch.setattr(host_routes, "_run_identify_scan", _ok_scan)
+    monkeypatch.setattr(
+        host_routes,
+        "_listening_ports",
+        lambda: [_port_row(53, None, address="127.0.0.53"), _port_row(7322, 321)],
+    )
+    monkeypatch.setattr(host_routes, "psutil", object())
+    target = _route_endpoint("/api/host/ports/identify", "POST")
+
+    out = asyncio.run(target(payload={"password": "hunter2"}, request=_fake_request()))
+
+    assert out["elevated"] is True
+    assert out["ports"][0]["pid"] == 743
+    assert out["ports"][0]["identified"] is True
+    assert out["ports"][1]["pid"] == 321
+    assert not host_routes._IDENTIFY_FAILURES
 
 
 def test_4070_metrics_proxy_connection_refused_degrades_to_not_installed(monkeypatch):
@@ -278,6 +514,8 @@ def test_4070_metrics_proxy_connection_refused_degrades_to_not_installed(monkeyp
         ("/api/host/containers", "GET", {}),
         ("/api/host/containers/{name}/stop", "POST", {"name": "chromadb"}),
         ("/api/host/ports", "GET", {}),
+        ("/api/host/ports/identify", "POST", {"payload": {"password": "x"}}),
+        ("/api/host/ports/{port}/close", "POST", {"port": "7000"}),
         ("/api/host/processes/{pid}/kill", "POST", {"pid": "123"}),
         ("/api/host/4070/metrics", "GET", {}),
         ("/api/host/4070/kill", "POST", {"payload": {"pid": 123}}),

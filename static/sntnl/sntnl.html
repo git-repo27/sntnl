@@ -175,6 +175,8 @@
                 <select id="term-target" class="term-target" hidden aria-label="Terminal target">
                   <option value="">LOCAL</option>
                 </select>
+                <div id="term-tabs" class="term-tabs" role="tablist" aria-label="Terminal sessions" hidden></div>
+                <select id="term-palette" class="term-target term-palette" hidden aria-label="Terminal palette"></select>
                 <span id="term-socket-status" class="term-view-status">IDLE</span>
                 <button id="term-session-end" class="hud-mini-button term-session-end" type="button"
                         title="End the shell session (collapsing the dock only minimizes)">END</button>
@@ -259,7 +261,7 @@
         <section class="hud-section command-section" aria-labelledby="command-deck-title">
           <header class="section-header command-header">
             <h2 id="command-deck-title">COMMAND DECK</h2>
-            <p id="deck-status">IDLE · 0 ACTIVE · 0 QUEUED</p>
+            <p id="deck-status">IDLE · 0 ACT · 0 QUE</p>
           </header>
           <div id="deck-grid" class="deck-grid">
             <button class="intent-button" type="button" data-intent="am-report">&bull; AM REPORT</button>

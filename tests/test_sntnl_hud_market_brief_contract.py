@@ -118,8 +118,8 @@ def test_term_dock_is_resizable_with_persisted_height():
     assert "const DOCK_HEIGHT_KEY = 'sntnl-term-dock-height';" in src
     assert "dock.style.setProperty('--term-dock-height'" in src
     assert "window.localStorage.setItem(DOCK_HEIGHT_KEY" in src
-    # xterm refits and the market chart refetches at the new grid
-    assert "state.fit?.fit();" in src
+    # xterm refits (active tab) and the market chart refetches at the new grid
+    assert "activeSession()?.fit?.fit();" in src
     assert "if (state.view === 'market') loadMarketChart();" in src
     assert "function marketChartGrid()" in src
     assert "width=${grid.width}&height=${grid.height}" in src
@@ -138,6 +138,6 @@ def test_term_dock_collapse_minimizes_and_end_kills_session():
     toggle_idx = src.index("refs.toggle.addEventListener('click'")
     end_idx = src.index("refs.sessionEnd?.addEventListener('click'")
     toggle_block = src[toggle_idx:end_idx]
-    assert "closeSocket()" not in toggle_block
+    assert "closeSocket(" not in toggle_block
     end_block = src[end_idx:end_idx + 300]
-    assert "closeSocket();" in end_block
+    assert "closeSocket(session);" in end_block

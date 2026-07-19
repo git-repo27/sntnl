@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import ipaddress
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
+import time
+from collections import deque
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
@@ -211,6 +216,37 @@ def _process_name(pid: int | None) -> str | None:
         return None
 
 
+def _process_cmdline(pid: int | None) -> str | None:
+    if psutil is None or pid is None:
+        return None
+    try:
+        parts = psutil.Process(pid).cmdline()
+    except Exception:
+        return None
+    joined = " ".join(part for part in parts if part)[:160].strip()
+    return joined or None
+
+
+# Service hints for ports whose owner psutil cannot see (root/system daemons
+# are invisible to an unprivileged scan) — identification only, not proof.
+_WELL_KNOWN_PORTS: dict[int, str] = {
+    22: "ssh",
+    25: "smtp",
+    53: "dns",
+    80: "http",
+    111: "rpcbind",
+    443: "https",
+    631: "cups",
+    2222: "ssh-alt",
+    3306: "mysql",
+    5353: "mdns",
+    5432: "postgres",
+    6379: "redis",
+    8100: "chromadb",
+    11434: "ollama",
+}
+
+
 def _listening_ports() -> list[dict[str, Any]]:
     if psutil is None:
         return []
@@ -240,11 +276,111 @@ def _listening_ports() -> list[dict[str, Any]]:
                 "address": address,
                 "pid": pid,
                 "process": _process_name(pid),
+                "cmd": _process_cmdline(pid),
+                "hint": _WELL_KNOWN_PORTS.get(port),
                 "loopback": _is_loopback_address(address),
             }
         )
     rows.sort(key=lambda row: (row["port"], row["address"], row["pid"] or -1))
     return rows
+
+
+# ---- elevated owner identification (operator-chosen design: manual unlock,
+# password per scan, nothing stored) -----------------------------------------
+#
+# The password is read from the request, written once to sudo's stdin, and
+# discarded. sudo runs with -k (ignore cached credentials) and the timestamp
+# is explicitly killed afterwards, so no grant outlives the single scan. The
+# command is pinned read-only (`ss -tlnpH`) — never a shell. Failures are
+# throttled so this endpoint cannot be used to brute-force the password.
+
+_SS_OWNER_RE = re.compile(r'\("([^"]+)",pid=(\d+)')
+_IDENTIFY_FAILURES: deque[float] = deque(maxlen=8)
+_IDENTIFY_WINDOW_S = 60.0
+_IDENTIFY_MAX_FAILURES = 3
+
+
+def _identify_throttled() -> bool:
+    now = time.monotonic()
+    recent = [t for t in _IDENTIFY_FAILURES if now - t < _IDENTIFY_WINDOW_S]
+    return len(recent) >= _IDENTIFY_MAX_FAILURES
+
+
+def _parse_ss_owner_map(output: str) -> dict[tuple[str, int], dict[str, Any]]:
+    """Map (address, port) -> owning process from `ss -tlnpH` output."""
+    owners: dict[tuple[str, int], dict[str, Any]] = {}
+    for line in output.splitlines():
+        parts = line.split()
+        if len(parts) < 4:
+            continue
+        address, _, port_raw = parts[3].rpartition(":")
+        try:
+            port = int(port_raw)
+        except ValueError:
+            continue
+        address = address.strip("[]").split("%", 1)[0]
+        if address == "*":
+            address = ""
+        match = _SS_OWNER_RE.search(line)
+        if not match:
+            continue
+        owners[(address, port)] = {"process": match.group(1), "pid": int(match.group(2))}
+    return owners
+
+
+def _merge_port_owners(
+    rows: list[dict[str, Any]], owners: dict[tuple[str, int], dict[str, Any]]
+) -> list[dict[str, Any]]:
+    by_port: dict[int, list[tuple[str, dict[str, Any]]]] = {}
+    for (address, port), entry in owners.items():
+        by_port.setdefault(port, []).append((address, entry))
+    for row in rows:
+        if row.get("pid"):
+            continue
+        entry = owners.get((str(row.get("address") or ""), int(row.get("port") or 0)))
+        if entry is None:
+            candidates = by_port.get(int(row.get("port") or 0), [])
+            wildcards = [e for address, e in candidates if address == ""]
+            if len(candidates) == 1:
+                entry = candidates[0][1]
+            elif wildcards:
+                entry = wildcards[0]
+        if entry:
+            row["pid"] = entry["pid"]
+            row["process"] = entry["process"]
+            row["identified"] = True
+    return rows
+
+
+async def _run_identify_scan(password: str) -> tuple[int, str]:
+    sudo_bin = shutil.which("sudo")
+    ss_bin = shutil.which("ss")
+    if not sudo_bin or not ss_bin:
+        raise HTTPException(status_code=503, detail="sudo/ss unavailable on host")
+    proc = await asyncio.create_subprocess_exec(
+        sudo_bin, "-k", "-S", "-p", "", "--", ss_bin, "-tlnpH",
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        out, _err = await asyncio.wait_for(
+            proc.communicate((password + "\n").encode()), timeout=15
+        )
+    except asyncio.TimeoutError as exc:
+        with contextlib.suppress(ProcessLookupError):
+            proc.kill()
+        raise HTTPException(status_code=504, detail="Scan timed out") from exc
+    finally:
+        # Kill any credential timestamp so no grant outlives this scan.
+        with contextlib.suppress(Exception):
+            killer = await asyncio.create_subprocess_exec(
+                sudo_bin, "-K",
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            await killer.wait()
+    return proc.returncode or 0, out.decode("utf-8", errors="replace")
 
 
 def _current_top_cpu_processes() -> list[dict[str, Any]]:
@@ -264,8 +400,20 @@ def _parse_pid(raw: Any) -> int:
 
 
 def _guard_kill_pid(pid: int) -> None:
-    if pid == 1 or pid == os.getpid():
+    if pid == 1 or pid == os.getpid() or pid == os.getppid():
         raise HTTPException(status_code=400, detail="Refusing to kill protected process")
+
+
+def _parse_port(raw: Any) -> int:
+    if isinstance(raw, bool):
+        raise HTTPException(status_code=400, detail="Invalid port")
+    try:
+        port = int(raw)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Invalid port") from None
+    if not 1 <= port <= 65535:
+        raise HTTPException(status_code=400, detail="Invalid port")
+    return port
 
 
 def _pid_in_top_processes(pid: int, processes: Iterable[Mapping[str, Any]]) -> bool:
@@ -369,6 +517,48 @@ def setup_host_routes() -> APIRouter:
         if psutil is None:
             return {"available": False, "ports": []}
         return {"available": True, "ports": _listening_ports()}
+
+    @router.post("/api/host/ports/identify")
+    async def identify_host_ports(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+        require_admin(request)
+        password = str((payload or {}).get("password") or "")
+        if not password:
+            raise HTTPException(status_code=400, detail="Password required")
+        if _identify_throttled():
+            raise HTTPException(
+                status_code=429, detail="Too many failed attempts — wait a minute"
+            )
+        if psutil is None:
+            raise HTTPException(status_code=503, detail="Port scan unavailable")
+        returncode, output = await _run_identify_scan(password)
+        password = ""
+        if returncode != 0:
+            _IDENTIFY_FAILURES.append(time.monotonic())
+            # Never forward sudo's stderr — reveal nothing beyond the outcome.
+            raise HTTPException(status_code=403, detail="Authentication failed")
+        rows = _merge_port_owners(_listening_ports(), _parse_ss_owner_map(output))
+        return {"available": True, "elevated": True, "ports": rows}
+
+    @router.post("/api/host/ports/{port}/close")
+    async def close_host_port(port: str, request: Request) -> dict[str, Any]:
+        require_admin(request)
+        parsed_port = _parse_port(port)
+        if psutil is None:
+            raise HTTPException(status_code=503, detail="Port scan unavailable")
+        rows = [row for row in _listening_ports() if row["port"] == parsed_port]
+        if not rows:
+            raise HTTPException(status_code=404, detail="Port is not listening")
+        pids = sorted({row["pid"] for row in rows if row["pid"]})
+        if not pids:
+            raise HTTPException(
+                status_code=409,
+                detail="Owner not visible (system process) — close it from a root shell",
+            )
+        for owner_pid in pids:
+            _guard_kill_pid(owner_pid)
+        for owner_pid in pids:
+            _kill_process(owner_pid)
+        return {"ok": True, "port": parsed_port, "pids": pids}
 
     @router.post("/api/host/processes/{pid}/kill")
     async def kill_host_process(pid: str, request: Request) -> dict[str, Any]:

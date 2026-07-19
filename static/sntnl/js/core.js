@@ -282,7 +282,8 @@ void main() {
   // stays steady — waves are a volume effect, not a soma effect). High
   // contrast so pooling reads as water.
   alpha *= mix(0.40 + 1.00 * vWave, 1.0, vCore);
-  gl_FragColor = vec4(color * (0.8 + bright), clamp(alpha, 0.0, 1.0));
+  // Whole-avatar brightness +10% (operator pass).
+  gl_FragColor = vec4(color * (0.8 + bright) * 1.10, clamp(alpha, 0.0, 1.0));
 }
 `;
 
@@ -361,7 +362,8 @@ void main() {
   alpha += pulse * 0.5;
   color = mix(color, vec3(1.0), clamp(pulse, 0.0, 0.9));
 
-  gl_FragColor = vec4(color, clamp(alpha, 0.0, 0.85));
+  // Whole-avatar brightness +10% (operator pass).
+  gl_FragColor = vec4(color * 1.10, clamp(alpha, 0.0, 0.85));
 }
 `;
 

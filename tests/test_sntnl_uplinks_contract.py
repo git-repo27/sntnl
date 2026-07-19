@@ -72,7 +72,80 @@ def test_port_rows_badge_non_loopback_exposure():
     assert "if (!port.loopback) {" in src
     assert "badge.textContent = 'EXPOSED';" in src
     assert "row.classList.add('is-exposed');" in src
-    assert "meta.textContent = `:${portNumber} ${DOT} ${processName}`;" in src
+    assert "title.textContent = `:${portNumber}`;" in src
+
+
+def test_port_rows_name_system_owners_and_close_only_visible_pids():
+    src = _src(_WIRE_JS)
+
+    # Root/system-owned sockets are labelled honestly (with a service hint
+    # when known) and get NO close button — the app cannot kill them.
+    assert "status.textContent = hint ? `SYSTEM ${DOT} ${hint}` : 'SYSTEM';" in src
+    # Hover reveals the untruncated row (+ command line when known).
+    assert "const fullLabel = `:${portNumber} ${DOT} ${status.textContent}`;" in src
+    assert "row.title = port?.cmd ? `${fullLabel}\\n${String(port.cmd)}` : fullLabel;" in src
+    # A port appearing after an identify scan is flagged as new.
+    assert "? `NEW PORTS ${DOT} UNLOCK TO IDENTIFY`" in src
+    # Close is offered only when the owning pid is visible, behind the same
+    # two-tap CONFIRM arm the container stop uses, cleared on collapse.
+    assert "if (pid) {" in src
+    assert "fetch(`/api/host/ports/${encodeURIComponent(portNumber)}/close`, {" in src
+    assert "status.textContent = 'CLOSING\\u2026';" in src
+    assert "window.setTimeout(() => disarmPortClose(row, button, key), 3000);" in src
+    assert "function clearPortArms()" in src
+    assert "clearPortArms();" in src
+
+
+def test_port_rows_expand_to_detail_block_on_click():
+    src = _src(_WIRE_JS)
+
+    assert "function renderPortDetail(port, pid, hint)" in src
+    assert "main.className = 'uplink-host-main uplink-port-toggle';" in src
+    assert "main.setAttribute('aria-expanded', opening ? 'true' : 'false');" in src
+    # Expansion state survives the 20s poll re-render via the panel key set.
+    assert "uplinkPanels.ports.open.add(detailKey);" in src
+    assert "uplinkPanels.ports.open.delete(detailKey);" in src
+
+    css = _src(_CSS)
+    assert ".uplink-port-detail" in css
+    assert ".uplink-port-toggle" in css
+    assert ".uplink-detail-value.is-danger" in css
+
+
+def test_uplink_host_rows_reserve_columns_for_badge_and_button():
+    css = _src(_CSS)
+    row_rule = css[css.index(".uplink-host-row {") :]
+    row_rule = row_rule[: row_rule.index("}") + 1]
+
+    assert "grid-template-columns: minmax(0, 1fr) auto auto;" in row_rule
+
+
+def test_ports_unlock_flow_never_stores_the_password():
+    src = _src(_WIRE_JS)
+
+    # Password is read once from the field, the field is cleared immediately,
+    # and the value goes only into the one identify POST — no storage seams.
+    assert "const password = input.value;" in src
+    assert "input.value = '';" in src
+    assert "fetch('/api/host/ports/identify', {" in src
+    assert "body: JSON.stringify({ password })" in src
+    assert "input.type = 'password';" in src
+    assert "input.autocomplete = 'off';" in src
+    assert "localStorage" not in src.split("function identifyPorts")[1].split("function renderPortsUnlockRow")[0]
+    # Identified system owners are display-only — no close button.
+    assert "if (pid && !port.identified) {" in src
+    assert "statusEl.textContent = 'WRONG PASSWORD';" in src
+    assert "statusEl.textContent = 'TOO MANY TRIES · WAIT A MINUTE';" in src
+
+
+def test_uplink_subsection_bodies_scroll_in_place():
+    css = _src(_CSS)
+    body_rule = css[css.index("/* Containers/ports lists scroll in place") :]
+    body_rule = body_rule[: body_rule.index("}") + 1]
+
+    assert "max-height" in body_rule
+    assert "overflow-y: auto" in body_rule
+    assert "scrollbar-width: thin" in body_rule
 
 
 def test_uplinks_styles_cover_danger_states_and_badges():

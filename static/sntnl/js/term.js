@@ -10,6 +10,80 @@ const MARKET_WATCHLIST_URL = '/api/market/watchlist';
 const MARKET_CHART_BASE_URL = '/api/market/chart';
 const MARKET_REFRESH_MS = 45000;
 const DEFAULT_MARKET_SYMBOL = 'SPY';
+// Matches the server's DEFAULT_MAX_SESSIONS (services/terminal): the PTY
+// manager refuses a 5th concurrent session, so the UI stops at 4 tabs.
+const MAX_TABS = 4;
+const PALETTE_KEY = 'sntnl-term-palette';
+
+// GNOME Terminal's built-in schemes (the set Ubuntu's native terminal
+// offers), plus the SNTNL house theme. Colors: the 8 normal + 8 bright
+// ANSI slots in standard order.
+const PALETTES = {
+  sntnl: { label: 'SNTNL', colors: null },
+  ubuntu: {
+    label: 'UBUNTU',
+    background: '#300a24',
+    foreground: '#ffffff',
+    colors: [
+      '#2e3436', '#cc0000', '#4e9a06', '#c4a000', '#3465a4', '#75507b', '#06989a', '#d3d7cf',
+      '#555753', '#ef2929', '#8ae234', '#fce94f', '#729fcf', '#ad7fa8', '#34e2e2', '#eeeeec'
+    ]
+  },
+  gnome: {
+    label: 'GNOME',
+    background: '#171421',
+    foreground: '#d0cfcc',
+    colors: [
+      '#171421', '#c01c28', '#26a269', '#a2734c', '#12488b', '#a347ba', '#2aa1b3', '#d0cfcc',
+      '#5e5c64', '#f66151', '#33da7a', '#e9ad0c', '#2a7bde', '#c061cb', '#33c7de', '#ffffff'
+    ]
+  },
+  tango: {
+    label: 'TANGO',
+    background: '#2e3436',
+    foreground: '#d3d7cf',
+    colors: [
+      '#2e3436', '#cc0000', '#4e9a06', '#c4a000', '#3465a4', '#75507b', '#06989a', '#d3d7cf',
+      '#555753', '#ef2929', '#8ae234', '#fce94f', '#729fcf', '#ad7fa8', '#34e2e2', '#eeeeec'
+    ]
+  },
+  linux: {
+    label: 'LINUX',
+    background: '#000000',
+    foreground: '#aaaaaa',
+    colors: [
+      '#000000', '#aa0000', '#00aa00', '#aa5500', '#0000aa', '#aa00aa', '#00aaaa', '#aaaaaa',
+      '#555555', '#ff5555', '#55ff55', '#ffff55', '#5555ff', '#ff55ff', '#55ffff', '#ffffff'
+    ]
+  },
+  xterm: {
+    label: 'XTERM',
+    background: '#000000',
+    foreground: '#e5e5e5',
+    colors: [
+      '#000000', '#cd0000', '#00cd00', '#cdcd00', '#0000ee', '#cd00cd', '#00cdcd', '#e5e5e5',
+      '#7f7f7f', '#ff0000', '#00ff00', '#ffff00', '#5c5cff', '#ff00ff', '#00ffff', '#ffffff'
+    ]
+  },
+  'solarized-dark': {
+    label: 'SOLARIZED DARK',
+    background: '#002b36',
+    foreground: '#839496',
+    colors: [
+      '#073642', '#dc322f', '#859900', '#b58900', '#268bd2', '#d33682', '#2aa198', '#eee8d5',
+      '#002b36', '#cb4b16', '#586e75', '#657b83', '#839496', '#6c71c4', '#93a1a1', '#fdf6e3'
+    ]
+  },
+  'solarized-light': {
+    label: 'SOLARIZED LIGHT',
+    background: '#fdf6e3',
+    foreground: '#657b83',
+    colors: [
+      '#073642', '#dc322f', '#859900', '#b58900', '#268bd2', '#d33682', '#2aa198', '#eee8d5',
+      '#002b36', '#cb4b16', '#586e75', '#657b83', '#839496', '#6c71c4', '#93a1a1', '#fdf6e3'
+    ]
+  }
+};
 
 const refs = {
   dock: document.getElementById('term-dock'),
@@ -25,20 +99,19 @@ const refs = {
   readoutButton: document.getElementById('term-view-readout'),
   terminalButton: document.getElementById('term-view-terminal'),
   marketButton: document.getElementById('term-view-market'),
-  targetSelect: document.getElementById('term-target')
+  targetSelect: document.getElementById('term-target'),
+  tabs: document.getElementById('term-tabs'),
+  palette: document.getElementById('term-palette')
 };
 
 const state = {
-  terminal: null,
-  fit: null,
-  socket: null,
+  sessions: [],
+  activeSessionId: 0,
+  sessionSeq: 0,
   resizeObserver: null,
-  reconnectTimer: 0,
-  reconnectDelayMs: INITIAL_RECONNECT_MS,
-  reconnectAllowed: false,
   view: 'readout',
   fitFrame: 0,
-  target: '',
+  palette: 'sntnl',
   marketSymbol: DEFAULT_MARKET_SYMBOL,
   marketWatchlist: [],
   marketRefreshTimer: 0,
@@ -81,21 +154,64 @@ function terminalTheme() {
   };
 }
 
-function setStatus(label, className = '') {
+function paletteTheme(id) {
+  const palette = PALETTES[id] || PALETTES.sntnl;
+  if (!palette.colors) {
+    return terminalTheme();
+  }
+  const [black, red, green, yellow, blue, magenta, cyan, white,
+    brightBlack, brightRed, brightGreen, brightYellow,
+    brightBlue, brightMagenta, brightCyan, brightWhite] = palette.colors;
+  return {
+    background: palette.background,
+    foreground: palette.foreground,
+    cursor: palette.foreground,
+    cursorAccent: palette.background,
+    selectionBackground: 'rgba(128, 128, 128, 0.35)',
+    black, red, green, yellow, blue, magenta, cyan, white,
+    brightBlack, brightRed, brightGreen, brightYellow,
+    brightBlue, brightMagenta, brightCyan, brightWhite
+  };
+}
+
+function activeSession() {
+  return state.sessions.find((session) => session.id === state.activeSessionId) || null;
+}
+
+function setStatus(session, label, className = '') {
+  if (session) {
+    session.status = { label, className };
+    if (session.id !== state.activeSessionId) return;
+  }
   if (!refs.status) return;
   refs.status.classList.remove('is-connected', 'is-retry', 'is-disconnected', 'is-error');
   if (className) refs.status.classList.add(className);
   refs.status.textContent = label;
 }
 
+function renderActiveStatus() {
+  const session = activeSession();
+  if (session) {
+    setStatus(null, session.status.label, session.status.className);
+  } else {
+    setStatus(null, 'IDLE');
+  }
+}
+
 function isDockOpen() {
   return Boolean(refs.dock?.classList.contains('is-open'));
 }
 
-function websocketUrl() {
+function websocketUrl(target) {
   const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const base = `${scheme}//${window.location.host}/api/sntnl/term`;
-  return state.target ? `${base}?target=${encodeURIComponent(state.target)}` : base;
+  return target ? `${base}?target=${encodeURIComponent(target)}` : base;
+}
+
+function targetLabelFor(targetId) {
+  if (!targetId || !refs.targetSelect) return 'LOCAL';
+  const option = [...refs.targetSelect.options].find((entry) => entry.value === targetId);
+  return (option?.textContent || 'SSH').toUpperCase();
 }
 
 // SSH targets (sub-project E): operator-configured names only; the select
@@ -120,18 +236,23 @@ async function initTargets() {
   }
   refs.targetSelect.hidden = false;
   refs.targetSelect.addEventListener('change', () => {
-    state.target = refs.targetSelect.value;
-    const label = refs.targetSelect.selectedOptions[0]?.textContent || 'LOCAL';
-    writeSystemLine(`[switching to ${label}]`);
-    state.reconnectDelayMs = INITIAL_RECONNECT_MS;
-    if (state.socket) {
-      const previous = state.socket;
-      state.socket = null;
+    // Retarget the ACTIVE tab; new tabs adopt whatever is selected here.
+    const session = activeSession();
+    if (!session) return;
+    session.target = refs.targetSelect.value;
+    const label = targetLabelFor(session.target);
+    session.label = label;
+    writeSystemLine(session, `[switching to ${label}]`);
+    session.reconnectDelayMs = INITIAL_RECONNECT_MS;
+    if (session.socket) {
+      const previous = session.socket;
+      session.socket = null;
       try { previous.close(); } catch (_) { /* already closing */ }
     }
     if (isDockOpen() && state.view === 'terminal') {
-      connectSocket();
+      connectSocket(session);
     }
+    renderTabs();
   });
 }
 
@@ -141,6 +262,8 @@ function setView(view) {
   if (refs.readout) refs.readout.hidden = state.view !== 'readout';
   if (refs.mount) refs.mount.hidden = state.view !== 'terminal';
   if (refs.marketPane) refs.marketPane.hidden = state.view !== 'market';
+  if (refs.tabs) refs.tabs.hidden = state.view !== 'terminal';
+  if (refs.palette) refs.palette.hidden = state.view !== 'terminal';
 
   refs.readoutButton?.classList.toggle('is-active', state.view === 'readout');
   refs.terminalButton?.classList.toggle('is-active', state.view === 'terminal');
@@ -151,10 +274,16 @@ function setView(view) {
 
   if (state.view === 'terminal') {
     stopMarketRefresh();
-    ensureTerminal();
-    connectSocket();
+    let session = activeSession() || state.sessions[0] || createSession();
+    if (session) {
+      if (state.activeSessionId !== session.id) {
+        activateSession(session.id);
+      }
+      connectSocket(session);
+    }
+    renderTabs();
     requestFit();
-    window.requestAnimationFrame(() => state.terminal?.focus());
+    window.requestAnimationFrame(() => activeSession()?.terminal?.focus());
   } else if (state.view === 'market') {
     loadMarketPane();
   } else {
@@ -163,42 +292,151 @@ function setView(view) {
 }
 
 function applyTheme() {
-  if (state.terminal) {
-    state.terminal.options.theme = terminalTheme();
+  // The data attribute scopes the transparent-viewport CSS to the SNTNL
+  // palette; GNOME-terminal palettes paint their real backgrounds.
+  if (refs.mount) {
+    refs.mount.dataset.palette = state.palette;
+  }
+  for (const session of state.sessions) {
+    if (session.terminal) {
+      session.terminal.options.theme = paletteTheme(state.palette);
+    }
   }
 }
 
-function ensureTerminal() {
-  if (state.terminal || !refs.mount) return;
+function createSession() {
+  if (!refs.mount || state.sessions.length >= MAX_TABS) return null;
+  const id = ++state.sessionSeq;
+  const mount = document.createElement('div');
+  mount.className = 'term-session-mount';
+  refs.mount.appendChild(mount);
+  const target = refs.targetSelect?.value || '';
+  const session = {
+    id,
+    mount,
+    target,
+    label: targetLabelFor(target),
+    terminal: null,
+    fit: null,
+    socket: null,
+    reconnectTimer: 0,
+    reconnectDelayMs: INITIAL_RECONNECT_MS,
+    reconnectAllowed: false,
+    status: { label: 'IDLE', className: '' }
+  };
 
-  state.terminal = new Terminal({
+  session.terminal = new Terminal({
     allowProposedApi: false,
     allowTransparency: true,
     convertEol: false,
     cursorBlink: true,
     fontFamily: cssVar('--font-mono', '"SNTNL Fira Code", monospace'),
-    fontSize: 12,
+    fontSize: 16,
     lineHeight: 1.12,
     scrollback: 4000,
-    theme: terminalTheme()
+    theme: paletteTheme(state.palette)
   });
-  state.fit = new FitAddon();
-  state.terminal.loadAddon(state.fit);
-  state.terminal.open(refs.mount);
-  state.terminal.onData((data) => {
-    sendFrame({ type: 'input', data });
+  session.fit = new FitAddon();
+  session.terminal.loadAddon(session.fit);
+  session.terminal.open(mount);
+  session.terminal.onData((data) => {
+    sendFrame(session, { type: 'input', data });
   });
-  state.terminal.onResize(({ cols, rows }) => {
-    sendFrame({ type: 'resize', rows, cols });
+  session.terminal.onResize(({ cols, rows }) => {
+    sendFrame(session, { type: 'resize', rows, cols });
   });
-  state.terminal.writeln('SNTNL LOCAL TERMINAL');
+  session.terminal.writeln('SNTNL LOCAL TERMINAL');
 
-  if ('ResizeObserver' in window) {
-    state.resizeObserver = new ResizeObserver(() => requestFit());
-    state.resizeObserver.observe(refs.panel || refs.mount);
-  } else {
-    window.addEventListener('resize', requestFit);
+  state.sessions.push(session);
+  if (!state.activeSessionId) {
+    state.activeSessionId = id;
+    mount.classList.add('is-active');
   }
+  renderTabs();
+  return session;
+}
+
+function activateSession(id) {
+  if (!state.sessions.some((session) => session.id === id)) return;
+  state.activeSessionId = id;
+  for (const session of state.sessions) {
+    session.mount.classList.toggle('is-active', session.id === id);
+  }
+  renderTabs();
+  renderActiveStatus();
+  requestFit();
+  window.requestAnimationFrame(() => activeSession()?.terminal?.focus());
+}
+
+function destroySession(session) {
+  closeSocket(session);
+  try { session.terminal?.dispose(); } catch (_) { /* already gone */ }
+  session.terminal = null;
+  session.fit = null;
+  session.mount.remove();
+  state.sessions = state.sessions.filter((entry) => entry.id !== session.id);
+  if (state.activeSessionId === session.id) {
+    state.activeSessionId = 0;
+    const next = state.sessions[state.sessions.length - 1];
+    if (next) {
+      activateSession(next.id);
+      if (isDockOpen() && state.view === 'terminal') connectSocket(next);
+    } else if (isDockOpen() && state.view === 'terminal') {
+      const fresh = createSession();
+      if (fresh) {
+        activateSession(fresh.id);
+        connectSocket(fresh);
+      }
+    }
+  }
+  renderTabs();
+  renderActiveStatus();
+}
+
+function renderTabs() {
+  if (!refs.tabs) return;
+  const fragment = document.createDocumentFragment();
+  for (const session of state.sessions) {
+    const wrap = document.createElement('span');
+    wrap.className = 'term-tab-wrap';
+    wrap.classList.toggle('is-active', session.id === state.activeSessionId);
+
+    const tab = document.createElement('button');
+    tab.type = 'button';
+    tab.className = 'term-tab';
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-selected', session.id === state.activeSessionId ? 'true' : 'false');
+    tab.textContent = `${session.id} ${session.label === 'LOCAL' ? '' : '· ' + session.label}`.trim();
+    tab.addEventListener('click', () => activateSession(session.id));
+
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'term-tab-close';
+    close.setAttribute('aria-label', `Close terminal ${session.id}`);
+    close.textContent = '×';
+    close.addEventListener('click', () => destroySession(session));
+
+    wrap.append(tab, close);
+    fragment.appendChild(wrap);
+  }
+
+  const add = document.createElement('button');
+  add.type = 'button';
+  add.className = 'term-tab-new';
+  add.textContent = '+';
+  add.setAttribute('aria-label', 'New terminal tab');
+  add.disabled = state.sessions.length >= MAX_TABS;
+  add.title = add.disabled ? `Server cap: ${MAX_TABS} sessions` : 'New terminal tab';
+  add.addEventListener('click', () => {
+    const session = createSession();
+    if (session) {
+      activateSession(session.id);
+      connectSocket(session);
+    }
+  });
+  fragment.appendChild(add);
+
+  refs.tabs.replaceChildren(fragment);
 }
 
 function requestFit() {
@@ -210,83 +448,83 @@ function requestFit() {
 }
 
 function fitTerminal() {
-  if (!state.terminal || !state.fit || !refs.mount || refs.mount.hidden || !isDockOpen()) {
+  const session = activeSession();
+  if (!session?.terminal || !session.fit || !refs.mount || refs.mount.hidden || !isDockOpen()) {
     return;
   }
   try {
-    state.fit.fit();
-    sendResize();
+    session.fit.fit();
+    sendResize(session);
   } catch (error) {
     console.debug('[sntnl] terminal fit failed', error);
   }
 }
 
-function sendResize() {
-  if (!state.terminal) return;
-  sendFrame({
+function sendResize(session) {
+  if (!session?.terminal) return;
+  sendFrame(session, {
     type: 'resize',
-    rows: state.terminal.rows,
-    cols: state.terminal.cols
+    rows: session.terminal.rows,
+    cols: session.terminal.cols
   });
 }
 
-function sendFrame(frame) {
-  if (!state.socket || state.socket.readyState !== WebSocket.OPEN) {
+function sendFrame(session, frame) {
+  if (!session?.socket || session.socket.readyState !== WebSocket.OPEN) {
     return;
   }
-  state.socket.send(JSON.stringify(frame));
+  session.socket.send(JSON.stringify(frame));
 }
 
-function writeSystemLine(text) {
-  if (!state.terminal) return;
-  state.terminal.writeln(`\x1b[2m${text}\x1b[0m`);
+function writeSystemLine(session, text) {
+  if (!session?.terminal) return;
+  session.terminal.writeln(`\x1b[2m${text}\x1b[0m`);
 }
 
-function clearReconnectTimer() {
-  if (state.reconnectTimer) {
-    window.clearTimeout(state.reconnectTimer);
-    state.reconnectTimer = 0;
+function clearReconnectTimer(session) {
+  if (session.reconnectTimer) {
+    window.clearTimeout(session.reconnectTimer);
+    session.reconnectTimer = 0;
   }
 }
 
-function scheduleReconnect() {
-  if (!state.reconnectAllowed || !isDockOpen() || state.reconnectTimer) {
+function scheduleReconnect(session) {
+  if (!session.reconnectAllowed || !isDockOpen() || session.reconnectTimer) {
     return;
   }
-  setStatus('RETRY', 'is-retry');
-  const delay = state.reconnectDelayMs;
-  state.reconnectDelayMs = Math.min(MAX_RECONNECT_MS, Math.round(delay * 1.7));
-  state.reconnectTimer = window.setTimeout(() => {
-    state.reconnectTimer = 0;
-    connectSocket();
+  setStatus(session, 'RETRY', 'is-retry');
+  const delay = session.reconnectDelayMs;
+  session.reconnectDelayMs = Math.min(MAX_RECONNECT_MS, Math.round(delay * 1.7));
+  session.reconnectTimer = window.setTimeout(() => {
+    session.reconnectTimer = 0;
+    connectSocket(session);
   }, delay);
 }
 
-function connectSocket() {
-  ensureTerminal();
-  if (!state.terminal) return;
-  if (state.socket && [WebSocket.CONNECTING, WebSocket.OPEN].includes(state.socket.readyState)) {
+function connectSocket(session) {
+  if (!session?.terminal) return;
+  if (session.socket && [WebSocket.CONNECTING, WebSocket.OPEN].includes(session.socket.readyState)) {
     return;
   }
 
-  clearReconnectTimer();
-  state.reconnectAllowed = true;
-  setStatus('CONNECTING', 'is-retry');
+  clearReconnectTimer(session);
+  session.reconnectAllowed = true;
+  setStatus(session, 'CONNECTING', 'is-retry');
 
-  const socket = new WebSocket(websocketUrl());
-  state.socket = socket;
+  const socket = new WebSocket(websocketUrl(session.target));
+  session.socket = socket;
 
   socket.addEventListener('open', () => {
-    if (socket !== state.socket) return;
-    state.reconnectDelayMs = INITIAL_RECONNECT_MS;
-    setStatus('CONNECTED', 'is-connected');
-    writeSystemLine('[connected]');
+    if (socket !== session.socket) return;
+    session.reconnectDelayMs = INITIAL_RECONNECT_MS;
+    setStatus(session, 'CONNECTED', 'is-connected');
+    writeSystemLine(session, '[connected]');
     requestFit();
-    sendResize();
+    sendResize(session);
   });
 
   socket.addEventListener('message', (event) => {
-    if (socket !== state.socket) return;
+    if (socket !== session.socket) return;
     let frame = null;
     try {
       frame = JSON.parse(event.data);
@@ -294,56 +532,90 @@ function connectSocket() {
       return;
     }
     if (frame?.type === 'output' && typeof frame.data === 'string') {
-      state.terminal.write(frame.data);
+      session.terminal.write(frame.data);
     }
   });
 
   socket.addEventListener('close', (event) => {
-    if (socket !== state.socket) return;
-    state.socket = null;
+    if (socket !== session.socket) return;
+    session.socket = null;
     const refused = event.code === 4401;
     const unsupported = event.code === 1011;
-    const retryable = state.reconnectAllowed && isDockOpen() && !TERMINAL_CLOSE_CODES.has(event.code);
+    const capacity = event.code === 1013;
+    const retryable = session.reconnectAllowed && isDockOpen() && !TERMINAL_CLOSE_CODES.has(event.code) && !capacity;
 
     if (refused) {
-      setStatus('REFUSED', 'is-error');
-      writeSystemLine('[access refused]');
+      setStatus(session, 'REFUSED', 'is-error');
+      writeSystemLine(session, '[access refused]');
       return;
     }
     if (unsupported) {
-      setStatus('UNSUPPORTED', 'is-error');
-      writeSystemLine('[terminal unsupported]');
+      setStatus(session, 'UNSUPPORTED', 'is-error');
+      writeSystemLine(session, '[terminal unsupported]');
+      return;
+    }
+    if (capacity) {
+      setStatus(session, 'CAPACITY', 'is-error');
+      writeSystemLine(session, `[server session cap reached — close a tab first]`);
       return;
     }
 
-    setStatus(retryable ? 'DISCONNECTED' : 'IDLE', retryable ? 'is-disconnected' : '');
-    writeSystemLine(retryable ? '[disconnected]' : '[session closed]');
+    setStatus(session, retryable ? 'DISCONNECTED' : 'IDLE', retryable ? 'is-disconnected' : '');
+    writeSystemLine(session, retryable ? '[disconnected]' : '[session closed]');
     if (retryable) {
-      scheduleReconnect();
+      scheduleReconnect(session);
     }
   });
 
   socket.addEventListener('error', () => {
-    if (socket === state.socket) {
-      setStatus('DISCONNECTED', 'is-disconnected');
+    if (socket === session.socket) {
+      setStatus(session, 'DISCONNECTED', 'is-disconnected');
     }
   });
 }
 
-function closeSocket() {
-  clearReconnectTimer();
-  stopMarketRefresh();
-  state.reconnectAllowed = false;
-  if (!state.socket) {
-    setStatus('IDLE');
+function closeSocket(session) {
+  if (!session) return;
+  clearReconnectTimer(session);
+  session.reconnectAllowed = false;
+  if (!session.socket) {
+    setStatus(session, 'IDLE');
     return;
   }
-  if ([WebSocket.CONNECTING, WebSocket.OPEN].includes(state.socket.readyState)) {
-    state.socket.close(1000, 'dock closed');
+  if ([WebSocket.CONNECTING, WebSocket.OPEN].includes(session.socket.readyState)) {
+    session.socket.close(1000, 'dock closed');
   } else {
-    state.socket = null;
-    setStatus('IDLE');
+    session.socket = null;
+    setStatus(session, 'IDLE');
   }
+}
+
+function closeAllSessions() {
+  stopMarketRefresh();
+  for (const session of state.sessions) {
+    closeSocket(session);
+  }
+}
+
+function initPalette() {
+  if (!refs.palette) return;
+  for (const [id, palette] of Object.entries(PALETTES)) {
+    const option = document.createElement('option');
+    option.value = id;
+    option.textContent = palette.label;
+    refs.palette.appendChild(option);
+  }
+  const saved = window.localStorage.getItem(PALETTE_KEY);
+  if (saved && PALETTES[saved]) {
+    state.palette = saved;
+  }
+  refs.palette.value = state.palette;
+  applyTheme();
+  refs.palette.addEventListener('change', () => {
+    state.palette = PALETTES[refs.palette.value] ? refs.palette.value : 'sntnl';
+    window.localStorage.setItem(PALETTE_KEY, state.palette);
+    applyTheme();
+  });
 }
 
 function normalizeMarketSymbol(symbol) {
@@ -476,10 +748,11 @@ window.sntnlTerminalDock = {
   // the operator always presses Enter themselves, nothing auto-executes.
   paste: (text) => {
     const clean = String(text || '').replace(/[\r\n]+/g, ' ').trim();
-    if (!clean || !state.socket || state.socket.readyState !== WebSocket.OPEN) {
+    const session = activeSession();
+    if (!clean || !session?.socket || session.socket.readyState !== WebSocket.OPEN) {
       return false;
     }
-    sendFrame({ type: 'input', data: clean });
+    sendFrame(session, { type: 'input', data: clean });
     return true;
   }
 };
@@ -514,7 +787,7 @@ function initDockResize() {
     applyDockHeight(startH + (startY - event.clientY) / pageZoom());
     window.clearTimeout(refitTimer);
     refitTimer = window.setTimeout(() => {
-      try { state.fit?.fit(); } catch (_) {}
+      try { activeSession()?.fit?.fit(); } catch (_) {}
     }, 80);
   };
   const onUp = () => {
@@ -530,7 +803,7 @@ function initDockResize() {
     if (Number.isFinite(target) && target >= DOCK_MIN_H) {
       window.localStorage.setItem(DOCK_HEIGHT_KEY, String(target));
     }
-    try { state.fit?.fit(); } catch (_) {}
+    try { activeSession()?.fit?.fit(); } catch (_) {}
     // A new grid means a new chart — refetch rather than stretch.
     if (state.view === 'market') loadMarketChart();
   };
@@ -549,7 +822,7 @@ function initTerminalDock() {
   if (!refs.dock || !refs.toggle || !refs.mount || !refs.readout) return;
 
   setView('readout');
-  setStatus('IDLE');
+  setStatus(null, 'IDLE');
 
   refs.readoutButton?.addEventListener('click', () => setView('readout'));
   refs.terminalButton?.addEventListener('click', () => setView('terminal'));
@@ -570,9 +843,11 @@ function initTerminalDock() {
   });
 
   refs.sessionEnd?.addEventListener('click', () => {
-    closeSocket();
-    if (state.terminal) state.terminal.writeln('\r\n[session ended]');
-    setStatus('ENDED', 'is-disconnected');
+    const session = activeSession();
+    if (!session) return;
+    closeSocket(session);
+    if (session.terminal) session.terminal.writeln('\r\n[session ended]');
+    setStatus(session, 'ENDED', 'is-disconnected');
   });
 
   const themeObserver = new MutationObserver(applyTheme);
@@ -581,8 +856,16 @@ function initTerminalDock() {
     attributeFilter: ['data-sntnl-theme', 'style']
   });
 
+  if ('ResizeObserver' in window) {
+    state.resizeObserver = new ResizeObserver(() => requestFit());
+    state.resizeObserver.observe(refs.panel || refs.mount);
+  } else {
+    window.addEventListener('resize', requestFit);
+  }
+
+  initPalette();
   initDockResize();
-  window.addEventListener('beforeunload', closeSocket);
+  window.addEventListener('beforeunload', closeAllSessions);
 }
 
 window.sntnlMarketPane = { show: showMarketPane };

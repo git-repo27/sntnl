@@ -19,7 +19,6 @@ const RUNNER_STALE_MS = 15000;
 const EXECUTING_MS = 760;
 const HOST_REFRESH_MS = 20000;
 
-const relativeFormatter = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
 const timeFormatter = new Intl.DateTimeFormat(undefined, {
   hour: '2-digit',
   minute: '2-digit',
@@ -92,7 +91,10 @@ const uplinkPanels = {
     body: refs.uplinkPortsBody,
     timer: 0,
     expanded: false,
-    loading: false
+    loading: false,
+    armed: new Map(),
+    open: new Set(),
+    identified: new Map()
   }
 };
 
@@ -125,13 +127,13 @@ function relativeTime(value) {
   if (!date) return 'pending';
   const seconds = Math.round((date.getTime() - Date.now()) / 1000);
   const abs = Math.abs(seconds);
-  if (abs < 60) return relativeFormatter.format(seconds, 'second');
-  const minutes = Math.round(seconds / 60);
-  if (Math.abs(minutes) < 60) return relativeFormatter.format(minutes, 'minute');
-  const hours = Math.round(minutes / 60);
-  if (Math.abs(hours) < 24) return relativeFormatter.format(hours, 'hour');
-  const days = Math.round(hours / 24);
-  return relativeFormatter.format(days, 'day');
+  if (abs < 5) return 'now';
+  let compact;
+  if (abs < 60) compact = `${abs}s`;
+  else if (abs < 3600) compact = `${Math.round(abs / 60)}m`;
+  else if (abs < 86400) compact = `${Math.round(abs / 3600)}h`;
+  else compact = `${Math.round(abs / 86400)}d`;
+  return seconds < 0 ? `${compact} ago` : `in ${compact}`;
 }
 
 function formatDuration(seconds) {
@@ -351,7 +353,7 @@ function renderDeckStatus() {
   const activeTotal = activeJobs + activeAgents + activeIntents;
   const queuedTotal = queued + queuedIntents;
   const mode = activeTotal > 0 ? 'ACTIVE' : 'IDLE';
-  setText(refs.deckStatus, `${mode} ${DOT} ${activeTotal} ACTIVE ${DOT} ${queuedTotal} QUEUED`);
+  setText(refs.deckStatus, `${mode} ${DOT} ${activeTotal} ACT ${DOT} ${queuedTotal} QUE`);
 }
 
 export function setIntentRunCounts(counts = {}) {
@@ -548,6 +550,9 @@ function stopUplinkPanel(kind) {
   if (kind === 'containers') {
     clearContainerArms();
   }
+  if (kind === 'ports') {
+    clearPortArms();
+  }
 }
 
 function renderUplinkMessage(panel, text, danger = false) {
@@ -604,7 +609,9 @@ async function stopContainerFromRow(row, button, status, name) {
     }
     await loadUplinkPanel('containers', { force: true });
   } catch (error) {
-    status.textContent = error?.message || 'STOP FAILED';
+    status.textContent = error instanceof TypeError
+      ? `STOP FAILED ${DOT} LINK DOWN`
+      : (error?.message || 'STOP FAILED');
     row.classList.remove('is-stopping');
     row.classList.add('is-exposed');
     button.disabled = false;
@@ -642,6 +649,7 @@ function renderContainerRow(container) {
   status.className = 'uplink-host-status';
   status.textContent = String(container?.status || 'UNKNOWN');
   main.append(title, separator, status);
+  row.title = `${name} ${DOT} ${status.textContent}`;
 
   const button = document.createElement('button');
   button.className = 'uplink-stop-button';
@@ -676,17 +684,133 @@ function renderContainers(payload) {
   }
 }
 
+function clearPortArms() {
+  const panel = uplinkPanels.ports;
+  for (const timer of panel.armed.values()) {
+    window.clearTimeout(timer);
+  }
+  panel.armed.clear();
+}
+
+function disarmPortClose(row, button, key) {
+  const panel = uplinkPanels.ports;
+  const timer = panel.armed.get(key);
+  if (timer) {
+    window.clearTimeout(timer);
+  }
+  panel.armed.delete(key);
+  button.dataset.armed = '';
+  button.disabled = false;
+  button.textContent = '\u00d7';
+  row.classList.remove('is-armed');
+}
+
+async function closePortFromRow(row, button, status, portNumber, key) {
+  const panel = uplinkPanels.ports;
+  const timer = panel.armed.get(key);
+  if (timer) {
+    window.clearTimeout(timer);
+  }
+  panel.armed.delete(key);
+  button.dataset.armed = '';
+  button.disabled = true;
+  row.classList.remove('is-armed');
+  row.classList.add('is-stopping');
+  status.textContent = 'CLOSING\u2026';
+  try {
+    const response = await fetch(`/api/host/ports/${encodeURIComponent(portNumber)}/close`, {
+      method: 'POST',
+      credentials: 'same-origin'
+    });
+    if (!response.ok) {
+      throw new Error(`CLOSE FAILED ${response.status}`);
+    }
+    await loadUplinkPanel('ports', { force: true });
+  } catch (error) {
+    status.textContent = error instanceof TypeError
+      ? `CLOSE FAILED ${DOT} LINK DOWN`
+      : (error?.message || 'CLOSE FAILED');
+    row.classList.remove('is-stopping');
+    row.classList.add('is-exposed');
+    button.disabled = false;
+    button.textContent = '\u00d7';
+  }
+}
+
+function handlePortClose(row, button, status, portNumber, key) {
+  if (button.dataset.armed === 'true') {
+    closePortFromRow(row, button, status, portNumber, key);
+    return;
+  }
+  row.classList.add('is-armed');
+  button.dataset.armed = 'true';
+  button.textContent = 'CONFIRM';
+  const timer = window.setTimeout(() => disarmPortClose(row, button, key), 3000);
+  uplinkPanels.ports.armed.set(key, timer);
+}
+
+function renderPortDetail(port, pid, hint) {
+  const detail = document.createElement('div');
+  detail.className = 'uplink-port-detail';
+  const lines = [
+    ['ADDR', `${String(port?.address || '?')}:${Number(port?.port) || 0}`],
+    ['OWNER', pid
+      ? `${String(port.process || 'unknown')} (pid ${pid})`
+      : 'system \u2014 owner not visible to an unprivileged scan'],
+    ['CMD', port?.cmd ? String(port.cmd) : '\u2014'],
+    ['SERVICE', hint || '\u2014'],
+    ['SCOPE', port?.loopback
+      ? 'loopback \u2014 local only'
+      : 'EXPOSED \u2014 reachable off-host']
+  ];
+  for (const [key, value] of lines) {
+    const line = document.createElement('span');
+    line.className = 'uplink-port-detail-line';
+    const label = document.createElement('span');
+    label.className = 'uplink-detail-key';
+    label.textContent = key;
+    const content = document.createElement('span');
+    content.className = 'uplink-detail-value';
+    if (key === 'SCOPE' && !port?.loopback) {
+      content.classList.add('is-danger');
+    }
+    content.textContent = value;
+    line.append(label, content);
+    detail.appendChild(line);
+  }
+  return detail;
+}
+
 function renderPortRow(port) {
   const portNumber = Number(port?.port) || 0;
-  const pid = port?.pid ?? 'no pid';
-  const processName = `${String(port.process || 'unknown')} (${pid})`;
+  const pid = port?.pid ?? null;
+  const hint = port?.hint ? String(port.hint) : '';
   const row = document.createElement('div');
   row.className = 'uplink-host-row';
 
-  const meta = document.createElement('span');
-  meta.className = 'uplink-host-main';
-  meta.textContent = `:${portNumber} ${DOT} ${processName}`;
-  row.append(meta);
+  const main = document.createElement('button');
+  main.type = 'button';
+  main.className = 'uplink-host-main uplink-port-toggle';
+  const title = document.createElement('span');
+  title.className = 'uplink-host-name';
+  title.textContent = `:${portNumber}`;
+  const separator = document.createElement('span');
+  separator.className = 'uplink-host-dot';
+  separator.textContent = DOT;
+  const status = document.createElement('span');
+  status.className = 'uplink-host-status';
+  if (pid) {
+    status.textContent = `${String(port.process || hint || 'unknown')} (${pid})`;
+  } else {
+    // An unprivileged scan cannot see root/system socket owners \u2014 say so
+    // instead of "unknown", with a well-known-service hint when we have one.
+    status.textContent = hint ? `SYSTEM ${DOT} ${hint}` : 'SYSTEM';
+  }
+  main.append(title, separator, status);
+  // Hover always reveals the untruncated row, plus the command line when known.
+  const fullLabel = `:${portNumber} ${DOT} ${status.textContent}`;
+  row.title = port?.cmd ? `${fullLabel}\n${String(port.cmd)}` : fullLabel;
+  row.append(main);
 
   if (!port.loopback) {
     row.classList.add('is-exposed');
@@ -695,12 +819,132 @@ function renderPortRow(port) {
     badge.textContent = 'EXPOSED';
     row.append(badge);
   }
+
+  // Identified system owners are display-only: the app cannot signal root
+  // processes, so offering a close button there would be a lie.
+  if (pid && !port.identified) {
+    const button = document.createElement('button');
+    button.className = 'uplink-stop-button';
+    button.type = 'button';
+    button.setAttribute('aria-label', `Close port ${portNumber} (terminates pid ${pid})`);
+    button.textContent = '\u00d7';
+    const key = `${portNumber}:${pid}`;
+    button.addEventListener('click', () => handlePortClose(row, button, status, portNumber, key));
+    row.append(button);
+  }
+
+  // Click the row main to expand full details; survives the 20s re-render
+  // via the panel's open-key set.
+  const detail = renderPortDetail(port, pid, hint);
+  const detailKey = `${portNumber}:${String(port?.address || '')}`;
+  const open = uplinkPanels.ports.open.has(detailKey);
+  detail.hidden = !open;
+  main.setAttribute('aria-expanded', open ? 'true' : 'false');
+  main.addEventListener('click', () => {
+    const opening = detail.hidden;
+    detail.hidden = !opening;
+    main.setAttribute('aria-expanded', opening ? 'true' : 'false');
+    if (opening) {
+      uplinkPanels.ports.open.add(detailKey);
+    } else {
+      uplinkPanels.ports.open.delete(detailKey);
+    }
+  });
+  row.append(detail);
   return row;
+}
+
+async function identifyPorts(input, statusEl) {
+  // Read once, clear immediately — the password is never stored anywhere.
+  const password = input.value;
+  input.value = '';
+  if (!password) {
+    statusEl.textContent = 'PASSWORD REQUIRED';
+    return;
+  }
+  statusEl.textContent = 'SCANNING…';
+  try {
+    const response = await fetch('/api/host/ports/identify', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password })
+    });
+    if (response.status === 403) {
+      statusEl.textContent = 'WRONG PASSWORD';
+      return;
+    }
+    if (response.status === 429) {
+      statusEl.textContent = 'TOO MANY TRIES · WAIT A MINUTE';
+      return;
+    }
+    if (!response.ok) {
+      throw new Error(`IDENTIFY FAILED ${response.status}`);
+    }
+    const payload = await response.json();
+    const panel = uplinkPanels.ports;
+    for (const port of Array.isArray(payload?.ports) ? payload.ports : []) {
+      if (port?.identified && port.pid) {
+        panel.identified.set(`${Number(port.port) || 0}:${String(port.address || '')}`, {
+          pid: port.pid,
+          process: port.process || 'unknown'
+        });
+      }
+    }
+    renderPorts(payload);
+  } catch (error) {
+    statusEl.textContent = error instanceof TypeError
+      ? `HOST LINK DOWN ${DOT} RETRYING`
+      : (error?.message || 'IDENTIFY FAILED');
+  }
+}
+
+function renderPortsUnlockRow() {
+  const wrap = document.createElement('div');
+  wrap.className = 'uplink-unlock-row';
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'uplink-stop-button uplink-unlock-button';
+  // After a successful identify, an unresolved row means a NEW port appeared
+  // since the scan — flag it instead of the generic label.
+  button.textContent = uplinkPanels.ports.identified.size
+    ? `NEW PORTS ${DOT} UNLOCK TO IDENTIFY`
+    : `UNLOCK ${DOT} IDENTIFY OWNERS`;
+  const statusEl = document.createElement('span');
+  statusEl.className = 'uplink-unlock-status';
+  button.addEventListener('click', () => {
+    const input = document.createElement('input');
+    input.type = 'password';
+    input.className = 'uplink-unlock-input';
+    input.placeholder = 'SYSTEM PASSWORD';
+    input.autocomplete = 'off';
+    input.setAttribute('aria-label', 'System password for one identify scan');
+    const go = document.createElement('button');
+    go.type = 'button';
+    go.className = 'uplink-stop-button';
+    go.textContent = 'GO';
+    go.addEventListener('click', () => identifyPorts(input, statusEl));
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        identifyPorts(input, statusEl);
+      } else if (event.key === 'Escape') {
+        input.value = '';
+        wrap.replaceChildren(button, statusEl);
+        statusEl.textContent = '';
+      }
+    });
+    wrap.replaceChildren(input, go, statusEl);
+    statusEl.textContent = '';
+    input.focus();
+  });
+  wrap.append(button, statusEl);
+  return wrap;
 }
 
 function renderPorts(payload) {
   const panel = uplinkPanels.ports;
   if (!panel.body || !panel.expanded) return;
+  clearPortArms();
   clearNode(panel.body);
   if (payload?.available === false) {
     renderUplinkMessage(panel, 'PORT SCAN UNAVAILABLE');
@@ -710,6 +954,21 @@ function renderPorts(payload) {
   if (!rows.length) {
     renderUplinkMessage(panel, 'NO LISTENING PORTS');
     return;
+  }
+  for (const port of rows) {
+    // Owners identified by an earlier unlock scan survive the 20s re-poll
+    // (memory only — cleared with the page).
+    if (!port.pid) {
+      const known = panel.identified.get(`${Number(port.port) || 0}:${String(port.address || '')}`);
+      if (known) {
+        port.pid = known.pid;
+        port.process = known.process;
+        port.identified = true;
+      }
+    }
+  }
+  if (rows.some((port) => !port.pid)) {
+    panel.body.appendChild(renderPortsUnlockRow());
   }
   for (const port of rows) {
     panel.body.appendChild(renderPortRow(port));
@@ -742,7 +1001,12 @@ async function loadUplinkPanel(kind, options = {}) {
       renderPorts(payload);
     }
   } catch (error) {
-    renderUplinkMessage(panel, error?.message || 'HOST LINK FAILED', true);
+    // fetch network failures are TypeErrors carrying browser-speak
+    // ("NetworkError when attempting…") — show HUD language instead.
+    const detail = error instanceof TypeError
+      ? `HOST LINK DOWN ${DOT} RETRYING`
+      : (error?.message || 'HOST LINK FAILED');
+    renderUplinkMessage(panel, detail, true);
   } finally {
     panel.loading = false;
   }
@@ -777,7 +1041,9 @@ function renderProviders(providers) {
     const row = document.createElement('div');
     row.className = 'audio-row';
     const name = document.createElement('span');
-    name.textContent = String(provider.label || provider.provider || 'UNKNOWN').toUpperCase();
+    name.textContent = String(provider.label || provider.provider || 'UNKNOWN')
+      .toUpperCase()
+      .replace('SUBSCRIPTION', 'SUB');
     const status = document.createElement('span');
     status.textContent = provider.last_refresh
       ? `LINKED · ${relativeTime(provider.last_refresh)}`
