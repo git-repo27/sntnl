@@ -38,6 +38,13 @@ def test_left_rail_sections_are_collapsible_with_persisted_state():
     assert ".section-toggle" in css
     assert '.section-toggle[aria-expanded="true"] .uplink-chevron' in css
 
+    # Directives + vault-trail lists scroll in place like the uplinks lists.
+    list_rule = css[css.index("#directives-list,") :]
+    list_rule = list_rule[: list_rule.index("}") + 1]
+    assert "#documents-list" in list_rule
+    assert "overflow-y: auto" in list_rule
+    assert "scrollbar-width: thin" in list_rule
+
 
 def test_vitals_header_hosts_selector_replaces_local_node_tag():
     html = _src(_HTML)

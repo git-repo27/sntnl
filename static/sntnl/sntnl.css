@@ -1781,6 +1781,17 @@ body.is-dock-resizing { user-select: none; cursor: ns-resize; }
   gap: 7px;
 }
 
+/* Directives + vault-trail lists scroll in place, same treatment as the
+   uplinks lists below. */
+#directives-list,
+#documents-list {
+  max-height: 380px;
+  padding-right: 4px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--accent-dim) transparent;
+}
+
 /* Containers/ports lists scroll in place instead of stretching the rail.
    The cap is a ceiling, not reserved space — each list only takes the
    height its live rows need (~11 rows visible before scrolling). */
