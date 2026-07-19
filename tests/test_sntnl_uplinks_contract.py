@@ -39,8 +39,8 @@ def test_uplinks_fetches_only_when_expanded_and_clears_timers_on_collapse():
     src = _src(_WIRE_JS)
 
     assert "const HOST_REFRESH_MS = 20000;" in src
-    assert "fetch('/api/host/containers'" in src
-    assert "fetch('/api/host/ports'" in src
+    assert "fetch(`/api/host/containers${hostParam}`" in src
+    assert "fetch(`/api/host/ports${hostParam}`" in src
     assert "function startUplinkPanel(kind)" in src
     assert "function stopUplinkPanel(kind)" in src
     assert "if (!panel || panel.expanded) return;" in src
@@ -132,8 +132,8 @@ def test_ports_unlock_flow_never_stores_the_password():
     assert "input.type = 'password';" in src
     assert "input.autocomplete = 'off';" in src
     assert "localStorage" not in src.split("function identifyPorts")[1].split("function renderPortsUnlockRow")[0]
-    # Identified system owners are display-only — no close button.
-    assert "if (pid && !port.identified) {" in src
+    # Identified system owners and remote hosts are display-only — no close.
+    assert "if (pid && !port.identified && state.host !== '4070') {" in src
     assert "statusEl.textContent = 'WRONG PASSWORD';" in src
     assert "statusEl.textContent = 'TOO MANY TRIES · WAIT A MINUTE';" in src
 

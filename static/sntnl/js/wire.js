@@ -72,7 +72,9 @@ const state = {
   tasks: [],
   documents: [],
   brain: [],
-  intentRuns: { active: 0, queued: 0 }
+  intentRuns: { active: 0, queued: 0 },
+  // Monitored host (mirrors system.js): containers/ports follow it.
+  host: 'thinkpad'
 };
 
 const uplinkPanels = {
@@ -651,14 +653,19 @@ function renderContainerRow(container) {
   main.append(title, separator, status);
   row.title = `${name} ${DOT} ${status.textContent}`;
 
-  const button = document.createElement('button');
-  button.className = 'uplink-stop-button';
-  button.type = 'button';
-  button.setAttribute('aria-label', `Stop ${name}`);
-  button.textContent = '\u00d7';
-  button.addEventListener('click', () => handleContainerStop(row, button, status, name));
+  // Remote hosts are display-only: stop/close controls act locally only.
+  if (state.host !== '4070') {
+    const button = document.createElement('button');
+    button.className = 'uplink-stop-button';
+    button.type = 'button';
+    button.setAttribute('aria-label', `Stop ${name}`);
+    button.textContent = '\u00d7';
+    button.addEventListener('click', () => handleContainerStop(row, button, status, name));
+    row.append(main, button);
+    return row;
+  }
 
-  row.append(main, button);
+  row.append(main);
   return row;
 }
 
@@ -667,6 +674,10 @@ function renderContainers(payload) {
   if (!panel.body || !panel.expanded) return;
   clearContainerArms();
   clearNode(panel.body);
+  if (state.host === '4070' && payload?.available === false) {
+    renderUplinkMessage(panel, `4070 OFFLINE${payload?.reason ? ` ${DOT} ${String(payload.reason).toUpperCase()}` : ''}`, true);
+    return;
+  }
   if (!payload?.runtime) {
     renderUplinkMessage(panel, 'NO CONTAINER RUNTIME');
     return;
@@ -820,9 +831,10 @@ function renderPortRow(port) {
     row.append(badge);
   }
 
-  // Identified system owners are display-only: the app cannot signal root
-  // processes, so offering a close button there would be a lie.
-  if (pid && !port.identified) {
+  // Identified system owners and remote hosts are display-only: the app
+  // cannot signal root processes or another machine's, so a close button
+  // there would be a lie.
+  if (pid && !port.identified && state.host !== '4070') {
     const button = document.createElement('button');
     button.className = 'uplink-stop-button';
     button.type = 'button';
@@ -947,7 +959,11 @@ function renderPorts(payload) {
   clearPortArms();
   clearNode(panel.body);
   if (payload?.available === false) {
-    renderUplinkMessage(panel, 'PORT SCAN UNAVAILABLE');
+    if (state.host === '4070') {
+      renderUplinkMessage(panel, `4070 OFFLINE${payload?.reason ? ` ${DOT} ${String(payload.reason).toUpperCase()}` : ''}`, true);
+    } else {
+      renderUplinkMessage(panel, 'PORT SCAN UNAVAILABLE');
+    }
     return;
   }
   const rows = Array.isArray(payload?.ports) ? payload.ports : [];
@@ -967,7 +983,8 @@ function renderPorts(payload) {
       }
     }
   }
-  if (rows.some((port) => !port.pid)) {
+  // Unlock (sudo identify) is a local-machine affordance only.
+  if (state.host !== '4070' && rows.some((port) => !port.pid)) {
     panel.body.appendChild(renderPortsUnlockRow());
   }
   for (const port of rows) {
@@ -980,9 +997,10 @@ async function loadUplinkPanel(kind, options = {}) {
   if (!panel || !panel.expanded) return;
   if (panel.loading && !options.force) return;
   panel.loading = true;
+  const hostParam = state.host === '4070' ? '?host=4070' : '';
   try {
     if (kind === 'containers') {
-      const response = await fetch('/api/host/containers', { credentials: 'same-origin' });
+      const response = await fetch(`/api/host/containers${hostParam}`, { credentials: 'same-origin' });
       if (!response.ok) {
         throw new Error(`CONTAINERS ${response.status}`);
       }
@@ -992,7 +1010,7 @@ async function loadUplinkPanel(kind, options = {}) {
       }
       return;
     }
-    const response = await fetch('/api/host/ports', { credentials: 'same-origin' });
+    const response = await fetch(`/api/host/ports${hostParam}`, { credentials: 'same-origin' });
     if (!response.ok) {
       throw new Error(`PORTS ${response.status}`);
     }
@@ -1011,6 +1029,21 @@ async function loadUplinkPanel(kind, options = {}) {
     panel.loading = false;
   }
 }
+
+// Follow the monitored host chosen in the SYSTEM VITALS header: per-host
+// UI state resets and expanded panels refetch against the new host.
+document.addEventListener('sntnl-host-change', (event) => {
+  state.host = event?.detail?.host === '4070' ? '4070' : 'thinkpad';
+  clearPortArms();
+  clearContainerArms();
+  uplinkPanels.ports.identified.clear();
+  uplinkPanels.ports.open.clear();
+  for (const kind of ['containers', 'ports']) {
+    if (uplinkPanels[kind].expanded) {
+      loadUplinkPanel(kind, { force: true });
+    }
+  }
+});
 
 function initUplinkPanels() {
   for (const kind of Object.keys(uplinkPanels)) {

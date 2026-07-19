@@ -425,6 +425,58 @@ button:focus-visible {
   text-transform: uppercase;
 }
 
+/* Collapsible left-rail categories (operator pass 2026-07-19): chevron
+   button + clickable title fold each section body; state persists. */
+.section-toggle {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  color: var(--accent);
+  background: transparent;
+  cursor: pointer;
+}
+
+.section-toggle[aria-expanded="true"] .uplink-chevron {
+  transform: rotate(90deg);
+}
+
+.section-header.is-collapsible h2 {
+  cursor: pointer;
+}
+
+.section-body[hidden] {
+  display: none;
+}
+
+.vitals-host-select {
+  flex: 0 0 auto;
+  height: 22px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  color: var(--text-dim);
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.vitals-host-select:hover,
+.vitals-host-select:focus-visible {
+  border-color: var(--border);
+  color: var(--text);
+}
+
+.vitals-host-select.is-offline {
+  color: var(--danger);
+}
+
 .command-header {
   align-items: center;
 }

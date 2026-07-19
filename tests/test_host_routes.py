@@ -128,6 +128,33 @@ def test_stop_container_uses_fresh_ps_listing_before_stop(monkeypatch):
     assert calls[1] == ["podman", "stop", "chromadb"]
 
 
+def test_containers_and_ports_proxy_to_4070_when_host_selected(monkeypatch):
+    calls = []
+
+    async def _fake_get(path):
+        calls.append(path)
+        return {"available": True, "ports": [], "runtime": "docker", "containers": []}
+
+    monkeypatch.setattr(host_routes, "_jobs_4070_get", _fake_get)
+
+    containers = _route_endpoint("/api/host/containers", "GET")
+    ports = _route_endpoint("/api/host/ports", "GET")
+    asyncio.run(containers(request=_fake_request(), host="4070"))
+    asyncio.run(ports(request=_fake_request(), host="4070"))
+
+    assert calls == ["/containers", "/ports"]
+
+
+@pytest.mark.parametrize("path", ["/api/host/containers", "/api/host/ports"])
+def test_host_listings_reject_unknown_host(monkeypatch, path):
+    target = _route_endpoint(path, "GET")
+
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(target(request=_fake_request(), host="laptop"))
+
+    assert exc.value.status_code == 400
+
+
 def test_ports_route_degrades_without_psutil(monkeypatch):
     monkeypatch.setattr(host_routes, "psutil", None)
     target = _route_endpoint("/api/host/ports", "GET")

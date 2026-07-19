@@ -77,6 +77,16 @@ def test_last_row_cursor_outline_has_bottom_clearance():
     assert "padding: 0 0 3px;" in rule
 
 
+def test_initial_open_refits_after_webfont_loads_with_taller_rows():
+    src = _src(_TERM_JS)
+
+    # xterm measures cells before the webfont loads; without a re-fit the
+    # first grid clips the top row/cursor until a manual resize.
+    assert "document.fonts.load('16px \"SNTNL Fira Code\"')" in src
+    assert "session.terminal.refresh(0, session.terminal.rows - 1);" in src
+    assert "lineHeight: 1.25," in src
+
+
 def test_cursor_outline_is_inset_so_all_four_sides_render():
     css = _src(_CSS)
     rule = css[css.index(".term-xterm .xterm-cursor-outline {") :]

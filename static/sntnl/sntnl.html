@@ -75,10 +75,18 @@
     <main class="hud-main" aria-label="SNTNL operator shell">
       <aside class="hud-rail hud-rail-left" aria-label="System context">
         <section class="hud-section" aria-labelledby="system-vitals-title">
-          <header class="section-header">
+          <header class="section-header is-collapsible">
+            <button class="section-toggle" type="button" aria-expanded="true"
+                    aria-controls="system-vitals-body" aria-labelledby="system-vitals-title">
+              <span class="uplink-chevron" aria-hidden="true">&#9656;</span>
+            </button>
             <h2 id="system-vitals-title">SYSTEM VITALS</h2>
-            <span class="section-tag">LOCAL.NODE</span>
+            <select id="vitals-host-select" class="vitals-host-select" aria-label="Vitals host">
+              <option value="thinkpad">THINKPAD</option>
+              <option value="4070">4070</option>
+            </select>
           </header>
+          <div id="system-vitals-body" class="section-body">
           <div class="vitals-grid">
             <button id="vital-system" class="metric-card is-standby" type="button"
                     aria-haspopup="dialog" aria-controls="system-dock-panel">
@@ -121,25 +129,37 @@
               <svg class="sparkline" viewBox="0 0 120 32" aria-hidden="true"></svg>
             </article>
           </div>
+          </div>
         </section>
 
         <section class="hud-section" aria-labelledby="directives-title">
-          <header class="section-header">
+          <header class="section-header is-collapsible">
+            <button class="section-toggle" type="button" aria-expanded="true"
+                    aria-controls="directives-body" aria-labelledby="directives-title">
+              <span class="uplink-chevron" aria-hidden="true">&#9656;</span>
+            </button>
             <h2 id="directives-title">DIRECTIVES</h2>
             <span class="section-tag">TOP.3</span>
           </header>
+          <div id="directives-body" class="section-body">
           <ul id="directives-list" class="check-list">
             <li><span class="check-mark" aria-hidden="true"></span><span>Review overnight anomalies</span></li>
             <li><span class="check-mark" aria-hidden="true"></span><span>Stage morning command deck</span></li>
             <li><span class="check-mark" aria-hidden="true"></span><span>Hold terminal transcript closed</span></li>
           </ul>
+          </div>
         </section>
 
         <section class="hud-section" aria-labelledby="documents-title">
-          <header class="section-header">
+          <header class="section-header is-collapsible">
+            <button class="section-toggle" type="button" aria-expanded="true"
+                    aria-controls="documents-body" aria-labelledby="documents-title">
+              <span class="uplink-chevron" aria-hidden="true">&#9656;</span>
+            </button>
             <h2 id="documents-title">SECOND BRAIN</h2>
             <span class="section-tag">VAULT.TRAIL</span>
           </header>
+          <div id="documents-body" class="section-body">
           <input id="brain-search" class="brain-search" type="search"
                  placeholder="SEARCH VAULT" aria-label="Search the second brain"
                  autocomplete="off" spellcheck="false" />
@@ -147,6 +167,7 @@
             <div class="document-row"><span>mission-log.md</span><time datetime="">4m</time></div>
             <div class="document-row"><span>ops-snapshot.json</span><time datetime="">18m</time></div>
             <div class="document-row"><span>vault-index.txt</span><time datetime="">1h</time></div>
+          </div>
           </div>
         </section>
       </aside>

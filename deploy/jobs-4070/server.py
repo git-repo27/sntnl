@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import logging
 import os
 import re
@@ -273,6 +274,93 @@ def _metrics_snapshot() -> dict[str, Any]:
         "top_cpu": _top_cpu_processes(limit=5),
         "top_gpu": _top_gpu_processes(limit=5),
     }
+
+
+# Host-panel listings (containers/ports) — same row shapes as the ThinkPad's
+# /api/host endpoints so the HUD renders both hosts identically.
+_PS_FORMAT = "{{.Names}}\t{{.Image}}\t{{.Status}}"
+
+
+def _resolved_container_runtime() -> str | None:
+    for candidate in ("docker", "podman"):
+        if shutil.which(candidate):
+            return candidate
+    return None
+
+
+def _container_listing() -> dict[str, Any]:
+    runtime = _resolved_container_runtime()
+    if runtime is None:
+        return {"runtime": None, "containers": []}
+    try:
+        completed = subprocess.run(
+            [runtime, "ps", "--format", _PS_FORMAT],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            shell=False,
+            check=False,
+        )
+    except (subprocess.SubprocessError, OSError):
+        return {"runtime": runtime, "containers": []}
+    containers: list[dict[str, str]] = []
+    for line in (completed.stdout or "").splitlines():
+        parts = line.split("\t")
+        if len(parts) >= 3 and parts[0].strip():
+            containers.append(
+                {"name": parts[0].strip(), "image": parts[1].strip(), "status": parts[2].strip()}
+            )
+    return {"runtime": runtime, "containers": containers}
+
+
+def _is_loopback_address(address: str) -> bool:
+    try:
+        return ipaddress.ip_address(address).is_loopback
+    except ValueError:
+        return False
+
+
+def _listening_ports() -> list[dict[str, Any]]:
+    listen_status = getattr(psutil, "CONN_LISTEN", "LISTEN")
+    try:
+        connections = psutil.net_connections(kind="inet")
+    except Exception:
+        return []
+    rows: list[dict[str, Any]] = []
+    for conn in connections:
+        if getattr(conn, "status", None) != listen_status:
+            continue
+        laddr = getattr(conn, "laddr", None)
+        address = getattr(laddr, "ip", None)
+        port = getattr(laddr, "port", None)
+        if address is None and isinstance(laddr, tuple) and len(laddr) == 2:
+            address, port = laddr
+        if port is None:
+            continue
+        pid = getattr(conn, "pid", None)
+        try:
+            pid = int(pid) if pid is not None else None
+        except (TypeError, ValueError):
+            pid = None
+        process = None
+        if pid is not None:
+            try:
+                process = str(psutil.Process(pid).name())
+            except Exception:
+                process = None
+        rows.append(
+            {
+                "port": int(port),
+                "address": str(address or ""),
+                "pid": pid,
+                "process": process,
+                "cmd": None,
+                "hint": None,
+                "loopback": _is_loopback_address(str(address or "")),
+            }
+        )
+    rows.sort(key=lambda row: (row["port"], row["address"], row["pid"] or -1))
+    return rows
 
 
 def _validate_pid_payload(payload: Any) -> int:
@@ -656,6 +744,18 @@ def create_app(*, runner=None, gpu_info: dict[str, Any] | None = None, log_dir: 
         snapshot = _metrics_snapshot()
         _kill_pid_from_snapshot(pid, snapshot)
         return {"ok": True, "pid": pid}
+
+    @app.get("/containers")
+    def containers(authorization: str | None = Header(default=None)):
+        _check_token(authorization)
+        return _container_listing()
+
+    @app.get("/ports")
+    def ports(authorization: str | None = Header(default=None)):
+        _check_token(authorization)
+        if psutil is None:
+            return {"available": False, "ports": [], "reason": "psutil unavailable"}
+        return {"available": True, "ports": _listening_ports()}
 
     @app.post("/jobs")
     def create_job(payload: dict[str, Any], authorization: str | None = Header(default=None)):

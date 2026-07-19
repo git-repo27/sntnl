@@ -16,6 +16,7 @@ const refs = {
   close: document.getElementById('system-dock-close'),
   status: document.getElementById('system-dock-status'),
   hostSelect: document.getElementById('system-host-select'),
+  vitalsHostSelect: document.getElementById('vitals-host-select'),
   summaryCpu: document.getElementById('system-summary-cpu'),
   summaryMemory: document.getElementById('system-summary-memory'),
   summaryGpu: document.getElementById('system-summary-gpu'),
@@ -195,6 +196,12 @@ function renderCard(metrics) {
 async function loadCardMetrics() {
   if (!refs.card) return null;
   try {
+    if (state.host === '4070') {
+      const payload = await fetchJson(REMOTE_METRICS_URL);
+      const metrics = normalizeRemotePayload(payload);
+      renderCard(metrics);
+      return metrics;
+    }
     const payload = await fetchJson(LOCAL_METRICS_URL);
     const metrics = normalizeLocalPayload(payload);
     state.latestLocal = metrics;
@@ -204,6 +211,24 @@ async function loadCardMetrics() {
     renderCard({ available: false });
     return null;
   }
+}
+
+// Single source of truth for the monitored host: the SYSTEM VITALS header
+// select and the system-dock select stay in sync, the vitals card re-polls,
+// and host-scoped surfaces (containers/ports) hear about it via the event.
+function setHost(host) {
+  const next = host === '4070' ? '4070' : 'thinkpad';
+  if (state.host === next) return;
+  state.host = next;
+  if (refs.hostSelect) refs.hostSelect.value = next;
+  if (refs.vitalsHostSelect) refs.vitalsHostSelect.value = next;
+  clearArmed();
+  state.cardSpark.length = 0;
+  loadCardMetrics();
+  if (isSystemDockOpen()) {
+    loadDockMetrics();
+  }
+  document.dispatchEvent(new CustomEvent('sntnl-host-change', { detail: { host: next } }));
 }
 
 function summaryText(label, metric, withTemp = true) {
@@ -219,6 +244,7 @@ function set4070Offline(on, reason = '') {
   const option = refs.hostSelect?.querySelector('option[value="4070"]');
   if (option) option.textContent = on ? '4070 OFFLINE' : '4070';
   refs.hostSelect?.classList.toggle('is-offline', Boolean(on && state.host === '4070'));
+  refs.vitalsHostSelect?.classList.toggle('is-offline', Boolean(on && state.host === '4070'));
   if (on && state.host === '4070') {
     setText(refs.status, `4070 OFFLINE${reason ? ` ${DOT} ${String(reason).toUpperCase()}` : ''}`);
   }
@@ -430,9 +456,10 @@ function initSystem() {
   refs.card.addEventListener('click', openSystemDock);
   refs.close?.addEventListener('click', closeSystemDock);
   refs.hostSelect?.addEventListener('change', () => {
-    state.host = refs.hostSelect.value === '4070' ? '4070' : 'thinkpad';
-    clearArmed();
-    loadDockMetrics();
+    setHost(refs.hostSelect.value);
+  });
+  refs.vitalsHostSelect?.addEventListener('change', () => {
+    setHost(refs.vitalsHostSelect.value);
   });
   window.addEventListener('beforeunload', closeSystemDock);
   startCardPolling();

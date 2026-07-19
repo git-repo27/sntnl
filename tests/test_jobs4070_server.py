@@ -347,3 +347,46 @@ def test_kill_requires_pid_in_own_snapshot_and_guards_protected_pids(monkeypatch
     assert client.post("/kill", headers=_auth(), json={"pid": 1}).status_code == 400
     assert client.post("/kill", headers=_auth(), json={"pid": 999}).status_code == 400
     assert killed == [(321, 15)]
+
+
+def test_containers_endpoint_is_token_gated_and_lists_runtime(monkeypatch, tmp_path):
+    server = _load_server(monkeypatch, tmp_path / "token")
+    client = _client_for(server, RecordingRunner(), tmp_path)
+    monkeypatch.setattr(
+        server,
+        "_container_listing",
+        lambda: {"runtime": "docker", "containers": [{"name": "emu", "image": "android", "status": "Up"}]},
+        raising=False,
+    )
+
+    denied = client.get("/containers")
+    ok = client.get("/containers", headers=_auth())
+
+    assert denied.status_code == 401
+    assert ok.status_code == 200
+    assert ok.json()["runtime"] == "docker"
+    assert ok.json()["containers"][0]["name"] == "emu"
+
+
+def test_ports_endpoint_is_token_gated_and_mirrors_local_shape(monkeypatch, tmp_path):
+    server = _load_server(monkeypatch, tmp_path / "token")
+    client = _client_for(server, RecordingRunner(), tmp_path)
+    monkeypatch.setattr(
+        server,
+        "_listening_ports",
+        lambda: [{
+            "port": 11434, "address": "127.0.0.1", "pid": 42, "process": "ollama",
+            "cmd": None, "hint": None, "loopback": True,
+        }],
+        raising=False,
+    )
+
+    denied = client.get("/ports")
+    ok = client.get("/ports", headers=_auth())
+
+    assert denied.status_code == 401
+    assert ok.status_code == 200
+    payload = ok.json()
+    assert payload["available"] is True
+    assert payload["ports"][0]["port"] == 11434
+    assert set(payload["ports"][0]) == {"port", "address", "pid", "process", "cmd", "hint", "loopback"}

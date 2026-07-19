@@ -491,8 +491,12 @@ def setup_host_routes() -> APIRouter:
     router = APIRouter(tags=["host"])
 
     @router.get("/api/host/containers")
-    async def host_containers(request: Request) -> dict[str, Any]:
+    async def host_containers(request: Request, host: str = "") -> dict[str, Any]:
         require_admin(request)
+        if host == "4070":
+            return await _jobs_4070_get("/containers")
+        if host:
+            raise HTTPException(status_code=400, detail="Unknown host")
         runtime = _resolved_container_runtime()
         if runtime is None:
             return {"runtime": None, "containers": []}
@@ -512,8 +516,12 @@ def setup_host_routes() -> APIRouter:
         return {"ok": True, "name": name}
 
     @router.get("/api/host/ports")
-    async def host_ports(request: Request) -> dict[str, Any]:
+    async def host_ports(request: Request, host: str = "") -> dict[str, Any]:
         require_admin(request)
+        if host == "4070":
+            return await _jobs_4070_get("/ports")
+        if host:
+            raise HTTPException(status_code=400, detail="Unknown host")
         if psutil is None:
             return {"available": False, "ports": []}
         return {"available": True, "ports": _listening_ports()}

@@ -323,7 +323,8 @@ function createSession() {
     cursorBlink: true,
     fontFamily: cssVar('--font-mono', '"SNTNL Fira Code", monospace'),
     fontSize: 16,
-    lineHeight: 1.12,
+    // +2px row height (operator pass): 16px * 1.25 = 20px cells.
+    lineHeight: 1.25,
     scrollback: 4000,
     theme: paletteTheme(state.palette)
   });
@@ -337,6 +338,18 @@ function createSession() {
     sendFrame(session, { type: 'resize', rows, cols });
   });
   session.terminal.writeln('SNTNL LOCAL TERMINAL');
+
+  // Initial-open clipping fix: xterm measures cells before the Fira Code
+  // webfont finishes loading, so the first grid uses fallback metrics and
+  // the top row/cursor renders cut until a resize re-measures. Re-fit and
+  // repaint once the real font is ready.
+  if (document.fonts?.load) {
+    document.fonts.load('16px "SNTNL Fira Code"').then(() => {
+      if (!session.terminal) return;
+      requestFit();
+      session.terminal.refresh(0, session.terminal.rows - 1);
+    }).catch(() => {});
+  }
 
   state.sessions.push(session);
   if (!state.activeSessionId) {

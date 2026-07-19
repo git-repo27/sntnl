@@ -70,6 +70,49 @@ function initModeToggle() {
   });
 }
 
+// Collapsible left-rail categories: the chevron button (or the title next
+// to it) folds each section body; collapsed ids persist across reloads.
+const RAIL_COLLAPSE_KEY = 'sntnl-rail-collapsed';
+
+function readCollapsedSections() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(RAIL_COLLAPSE_KEY) || '[]');
+    return new Set(Array.isArray(raw) ? raw : []);
+  } catch (_) {
+    return new Set();
+  }
+}
+
+function initRailSections() {
+  const collapsed = readCollapsedSections();
+  const toggles = document.querySelectorAll('.hud-rail-left .section-toggle');
+  for (const toggle of toggles) {
+    const bodyId = toggle.getAttribute('aria-controls');
+    const body = bodyId ? document.getElementById(bodyId) : null;
+    if (!body) continue;
+    const applyState = (open) => {
+      body.hidden = !open;
+      toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (open) {
+        collapsed.delete(bodyId);
+      } else {
+        collapsed.add(bodyId);
+      }
+      try {
+        localStorage.setItem(RAIL_COLLAPSE_KEY, JSON.stringify([...collapsed]));
+      } catch (_) { /* session-only */ }
+    };
+    if (collapsed.has(bodyId)) {
+      body.hidden = true;
+      toggle.setAttribute('aria-expanded', 'false');
+    }
+    const flip = () => applyState(body.hidden);
+    toggle.addEventListener('click', flip);
+    // The title beside the chevron is a click target too.
+    toggle.closest('.section-header')?.querySelector('h2')?.addEventListener('click', flip);
+  }
+}
+
 // Publish the TRUE viewport height as a CSS variable, corrected for the
 // auto-fit body zoom. Firefox resolves vh/dvh inside a zoomed body against
 // a viewport that comes up short (scales with screen — read as "the page
@@ -91,4 +134,5 @@ initResultCardControls();
 initTerminalDock();
 initIntentPulse();
 initModeToggle();
+initRailSections();
 initFitHeight();
