@@ -353,6 +353,20 @@ class TerminalSession:
             if pending:
                 await asyncio.gather(*pending, return_exceptions=True)
             self._tasks.clear()
+            # Drain output the child wrote just before exiting: the
+            # process-exit path can reach here before the read loop picked
+            # up the tail, and closing the fd would drop it (fast commands
+            # otherwise lose their final lines ~40% of the time).
+            fd = self.master_fd
+            if fd is not None:
+                for _ in range(32):
+                    try:
+                        chunk = await asyncio.to_thread(_read_ready, fd)
+                    except Exception:
+                        break
+                    if not chunk:
+                        break
+                    await self._emit(chunk.decode(errors="replace"))
             self._close_fd()
             self._closed = True
 
