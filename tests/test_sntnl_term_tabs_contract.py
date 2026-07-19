@@ -49,19 +49,37 @@ def test_sessions_are_isolated_per_tab():
     assert "const session = activeSession();" in src
 
 
-def test_palette_set_matches_gnome_terminal_builtins_and_persists():
+def test_palette_set_is_font_only_and_persists():
     src = _src(_TERM_JS)
 
-    for palette_id in ("sntnl", "ubuntu", "gnome", "tango", "linux", "xterm",
-                       "'solarized-dark'", "'solarized-light'"):
+    for palette_id in ("sntnl", "dissonance", "github", "'dark-pastel'",
+                       "tango", "linux", "xterm", "'solarized-dark'"):
         assert palette_id in src
     assert "const PALETTE_KEY = 'sntnl-term-palette';" in src
     assert "window.localStorage.setItem(PALETTE_KEY, state.palette);" in src
-    # Ubuntu's aubergine background — the marker that real palettes paint
-    # their own ground instead of the transparent house theme.
-    assert "'#300a24'" in src
+    # Font-only palettes (operator 2026-07-19): every palette keeps the
+    # transparent glass ground; only foreground + ANSI slots change.
+    assert src.count("background: 'rgba(2, 2, 1, 0)',") == 2
+    # A saved id that no longer exists must fall back to sntnl, not crash.
+    assert "if (saved && PALETTES[saved]) {" in src
 
     css = _src(_CSS)
-    assert '.term-xterm[data-palette="sntnl"] .xterm-viewport' in css
+    assert ".term-xterm .xterm-viewport" in css
     assert ".term-session-mount" in css
     assert ".term-tab-wrap" in css
+
+
+def test_last_row_cursor_outline_has_bottom_clearance():
+    css = _src(_CSS)
+    rule = css[css.index(".term-xterm .xterm {") :]
+    rule = rule[: rule.index("}") + 1]
+
+    assert "padding: 0 0 3px;" in rule
+
+
+def test_cursor_outline_is_inset_so_all_four_sides_render():
+    css = _src(_CSS)
+    rule = css[css.index(".term-xterm .xterm-cursor-outline {") :]
+    rule = rule[: rule.index("}") + 1]
+
+    assert "outline-offset: -1px !important;" in rule

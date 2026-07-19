@@ -67,6 +67,29 @@ async def test_terminal_session_opens_bridges_input_resizes_and_closes_child():
 
 
 @pytest.mark.asyncio
+async def test_terminal_session_declares_color_terminal_env():
+    # Under systemd there is no TERM in the service env; the PTY must declare
+    # its own capabilities or shells render colorless (the no-ls-colors bug).
+    output: list[str] = []
+
+    async def capture(data: str) -> None:
+        output.append(data)
+
+    sh = shutil.which("sh")
+    if not sh:
+        pytest.skip("sh is required")
+    session = TerminalSession(
+        capture, argv=[sh, "-c", 'printf "T=%s C=%s\\n" "$TERM" "$COLORTERM"'],
+        idle_timeout_s=30,
+    )
+    await session.start()
+    try:
+        await _wait_for(lambda: "T=xterm-256color C=truecolor" in "".join(output), timeout=3.0)
+    finally:
+        await session.close()
+
+
+@pytest.mark.asyncio
 async def test_terminal_session_idle_timeout_closes_inactive_child():
     output: list[str] = []
 

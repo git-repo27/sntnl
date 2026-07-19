@@ -201,12 +201,19 @@ class TerminalSession:
             flags = fcntl.fcntl(master_fd, fcntl.F_GETFL)
             fcntl.fcntl(master_fd, fcntl.F_SETFL, flags | os.O_NONBLOCK)
             await self.resize(self.rows, self.cols)
+            # Declare terminal capabilities like a real emulator: under
+            # systemd there is no TERM at all, so shells and ls/dircolors
+            # render colorless. xterm.js speaks xterm-256color + truecolor.
+            env = dict(os.environ)
+            env["TERM"] = "xterm-256color"
+            env["COLORTERM"] = "truecolor"
             self.process = await asyncio.create_subprocess_exec(
                 *self.argv,
                 stdin=slave_fd,
                 stdout=slave_fd,
                 stderr=slave_fd,
                 cwd=str(self.cwd),
+                env=env,
                 preexec_fn=os.setsid,
             )
         except Exception:

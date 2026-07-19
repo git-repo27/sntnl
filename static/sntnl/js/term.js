@@ -15,32 +15,38 @@ const DEFAULT_MARKET_SYMBOL = 'SPY';
 const MAX_TABS = 4;
 const PALETTE_KEY = 'sntnl-term-palette';
 
-// GNOME Terminal's built-in schemes (the set Ubuntu's native terminal
-// offers), plus the SNTNL house theme. Colors: the 8 normal + 8 bright
-// ANSI slots in standard order.
+// Palettes are FONT-ONLY (operator 2026-07-19): they recolor the foreground
+// and the 16 ANSI slots while every palette keeps the dock's transparent
+// glass ground. Values verified against Gogh's themes.json (Dissonance,
+// Github Dark, Dark Pastel). Colors: 8 normal + 8 bright ANSI in order.
 const PALETTES = {
   sntnl: { label: 'SNTNL', colors: null },
-  ubuntu: {
-    label: 'UBUNTU',
-    background: '#300a24',
+  dissonance: {
+    label: 'DISSONANCE',
     foreground: '#ffffff',
     colors: [
-      '#2e3436', '#cc0000', '#4e9a06', '#c4a000', '#3465a4', '#75507b', '#06989a', '#d3d7cf',
-      '#555753', '#ef2929', '#8ae234', '#fce94f', '#729fcf', '#ad7fa8', '#34e2e2', '#eeeeec'
+      '#000000', '#dc322f', '#56db3a', '#ff8400', '#0084d4', '#b729d9', '#ccccff', '#ffffff',
+      '#d6dbe5', '#dc322f', '#56db3a', '#ff8400', '#0084d4', '#b729d9', '#ccccff', '#ffffff'
     ]
   },
-  gnome: {
-    label: 'GNOME',
-    background: '#171421',
-    foreground: '#d0cfcc',
+  github: {
+    label: 'GITHUB',
+    foreground: '#c9d1d9',
     colors: [
-      '#171421', '#c01c28', '#26a269', '#a2734c', '#12488b', '#a347ba', '#2aa1b3', '#d0cfcc',
-      '#5e5c64', '#f66151', '#33da7a', '#e9ad0c', '#2a7bde', '#c061cb', '#33c7de', '#ffffff'
+      '#000000', '#f78166', '#56d364', '#e3b341', '#6ca4f8', '#db61a2', '#2b7489', '#ffffff',
+      '#4d4d4d', '#f78166', '#56d364', '#e3b341', '#6ca4f8', '#db61a2', '#2b7489', '#ffffff'
+    ]
+  },
+  'dark-pastel': {
+    label: 'DARK PASTEL',
+    foreground: '#ffffff',
+    colors: [
+      '#000000', '#ff5555', '#55ff55', '#ffff55', '#5555ff', '#ff55ff', '#55ffff', '#bbbbbb',
+      '#555555', '#ff5555', '#55ff55', '#ffff55', '#5555ff', '#ff55ff', '#55ffff', '#ffffff'
     ]
   },
   tango: {
     label: 'TANGO',
-    background: '#2e3436',
     foreground: '#d3d7cf',
     colors: [
       '#2e3436', '#cc0000', '#4e9a06', '#c4a000', '#3465a4', '#75507b', '#06989a', '#d3d7cf',
@@ -49,7 +55,6 @@ const PALETTES = {
   },
   linux: {
     label: 'LINUX',
-    background: '#000000',
     foreground: '#aaaaaa',
     colors: [
       '#000000', '#aa0000', '#00aa00', '#aa5500', '#0000aa', '#aa00aa', '#00aaaa', '#aaaaaa',
@@ -58,7 +63,6 @@ const PALETTES = {
   },
   xterm: {
     label: 'XTERM',
-    background: '#000000',
     foreground: '#e5e5e5',
     colors: [
       '#000000', '#cd0000', '#00cd00', '#cdcd00', '#0000ee', '#cd00cd', '#00cdcd', '#e5e5e5',
@@ -67,17 +71,7 @@ const PALETTES = {
   },
   'solarized-dark': {
     label: 'SOLARIZED DARK',
-    background: '#002b36',
     foreground: '#839496',
-    colors: [
-      '#073642', '#dc322f', '#859900', '#b58900', '#268bd2', '#d33682', '#2aa198', '#eee8d5',
-      '#002b36', '#cb4b16', '#586e75', '#657b83', '#839496', '#6c71c4', '#93a1a1', '#fdf6e3'
-    ]
-  },
-  'solarized-light': {
-    label: 'SOLARIZED LIGHT',
-    background: '#fdf6e3',
-    foreground: '#657b83',
     colors: [
       '#073642', '#dc322f', '#859900', '#b58900', '#268bd2', '#d33682', '#2aa198', '#eee8d5',
       '#002b36', '#cb4b16', '#586e75', '#657b83', '#839496', '#6c71c4', '#93a1a1', '#fdf6e3'
@@ -133,22 +127,22 @@ function terminalTheme() {
     cursor: cssVar('--accent', '#e8b34a'),
     cursorAccent: cssVar('--bg-deep', '#020201'),
     selectionBackground: cssVar('--accent-soft', 'rgba(232, 179, 74, 0.18)'),
-    // True ANSI-dark palette: TUI output keeps real reds/greens/blues
-    // instead of the old all-amber remap.
+    // Dark ANSI set (operator 2026-07-19): deep saturated normals with
+    // restrained brights — TUI output reads inked, not neon.
     black: '#0a0a0a',
     brightBlack: '#5c5852',
-    red: '#ff5f56',
-    brightRed: '#ff8078',
-    green: '#5af78e',
-    brightGreen: '#8affab',
-    yellow: '#f3f99d',
-    brightYellow: '#fffdc2',
-    blue: '#57c7ff',
-    brightBlue: '#8fd8ff',
-    magenta: '#ff6ac1',
-    brightMagenta: '#ff92d0',
-    cyan: '#9aedfe',
-    brightCyan: '#c5f5ff',
+    red: '#b3403a',
+    brightRed: '#d95f55',
+    green: '#4e9a06',
+    brightGreen: '#73b455',
+    yellow: '#b58900',
+    brightYellow: '#d3ab4a',
+    blue: '#3465a4',
+    brightBlue: '#6e9fd4',
+    magenta: '#75507b',
+    brightMagenta: '#a07fb8',
+    cyan: '#2aa198',
+    brightCyan: '#4db6ac',
     white: cssVar('--text', '#e9dcc0'),
     brightWhite: cssVar('--text-hi', '#fff4d8')
   };
@@ -163,11 +157,13 @@ function paletteTheme(id) {
     brightBlack, brightRed, brightGreen, brightYellow,
     brightBlue, brightMagenta, brightCyan, brightWhite] = palette.colors;
   return {
-    background: palette.background,
+    // Font-only: every palette keeps the dock's transparent glass ground —
+    // only the foreground and ANSI slots change.
+    background: 'rgba(2, 2, 1, 0)',
     foreground: palette.foreground,
     cursor: palette.foreground,
-    cursorAccent: palette.background,
-    selectionBackground: 'rgba(128, 128, 128, 0.35)',
+    cursorAccent: cssVar('--bg-deep', '#020201'),
+    selectionBackground: cssVar('--accent-soft', 'rgba(232, 179, 74, 0.18)'),
     black, red, green, yellow, blue, magenta, cyan, white,
     brightBlack, brightRed, brightGreen, brightYellow,
     brightBlue, brightMagenta, brightCyan, brightWhite
@@ -292,11 +288,6 @@ function setView(view) {
 }
 
 function applyTheme() {
-  // The data attribute scopes the transparent-viewport CSS to the SNTNL
-  // palette; GNOME-terminal palettes paint their real backgrounds.
-  if (refs.mount) {
-    refs.mount.dataset.palette = state.palette;
-  }
   for (const session of state.sessions) {
     if (session.terminal) {
       session.terminal.options.theme = paletteTheme(state.palette);

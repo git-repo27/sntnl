@@ -1050,12 +1050,22 @@ body.is-dock-resizing { user-select: none; cursor: ns-resize; }
 
 .term-xterm .xterm {
   height: 100%;
-  padding: 0;
+  /* 3px bottom inset: keeps the last row clear of the clipped viewport
+     boundary. FitAddon subtracts this padding when sizing rows. */
+  padding: 0 0 3px;
 }
 
-/* Transparent viewport (orb glow shows through) only for the SNTNL house
-   palette — the GNOME-terminal palettes paint their real backgrounds. */
-.term-xterm[data-palette="sntnl"] .xterm-viewport {
+/* xterm draws the unfocused cursor as a 1px outline OUTSIDE the cell box;
+   whichever edge crossed a clipped row/viewport boundary vanished (bottom
+   at the last row, then top — the 3-of-4-sides bug). Inset the outline so
+   all four sides always render inside the cell. */
+.term-xterm .xterm-cursor-outline {
+  outline-offset: -1px !important;
+}
+
+/* Transparent viewport for every palette (font-only palettes, operator
+   2026-07-19): the orb glow always shows through the glass ground. */
+.term-xterm .xterm-viewport {
   background: transparent !important;
 }
 
