@@ -22,6 +22,8 @@ const refs = {
   instruction: document.getElementById('code-instruction'),
   run: document.getElementById('code-run'),
   scan: document.getElementById('code-scan'),
+  thisRun: document.getElementById('code-this-run'),
+  restorePreRun: document.getElementById('code-restore-pre-run'),
   agentLog: document.getElementById('code-agent-log'),
   diffCards: document.getElementById('code-diff-cards'),
   applyBar: document.getElementById('code-apply-bar'),
@@ -37,7 +39,9 @@ const state = {
   openPath: '',
   dirty: false,
   running: false,
-  diffPaths: []
+  diffPaths: [],
+  lastRun: null,
+  thisRun: false
 };
 
 const MODE_BY_EXT = {
@@ -255,15 +259,58 @@ function logLine(text, className = '') {
   refs.agentLog.scrollTop = refs.agentLog.scrollHeight;
 }
 
+function updateCheckpointControls() {
+  const hasBefore = Boolean(state.lastRun?.beforeRef);
+  const hasPair = Boolean(hasBefore && state.lastRun?.afterRef);
+  if (!hasPair) state.thisRun = false;
+  if (refs.thisRun) {
+    refs.thisRun.disabled = !hasPair;
+    refs.thisRun.textContent = state.thisRun ? 'THIS RUN: ON' : 'THIS RUN';
+    refs.thisRun.setAttribute('aria-pressed', state.thisRun ? 'true' : 'false');
+  }
+  if (refs.restorePreRun) {
+    refs.restorePreRun.hidden = !hasBefore;
+    refs.restorePreRun.disabled = state.running;
+  }
+}
+
+async function createCheckpoint(rootId, runId, seq) {
+  try {
+    const result = await fetchJson(
+      `/api/sntnl/workspace/${encodeURIComponent(rootId)}/checkpoint`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ run_id: runId, seq })
+      }
+    );
+    return result.ref || '';
+  } catch (error) {
+    logLine(`checkpoint failed: ${error.message}`, 'is-error');
+    return '';
+  }
+}
+
 async function runAgent() {
   const root = currentRoot();
   const instruction = refs.instruction.value.trim();
   if (!root || !instruction || state.running) return;
+  const runRootId = state.rootId;
+  const runId = `r${Date.now().toString(36)}`;
   state.running = true;
   refs.run.disabled = true;
+  refs.rootSelect.disabled = true;
   refs.agentLog.replaceChildren();
+  state.lastRun = null;
+  state.thisRun = false;
+  updateCheckpointControls();
   setStatus('AGENT RUNNING');
   logLine(`▸ ${instruction}`, 'is-instruction');
+  const beforeRef = await createCheckpoint(runRootId, runId, 0);
+  if (beforeRef) {
+    state.lastRun = { runId, beforeRef, afterRef: '' };
+    updateCheckpointControls();
+  }
 
   try {
     // chat_stream rejects unknown session ids, so create a bare session per
@@ -339,8 +386,14 @@ async function runAgent() {
     logLine(`✕ ${error.message}`, 'is-error');
     setStatus('AGENT FAILED', true);
   } finally {
+    const afterRef = await createCheckpoint(runRootId, runId, 1);
+    if (beforeRef) {
+      state.lastRun = { runId, beforeRef, afterRef };
+    }
     state.running = false;
     refs.run.disabled = false;
+    refs.rootSelect.disabled = false;
+    updateCheckpointControls();
     await scanChanges({ quiet: false });
     if (state.openPath) {
       // refresh the open file — the agent may have edited it
@@ -393,7 +446,15 @@ function renderDiffInto(pre, diffText) {
 async function scanChanges({ quiet } = {}) {
   if (!state.rootId) return;
   try {
-    const payload = await fetchJson(api('/diff'));
+    let path = '/diff';
+    if (state.thisRun && state.lastRun?.beforeRef && state.lastRun?.afterRef) {
+      const query = new URLSearchParams({
+        from_ref: state.lastRun.beforeRef,
+        to_ref: state.lastRun.afterRef
+      });
+      path = `/checkpoint-diff?${query}`;
+    }
+    const payload = await fetchJson(api(path));
     refs.diffCards.replaceChildren();
     state.diffPaths = [];
     if (!payload.git) {
@@ -407,9 +468,32 @@ async function scanChanges({ quiet } = {}) {
       refs.diffCards.appendChild(diffCard(file));
     }
     refs.applyBar.hidden = files.length === 0;
-    if (!quiet) setStatus(files.length ? `${files.length} CHANGED FILE${files.length > 1 ? 'S' : ''}` : 'WORKING TREE CLEAN');
+    if (!quiet) {
+      const clean = state.thisRun ? 'NO CHANGES THIS RUN' : 'WORKING TREE CLEAN';
+      setStatus(files.length ? `${files.length} CHANGED FILE${files.length > 1 ? 'S' : ''}` : clean);
+    }
   } catch (error) {
     if (!quiet) setStatus(`DIFF: ${error.message}`, true);
+  }
+}
+
+async function restorePreRun() {
+  const beforeRef = state.lastRun?.beforeRef;
+  if (!beforeRef || state.running) return;
+  if (!window.confirm('Restore the workspace to its pre-run checkpoint?')) return;
+  try {
+    await fetchJson(api('/checkpoint-restore'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ref: beforeRef })
+    });
+    state.thisRun = false;
+    updateCheckpointControls();
+    await renderTree();
+    await scanChanges({ quiet: false });
+    setStatus('PRE-RUN CHECKPOINT RESTORED');
+  } catch (error) {
+    setStatus(`RESTORE: ${error.message}`, true);
   }
 }
 
@@ -458,6 +542,9 @@ function initCodePanel() {
   refs.rootSelect?.addEventListener('change', async () => {
     state.rootId = refs.rootSelect.value;
     state.openPath = '';
+    state.lastRun = null;
+    state.thisRun = false;
+    updateCheckpointControls();
     refs.fileLabel.textContent = 'NO FILE OPEN';
     state.editor?.setValue('');
     await renderTree();
@@ -467,6 +554,13 @@ function initCodePanel() {
   refs.save?.addEventListener('click', saveFile);
   refs.run?.addEventListener('click', runAgent);
   refs.scan?.addEventListener('click', () => scanChanges({ quiet: false }));
+  refs.thisRun?.addEventListener('click', async () => {
+    if (!state.lastRun?.beforeRef || !state.lastRun?.afterRef) return;
+    state.thisRun = !state.thisRun;
+    updateCheckpointControls();
+    await scanChanges({ quiet: false });
+  });
+  refs.restorePreRun?.addEventListener('click', restorePreRun);
   refs.applyAll?.addEventListener('click', () => state.diffPaths.length && applyPaths(state.diffPaths));
   refs.rejectAll?.addEventListener('click', () => state.diffPaths.length && rejectPaths(state.diffPaths));
   document.addEventListener('keydown', (event) => {
@@ -475,6 +569,7 @@ function initCodePanel() {
       saveFile();
     }
   });
+  updateCheckpointControls();
 }
 
 initCodePanel();

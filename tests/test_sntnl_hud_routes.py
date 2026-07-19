@@ -1,6 +1,7 @@
 """Route coverage for the S.N.T.N.L HUD shell."""
 
 import asyncio
+import subprocess
 import sys
 import time
 from datetime import datetime, timezone
@@ -721,6 +722,115 @@ def test_workspace_tree_and_file_roundtrip(monkeypatch, authenticated_client, tm
 
     escape = authenticated_client.get("/api/sntnl/workspace/r1/file", params={"path": "../etc/passwd"})
     assert escape.status_code == 400
+
+
+def test_workspace_checkpoint_requires_auth_and_admin(monkeypatch):
+    if not app_module.AUTH_ENABLED:
+        pytest.skip("auth middleware was disabled when app.py was imported")
+
+    monkeypatch.setattr(
+        app_module.auth_manager,
+        "_config",
+        {"users": {"bob": {"password_hash": "hash", "is_admin": False}}},
+    )
+    monkeypatch.setattr(app_module.auth_manager, "_sessions", {})
+    client = TestClient(app_module.app, follow_redirects=False)
+    unauthenticated = client.post(
+        "/api/sntnl/workspace/r1/checkpoint", json={"run_id": "run", "seq": 0}
+    )
+    assert unauthenticated.status_code == 401
+
+    monkeypatch.setattr(
+        app_module.auth_manager,
+        "_sessions",
+        {_TOKEN: {"username": "bob", "expiry": time.time() + 3600}},
+    )
+    non_admin = client.post(
+        "/api/sntnl/workspace/r1/checkpoint",
+        cookies={SESSION_COOKIE: _TOKEN},
+        json={"run_id": "run", "seq": 0},
+    )
+    assert non_admin.status_code == 403
+
+
+def test_workspace_checkpoint_unknown_root_404(monkeypatch, authenticated_client):
+    monkeypatch.setattr(hud_routes, "list_roots", lambda: {})
+    response = authenticated_client.post(
+        "/api/sntnl/workspace/nope/checkpoint", json={"run_id": "run", "seq": 0}
+    )
+    assert response.status_code == 404
+
+
+def test_workspace_checkpoint_invalid_inputs_400(monkeypatch, authenticated_client, tmp_path):
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    monkeypatch.setattr(
+        hud_routes,
+        "list_roots",
+        lambda: {"r1": {"id": "r1", "label": "R1", "path": str(tmp_path)}},
+    )
+
+    bad_run = authenticated_client.post(
+        "/api/sntnl/workspace/r1/checkpoint", json={"run_id": "bad/run", "seq": 0}
+    )
+    bad_ref = authenticated_client.post(
+        "/api/sntnl/workspace/r1/checkpoint-restore", json={"ref": "HEAD"}
+    )
+
+    assert bad_run.status_code == 400
+    assert bad_run.json()["detail"] == "invalid checkpoint run_id"
+    assert bad_ref.status_code == 400
+    assert bad_ref.json()["detail"] == "invalid checkpoint ref"
+
+
+def test_workspace_checkpoint_routes_end_to_end(monkeypatch, authenticated_client, tmp_path):
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "config", "user.email", "route@test"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "config", "user.name", "Route Test"], cwd=tmp_path, check=True)
+    tracked = tmp_path / "tracked.txt"
+    tracked.write_text("before\n")
+    subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "commit", "-qm", "initial"], cwd=tmp_path, check=True)
+    monkeypatch.setattr(
+        hud_routes,
+        "list_roots",
+        lambda: {"r1": {"id": "r1", "label": "R1", "path": str(tmp_path)}},
+    )
+
+    before = authenticated_client.post(
+        "/api/sntnl/workspace/r1/checkpoint", json={"run_id": "route-run", "seq": 0}
+    )
+    assert before.status_code == 200
+    tracked.write_text("after\n")
+    created = tmp_path / "created.txt"
+    created.write_text("new\n")
+    after = authenticated_client.post(
+        "/api/sntnl/workspace/r1/checkpoint", json={"run_id": "route-run", "seq": 1}
+    )
+    assert after.status_code == 200
+
+    diff = authenticated_client.get(
+        "/api/sntnl/workspace/r1/checkpoint-diff",
+        params={"from_ref": before.json()["ref"], "to_ref": after.json()["ref"]},
+    )
+    assert diff.status_code == 200
+    assert {row["path"] for row in diff.json()["files"]} == {"tracked.txt", "created.txt"}
+
+    listed = authenticated_client.get(
+        "/api/sntnl/workspace/r1/checkpoints", params={"run_id": "route-run"}
+    )
+    assert listed.status_code == 200
+    assert [row["seq"] for row in listed.json()] == [0, 1]
+
+    restored = authenticated_client.post(
+        "/api/sntnl/workspace/r1/checkpoint-restore", json={"ref": before.json()["ref"]}
+    )
+    assert restored.status_code == 200
+    assert tracked.read_text() == "before\n"
+    assert not created.exists()
+    status = subprocess.run(
+        ["git", "status", "--porcelain"], cwd=tmp_path, check=True, capture_output=True
+    )
+    assert status.stdout == b""
 
 
 def test_brain_search_merges_kinds_and_keeps_labels_short(monkeypatch):

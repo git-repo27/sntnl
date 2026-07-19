@@ -132,16 +132,20 @@ def write_file(root_path: str, rel_path: str, content: str) -> Dict[str, Any]:
     return {"path": rel_path, "size": len(payload)}
 
 
-async def _git(root_path: str, *args: str) -> tuple[int, str, str]:
+async def _git(
+    root_path: str,
+    *args: str,
+    env: Optional[Dict[str, str]] = None,
+) -> tuple[int, str, str]:
     # GIT_LITERAL_PATHSPECS=1: every path arg is taken verbatim — no glob or
     # pathspec-magic expansion — so a filename can never widen the file set
     # git acts on (defence-in-depth behind _safe_change_path).
-    env = {**os.environ, "GIT_LITERAL_PATHSPECS": "1"}
+    git_env = {**os.environ, **(env or {}), "GIT_LITERAL_PATHSPECS": "1"}
     proc = await asyncio.create_subprocess_exec(
         "git", "-C", root_path, "-c", "core.quotepath=false", *args,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
-        env=env,
+        env=git_env,
     )
     try:
         out, err = await asyncio.wait_for(proc.communicate(), timeout=GIT_TIMEOUT_S)

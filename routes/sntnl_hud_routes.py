@@ -40,6 +40,12 @@ from services.workspace import (
     read_file,
     write_file,
 )
+from services.workspace.checkpoints import (
+    capture as capture_checkpoint,
+    diff_refs as diff_checkpoint_refs,
+    list_refs as list_checkpoint_refs,
+    restore as restore_checkpoint,
+)
 from services.sntnl_intents import (
     INTENTS,
     ensure_intent_task,
@@ -804,6 +810,48 @@ def setup_sntnl_hud_routes(task_scheduler=None) -> APIRouter:
         root = _workspace_root(root_id)
         try:
             return await git_changes(root["path"])
+        except WorkspaceError as exc:
+            raise HTTPException(400, str(exc))
+
+    @router.post("/api/sntnl/workspace/{root_id}/checkpoint")
+    async def workspace_checkpoint(request: Request, root_id: str):
+        _workspace_guards(request)
+        root = _workspace_root(root_id)
+        body = await request.json()
+        try:
+            return await capture_checkpoint(root["path"], body.get("run_id"), body.get("seq"))
+        except WorkspaceError as exc:
+            raise HTTPException(400, str(exc))
+
+    @router.get("/api/sntnl/workspace/{root_id}/checkpoint-diff")
+    async def workspace_checkpoint_diff(
+        request: Request, root_id: str, from_ref: str, to_ref: str
+    ):
+        _workspace_guards(request)
+        root = _workspace_root(root_id)
+        try:
+            return await diff_checkpoint_refs(root["path"], from_ref, to_ref)
+        except WorkspaceError as exc:
+            raise HTTPException(400, str(exc))
+
+    @router.post("/api/sntnl/workspace/{root_id}/checkpoint-restore")
+    async def workspace_checkpoint_restore(request: Request, root_id: str):
+        _workspace_guards(request)
+        root = _workspace_root(root_id)
+        body = await request.json()
+        try:
+            return await restore_checkpoint(root["path"], body.get("ref"))
+        except WorkspaceError as exc:
+            raise HTTPException(400, str(exc))
+
+    @router.get("/api/sntnl/workspace/{root_id}/checkpoints")
+    async def workspace_checkpoints(
+        request: Request, root_id: str, run_id: Optional[str] = None
+    ):
+        _workspace_guards(request)
+        root = _workspace_root(root_id)
+        try:
+            return await list_checkpoint_refs(root["path"], run_id)
         except WorkspaceError as exc:
             raise HTTPException(400, str(exc))
 
