@@ -2668,17 +2668,33 @@ body.is-code-resizing { user-select: none; cursor: col-resize; }
 
 .code-model-select {
   max-width: 190px;
-  min-height: 26px;
-  padding: 2px 6px;
+  min-height: 24px;
+  padding: 1px 6px;
   border: 1px solid var(--border);
   border-radius: 3px;
   color: var(--text-lo);
   background: var(--shade-soft);
   font: inherit;
-  font-size: 13px;
+  font-size: 12px;
   letter-spacing: 0.05em;
+  text-transform: none;
 }
 .code-model-select:not([data-auto="true"]) { color: var(--accent); border-color: var(--border-strong); }
+.code-pane-head .code-model-select { margin-right: auto; }
+
+.code-host-select {
+  margin-left: 8px;
+  min-height: 24px;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  color: var(--text-lo);
+  background: var(--shade-soft);
+  font: inherit;
+  font-size: 12px;
+  letter-spacing: 0.1em;
+  vertical-align: middle;
+}
 
 /* Review views are mutually exclusive — a segmented group states that;
    the lit segment is the view currently on screen. */

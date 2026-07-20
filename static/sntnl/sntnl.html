@@ -352,7 +352,12 @@
 
   <section id="code-panel" class="code-panel" hidden aria-label="Code workspace">
     <header class="code-topbar">
-      <h2>CODE <span class="section-tag">WORKSPACE.G</span></h2>
+      <h2>CODE
+        <select id="code-host" class="code-host-select" aria-label="Target host">
+          <option value="thinkpad">THINKPAD</option>
+          <option value="4070">4070</option>
+        </select>
+      </h2>
       <select id="code-root" aria-label="Workspace root"></select>
       <span id="code-status" class="term-view-status">IDLE</span>
       <button id="code-voice-settings" class="hud-mini-button" type="button">VOICE</button>
@@ -385,7 +390,12 @@
       </div>
       <div id="code-divider-right" class="code-divider" role="separator" aria-orientation="vertical" aria-label="Resize agent pane" title="Drag to resize · double-click to reset"></div>
       <aside class="code-agent-pane" aria-label="Agent edit">
-        <div class="code-pane-head"><span>AGENT EDIT</span><span class="section-tag">DIFF.REVIEW</span></div>
+        <div class="code-pane-head">
+          <select id="code-model" class="code-model-select" aria-label="Agent model">
+            <option value="">MODEL: AUTO</option>
+          </select>
+          <span>AGENT EDIT</span><span class="section-tag">DIFF.REVIEW</span>
+        </div>
         <div id="code-chat-pill" class="code-chat-pill" hidden></div>
         <div id="code-skill-pills" class="code-skill-pills" hidden></div>
         <div class="code-instruction-wrap">
@@ -402,9 +412,6 @@
               aria-pressed="false" aria-label="Run mode: edit">EDIT</button>
             <button id="code-isolated" class="hud-mini-button code-isolated" type="button"
               aria-pressed="false">ISOLATED</button>
-            <select id="code-model" class="code-model-select" aria-label="Agent model">
-              <option value="">MODEL: AUTO</option>
-            </select>
           </div>
           <div class="code-view-group" role="group" aria-label="Change views">
             <button id="code-scan" class="hud-mini-button" type="button">CHANGES</button>

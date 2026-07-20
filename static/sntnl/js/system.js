@@ -231,6 +231,11 @@ function setHost(host) {
   document.dispatchEvent(new CustomEvent('sntnl-host-change', { detail: { host: next } }));
 }
 
+// Seam for other surfaces (CODE panel host picker) to drive the same
+// single-source-of-truth host instead of forking their own state.
+window.sntnlSetHost = setHost;
+window.sntnlGetHost = () => state.host;
+
 function summaryText(label, metric, withTemp = true) {
   const parts = [label];
   const pct = percent(metric?.percent);

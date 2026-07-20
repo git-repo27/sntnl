@@ -29,6 +29,7 @@ const refs = {
   runMode: document.getElementById('code-run-mode'),
   isolated: document.getElementById('code-isolated'),
   modelSelect: document.getElementById('code-model'),
+  hostSelect: document.getElementById('code-host'),
   scan: document.getElementById('code-scan'),
   thisRun: document.getElementById('code-this-run'),
   runs: document.getElementById('code-runs'),
@@ -303,38 +304,65 @@ function setIsolated(on) {
   refs.isolated?.setAttribute('aria-pressed', state.isolated ? 'true' : 'false');
 }
 
-// ── agent model selector ──
+// ── target host + agent model selector ──
+
+function currentCodeHost() {
+  return refs.hostSelect?.value === '4070' ? '4070' : 'thinkpad';
+}
+
+function endpointHost(item) {
+  // Tunnel range 17010-17019 publishes 4070 services on ThinkPad loopback;
+  // names/categories carry "4070" for those endpoints by convention.
+  const hay = `${item.endpoint_name || ''} ${item.category || ''} ${item.url || ''}`.toLowerCase();
+  if (hay.includes('4070') || /:1701\d\b/.test(hay)) return '4070';
+  return 'thinkpad';
+}
+
+function renderModelOptions() {
+  if (!refs.modelSelect) return;
+  const host = currentCodeHost();
+  const items = state.modelItems || [];
+  const current = refs.modelSelect.value;
+  refs.modelSelect.replaceChildren();
+  const auto = document.createElement('option');
+  auto.value = '';
+  auto.textContent = 'MODEL: AUTO';
+  refs.modelSelect.appendChild(auto);
+  for (const item of items) {
+    if ((item.model_type || 'llm') !== 'llm') continue;
+    if (endpointHost(item) !== host) continue;
+    const models = Array.isArray(item.models) ? item.models : [];
+    const display = Array.isArray(item.models_display) ? item.models_display : [];
+    models.forEach((modelId, index) => {
+      const option = document.createElement('option');
+      option.value = `${item.endpoint_id || ''}::${modelId}`;
+      const label = display[index] || modelId;
+      option.textContent = `${item.endpoint_name || 'endpoint'} · ${label}${item.offline ? ' (offline)' : ''}`;
+      refs.modelSelect.appendChild(option);
+    });
+  }
+  if (Array.from(refs.modelSelect.options).some((o) => o.value === current)) {
+    refs.modelSelect.value = current;
+  }
+  refs.modelSelect.dataset.auto = refs.modelSelect.value === '' ? 'true' : 'false';
+}
 
 async function loadModelOptions() {
   if (!refs.modelSelect) return;
   try {
     const payload = await fetchJson('/api/models?background=false');
-    const items = Array.isArray(payload.items) ? payload.items : [];
-    const current = refs.modelSelect.value;
-    refs.modelSelect.replaceChildren();
-    const auto = document.createElement('option');
-    auto.value = '';
-    auto.textContent = 'MODEL: AUTO';
-    refs.modelSelect.appendChild(auto);
-    for (const item of items) {
-      if ((item.model_type || 'llm') !== 'llm') continue;
-      const models = Array.isArray(item.models) ? item.models : [];
-      const display = Array.isArray(item.models_display) ? item.models_display : [];
-      models.forEach((modelId, index) => {
-        const option = document.createElement('option');
-        option.value = `${item.endpoint_id || ''}::${modelId}`;
-        const label = display[index] || modelId;
-        option.textContent = `${item.endpoint_name || 'endpoint'} · ${label}${item.offline ? ' (offline)' : ''}`;
-        refs.modelSelect.appendChild(option);
-      });
-    }
-    if (Array.from(refs.modelSelect.options).some((o) => o.value === current)) {
-      refs.modelSelect.value = current;
-    }
-    refs.modelSelect.dataset.auto = refs.modelSelect.value === '' ? 'true' : 'false';
+    state.modelItems = Array.isArray(payload.items) ? payload.items : [];
+    renderModelOptions();
   } catch (error) {
     flashStatus(`MODELS: ${error.message}`, true);
   }
+}
+
+function setCodeHost(host, propagate) {
+  const next = host === '4070' ? '4070' : 'thinkpad';
+  if (refs.hostSelect) refs.hostSelect.value = next;
+  renderModelOptions();
+  if (propagate && typeof window.sntnlSetHost === 'function') window.sntnlSetHost(next);
 }
 
 function selectedModel() {
@@ -2141,6 +2169,11 @@ function initCodePanel() {
   refs.modelSelect?.addEventListener('change', () => {
     refs.modelSelect.dataset.auto = refs.modelSelect.value === '' ? 'true' : 'false';
   });
+  refs.hostSelect?.addEventListener('change', () => setCodeHost(refs.hostSelect.value, true));
+  document.addEventListener('sntnl-host-change', (event) => {
+    setCodeHost(event.detail?.host, false);
+  });
+  if (typeof window.sntnlGetHost === 'function') setCodeHost(window.sntnlGetHost(), false);
   refs.instruction?.addEventListener('input', updateSkillPicker);
   refs.instruction?.addEventListener('keydown', (event) => {
     if (!state.skillToken || refs.skillPicker?.hidden) return;
