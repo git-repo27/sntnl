@@ -148,6 +148,12 @@ Reviews: `docs/reviews/2026-07-13-deep-code-review.md` (Codex, 18 P1/14 P2)
       vanished / size dead" report; client now redirects on 401 @
       7292da3). Candidate fix: persist sessions across restarts (the
       remember-me seam) — small dedicated chunk, touch auth carefully.
+- [x] PTY timeout test intermittent CLOSED @ f8aad7c (2026-07-20):
+      reproduced 10/36 under 3-way contention stress; 0.05s timeout can
+      kill the shell mid-first-statement → pgid file absent OR empty
+      (redirect creates before ps writes) → legitimate no-survivors pass
+      now recognized; 0/36 after. Stress lesson: concurrent pytest runs
+      need separate --basetemp (shared /tmp/pytest-of prunes live dirs).
 - P2 notes from Chunk 1 sweep: only `shell` grants full tool access (a
   hand-edited DB scope "admin" row would be restricted — fail-closed, fine);
   mutating auth routes 500 (not friendly 503) while auth.json is damaged —
