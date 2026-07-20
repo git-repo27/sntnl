@@ -225,8 +225,9 @@ class TerminalSession:
             except OSError:
                 pass
 
+        self._read_task = asyncio.create_task(self._read_loop(), name="terminal-pty-read")
         self._tasks = {
-            asyncio.create_task(self._read_loop(), name="terminal-pty-read"),
+            self._read_task,
             asyncio.create_task(self._wait_process(), name="terminal-process-wait"),
             asyncio.create_task(self._idle_watchdog(), name="terminal-idle-watchdog"),
         }
@@ -347,7 +348,22 @@ class TerminalSession:
                 await self._terminate_process(proc)
 
             current = asyncio.current_task()
-            pending = [task for task in self._tasks if task is not current and not task.done()]
+            read_task = getattr(self, "_read_task", None)
+            # The read loop is never cancelled outright: cancelling it while
+            # its os.read thread holds freshly-read bytes discards them (the
+            # thread outlives the cancelled task). After the child dies the
+            # loop drains the PTY and exits on EOF by itself — await that,
+            # cancel only if it wedges.
+            if read_task is not None and read_task is not current and not read_task.done():
+                try:
+                    await asyncio.wait_for(asyncio.shield(read_task), timeout=1.5)
+                except (asyncio.TimeoutError, Exception):
+                    read_task.cancel()
+                    await asyncio.gather(read_task, return_exceptions=True)
+            pending = [
+                task for task in self._tasks
+                if task is not current and task is not read_task and not task.done()
+            ]
             for task in pending:
                 task.cancel()
             if pending:
