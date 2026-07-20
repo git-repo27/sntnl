@@ -372,10 +372,18 @@
       </div>
       <aside class="code-agent-pane" aria-label="Agent edit">
         <div class="code-pane-head"><span>AGENT EDIT</span><span class="section-tag">DIFF.REVIEW</span></div>
-        <textarea id="code-instruction" class="code-instruction" rows="3"
-          placeholder="Describe the change — the agent edits inside this workspace, you review the diff…"></textarea>
+        <div id="code-skill-pills" class="code-skill-pills" hidden></div>
+        <div class="code-instruction-wrap">
+          <textarea id="code-instruction" class="code-instruction" rows="3"
+            aria-controls="code-skill-picker" aria-expanded="false"
+            placeholder="Describe the change — type $ to pin a skill…"></textarea>
+          <div id="code-skill-picker" class="code-skill-picker" role="listbox"
+            aria-label="Skills" hidden></div>
+        </div>
         <div class="code-agent-actions">
           <button id="code-run" class="hud-mini-button" type="button">RUN AGENT</button>
+          <button id="code-run-mode" class="hud-mini-button code-run-mode" type="button"
+            aria-pressed="false" aria-label="Run mode: edit">EDIT</button>
           <button id="code-scan" class="hud-mini-button" type="button">SCAN CHANGES</button>
           <button id="code-this-run" class="hud-mini-button" type="button" aria-pressed="false" disabled>THIS RUN</button>
           <button id="code-runs" class="hud-mini-button" type="button" aria-pressed="false">RUNS</button>

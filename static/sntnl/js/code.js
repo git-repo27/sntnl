@@ -6,7 +6,10 @@
 const ROOTS_URL = '/api/sntnl/workspace/roots';
 const CHAT_URL = '/api/chat_stream';
 const SESSION_URL = '/api/session';
+const SKILLS_URL = '/api/skills/index';
 const MAX_LOG_LINES = 80;
+const SKILL_CACHE_MS = 60000;
+const MAX_PINNED_SKILLS = 5;
 
 const refs = {
   toggle: document.getElementById('code-toggle'),
@@ -20,7 +23,10 @@ const refs = {
   save: document.getElementById('code-save'),
   editorMount: document.getElementById('code-editor'),
   instruction: document.getElementById('code-instruction'),
+  skillPills: document.getElementById('code-skill-pills'),
+  skillPicker: document.getElementById('code-skill-picker'),
   run: document.getElementById('code-run'),
+  runMode: document.getElementById('code-run-mode'),
   scan: document.getElementById('code-scan'),
   thisRun: document.getElementById('code-this-run'),
   runs: document.getElementById('code-runs'),
@@ -45,7 +51,15 @@ const state = {
   lastRun: null,
   thisRun: false,
   runsOpen: false,
-  openTools: []
+  openTools: [],
+  selectedSkills: [],
+  skillsCache: [],
+  skillsFetchedAt: 0,
+  skillsLoading: null,
+  skillToken: null,
+  skillPickerIndex: 0,
+  runMode: 'edit',
+  statusTimer: null
 };
 
 const MODE_BY_EXT = {
@@ -60,6 +74,14 @@ function setStatus(text, isError = false) {
   if (!refs.status) return;
   refs.status.textContent = text;
   refs.status.classList.toggle('is-error', isError);
+}
+
+function flashStatus(text, isError = false) {
+  setStatus(text, isError);
+  window.clearTimeout(state.statusTimer);
+  state.statusTimer = window.setTimeout(() => {
+    if (!state.running) setStatus(state.rootId ? 'READY' : 'IDLE');
+  }, 1600);
 }
 
 function currentRoot() {
@@ -94,12 +116,148 @@ function openPanel() {
   if (!state.roots.length) {
     loadRoots();
   }
+  loadSkills(true);
 }
 
 function closePanel() {
   if (!refs.panel) return;
   refs.panel.hidden = true;
   refs.toggle?.setAttribute('aria-pressed', 'false');
+  closeSkillPicker();
+}
+
+// ── pinned skills + run mode ──
+
+async function loadSkills(force = false) {
+  const fresh = Date.now() - state.skillsFetchedAt < SKILL_CACHE_MS;
+  if (!force && fresh) return state.skillsCache;
+  if (state.skillsLoading) return state.skillsLoading;
+  state.skillsLoading = fetchJson(SKILLS_URL)
+    .then((payload) => {
+      state.skillsCache = Array.isArray(payload.index) ? payload.index : [];
+      state.skillsFetchedAt = Date.now();
+      return state.skillsCache;
+    })
+    .catch((error) => {
+      flashStatus(`SKILLS: ${error.message}`, true);
+      return state.skillsCache;
+    })
+    .finally(() => { state.skillsLoading = null; });
+  return state.skillsLoading;
+}
+
+function closeSkillPicker() {
+  state.skillToken = null;
+  state.skillPickerIndex = 0;
+  if (refs.skillPicker) refs.skillPicker.hidden = true;
+  refs.instruction?.setAttribute('aria-expanded', 'false');
+}
+
+function skillMatches() {
+  const query = String(state.skillToken?.query || '').toLowerCase();
+  return state.skillsCache.filter((skill) => {
+    const haystack = `${skill.name || ''} ${skill.description || ''}`.toLowerCase();
+    return haystack.includes(query) && !state.selectedSkills.includes(skill.name);
+  });
+}
+
+function renderSkillPicker() {
+  if (!refs.skillPicker || !state.skillToken) return;
+  refs.skillPicker.replaceChildren();
+  const matches = skillMatches();
+  state.skillPickerIndex = Math.max(0, Math.min(state.skillPickerIndex, matches.length - 1));
+  if (!matches.length) {
+    const empty = document.createElement('div');
+    empty.className = 'code-skill-empty';
+    empty.textContent = 'NO MATCHING SKILLS';
+    refs.skillPicker.appendChild(empty);
+    return;
+  }
+  matches.forEach((skill, index) => {
+    const option = document.createElement('button');
+    option.type = 'button';
+    option.id = `code-skill-option-${index}`;
+    option.className = `code-skill-option${index === state.skillPickerIndex ? ' is-active' : ''}`;
+    option.setAttribute('role', 'option');
+    option.setAttribute('aria-selected', index === state.skillPickerIndex ? 'true' : 'false');
+    const name = document.createElement('span');
+    name.className = 'code-skill-option-name';
+    name.textContent = skill.name || '';
+    const desc = document.createElement('span');
+    desc.className = 'code-skill-option-desc';
+    desc.textContent = skill.description || '';
+    option.append(name, desc);
+    option.addEventListener('click', () => selectSkill(skill.name));
+    refs.skillPicker.appendChild(option);
+  });
+  refs.instruction?.setAttribute(
+    'aria-activedescendant', `code-skill-option-${state.skillPickerIndex}`
+  );
+}
+
+async function updateSkillPicker() {
+  if (!refs.instruction) return;
+  const cursor = refs.instruction.selectionStart;
+  const before = refs.instruction.value.slice(0, cursor);
+  const start = before.lastIndexOf('$');
+  const validStart = start >= 0 && (start === 0 || /\s/.test(before[start - 1]));
+  const query = validStart ? before.slice(start + 1) : '';
+  if (!validStart || query.includes('\n') || query.length > 64) {
+    closeSkillPicker();
+    return;
+  }
+  state.skillToken = { start, end: cursor, query };
+  state.skillPickerIndex = 0;
+  refs.skillPicker.hidden = false;
+  refs.instruction.setAttribute('aria-expanded', 'true');
+  renderSkillPicker();
+  if (Date.now() - state.skillsFetchedAt >= SKILL_CACHE_MS) {
+    await loadSkills();
+    if (state.skillToken) renderSkillPicker();
+  }
+}
+
+function renderSkillPills() {
+  if (!refs.skillPills) return;
+  refs.skillPills.replaceChildren();
+  for (const name of state.selectedSkills) {
+    const pill = document.createElement('button');
+    pill.type = 'button';
+    pill.className = 'code-skill-pill';
+    pill.textContent = `${name} ×`;
+    pill.title = `Remove ${name}`;
+    pill.setAttribute('aria-label', `Remove skill ${name}`);
+    pill.addEventListener('click', () => {
+      state.selectedSkills = state.selectedSkills.filter((item) => item !== name);
+      renderSkillPills();
+    });
+    refs.skillPills.appendChild(pill);
+  }
+  refs.skillPills.hidden = state.selectedSkills.length === 0;
+}
+
+function selectSkill(name) {
+  if (!name || !state.skillToken || state.selectedSkills.includes(name)) return;
+  if (state.selectedSkills.length >= MAX_PINNED_SKILLS) {
+    flashStatus('MAX 5 SKILLS', true);
+    closeSkillPicker();
+    return;
+  }
+  const { start, end } = state.skillToken;
+  refs.instruction.setRangeText('', start, end, 'end');
+  state.selectedSkills.push(name);
+  renderSkillPills();
+  closeSkillPicker();
+  refs.instruction.focus();
+}
+
+function setRunMode(mode) {
+  state.runMode = mode === 'plan' ? 'plan' : 'edit';
+  if (!refs.runMode) return;
+  const isPlan = state.runMode === 'plan';
+  refs.runMode.textContent = isPlan ? 'PLAN' : 'EDIT';
+  refs.runMode.setAttribute('aria-pressed', isPlan ? 'true' : 'false');
+  refs.runMode.setAttribute('aria-label', `Run mode: ${state.runMode}`);
 }
 
 // ── roots + tree ──
@@ -371,6 +529,7 @@ function renderTouchedFiles() {
 
 function recordTouchedPath(path, rootPath, authoritative = false) {
   if (!state.lastRun || !path) return '';
+  if (state.lastRun.runMode === 'plan' && !authoritative) return '';
   const normalized = normalizedTouchedPath(path, rootPath);
   if (!normalized.path) return '';
   state.lastRun.touched.add(normalized.path);
@@ -491,6 +650,8 @@ async function runAgent() {
   if (!root || !instruction || state.running) return;
   const runRootId = state.rootId;
   const runId = `r${Date.now().toString(36)}`;
+  const runSkills = [...state.selectedSkills];
+  const runMode = state.runMode;
   state.running = true;
   refs.run.disabled = true;
   refs.rootSelect.disabled = true;
@@ -501,7 +662,8 @@ async function runAgent() {
     beforeRef: '',
     afterRef: '',
     touched: new Set(),
-    clickableTouched: new Set()
+    clickableTouched: new Set(),
+    runMode
   };
   renderTouchedFiles();
   state.thisRun = false;
@@ -535,7 +697,8 @@ async function runAgent() {
       run_id: runId,
       instruction,
       session_id: sessionId,
-      ckpt_before: beforeRef || null
+      ckpt_before: beforeRef || null,
+      meta: { skills: runSkills, run_mode: runMode }
     });
 
     const form = new FormData();
@@ -545,6 +708,8 @@ async function runAgent() {
     form.append('workspace', root.path);
     form.append('allow_bash', 'true');
     form.append('no_memory', 'true');
+    if (runSkills.length) form.append('skills', JSON.stringify(runSkills));
+    form.append('run_mode', runMode);
 
     const response = await fetch(CHAT_URL, {
       method: 'POST',
@@ -701,6 +866,19 @@ function runRow(run) {
   instruction.className = 'code-run-instruction';
   instruction.textContent = run.instruction || '';
   detail.appendChild(instruction);
+
+  const meta = run.meta && typeof run.meta === 'object' ? run.meta : {};
+  const metaParts = [];
+  if (meta.run_mode) metaParts.push(`mode: ${meta.run_mode}`);
+  if (Array.isArray(meta.skills) && meta.skills.length) {
+    metaParts.push(`skills: ${meta.skills.join(', ')}`);
+  }
+  if (metaParts.length) {
+    const metaLine = document.createElement('div');
+    metaLine.className = 'code-run-meta';
+    metaLine.textContent = metaParts.join(' · ');
+    detail.appendChild(metaLine);
+  }
 
   const files = Array.isArray(run.files_touched) ? run.files_touched : [];
   if (files.length) {
@@ -952,6 +1130,28 @@ function initCodePanel() {
   refs.treeRefresh?.addEventListener('click', renderTree);
   refs.save?.addEventListener('click', saveFile);
   refs.run?.addEventListener('click', runAgent);
+  refs.runMode?.addEventListener('click', () => {
+    setRunMode(state.runMode === 'edit' ? 'plan' : 'edit');
+  });
+  refs.instruction?.addEventListener('input', updateSkillPicker);
+  refs.instruction?.addEventListener('keydown', (event) => {
+    if (!state.skillToken || refs.skillPicker?.hidden) return;
+    const matches = skillMatches();
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      closeSkillPicker();
+    } else if (event.key === 'Enter' && matches.length) {
+      event.preventDefault();
+      selectSkill(matches[state.skillPickerIndex].name);
+    } else if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && matches.length) {
+      event.preventDefault();
+      const direction = event.key === 'ArrowDown' ? 1 : -1;
+      state.skillPickerIndex = (
+        state.skillPickerIndex + direction + matches.length
+      ) % matches.length;
+      renderSkillPicker();
+    }
+  });
   refs.scan?.addEventListener('click', () => scanChanges({ quiet: false }));
   refs.runs?.addEventListener('click', toggleRuns);
   refs.thisRun?.addEventListener('click', async () => {
@@ -970,6 +1170,15 @@ function initCodePanel() {
       saveFile();
     }
   });
+  document.addEventListener('pointerdown', (event) => {
+    if (
+      state.skillToken
+      && !refs.skillPicker?.contains(event.target)
+      && event.target !== refs.instruction
+    ) closeSkillPicker();
+  });
+  setRunMode('edit');
+  renderSkillPills();
   updateCheckpointControls();
 }
 

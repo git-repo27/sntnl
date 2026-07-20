@@ -13,6 +13,7 @@ from pathlib import Path
 
 _REPO = Path(__file__).resolve().parent.parent
 _CODE_JS = _REPO / "static" / "sntnl" / "js" / "code.js"
+_CODE_HTML = _REPO / "static" / "sntnl" / "sntnl.html"
 
 
 def _src() -> str:
@@ -39,3 +40,21 @@ def test_session_create_precedes_agent_fetch():
     session_call = src.index("fetch(SESSION_URL")
     chat_call = src.index("fetch(CHAT_URL")
     assert session_call < chat_call
+
+
+def test_agent_run_sends_skills_mode_and_history_meta():
+    src = _src()
+    assert "form.append('skills', JSON.stringify(runSkills))" in src
+    assert "form.append('run_mode', runMode)" in src
+    assert "meta: { skills: runSkills, run_mode: runMode }" in src
+
+
+def test_skill_picker_and_mode_controls_are_keyboard_wired():
+    src = _src()
+    html = _CODE_HTML.read_text(encoding="utf-8")
+    assert 'id="code-skill-picker"' in html
+    assert 'id="code-skill-pills"' in html
+    assert 'id="code-run-mode"' in html
+    assert "event.key === 'Enter'" in src
+    assert "event.key === 'Escape'" in src
+    assert "MAX_PINNED_SKILLS = 5" in src

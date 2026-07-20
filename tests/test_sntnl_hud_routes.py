@@ -1,6 +1,7 @@
 """Route coverage for the S.N.T.N.L HUD shell."""
 
 import asyncio
+import json
 import subprocess
 import sys
 import time
@@ -971,6 +972,51 @@ def test_workspace_run_lifecycle_duplicate_and_invalid_status(
         stored = db.query(WorkspaceAgentRun).filter(WorkspaceAgentRun.id == "run-life").one()
         assert stored.status == "done"
         assert stored.ckpt_after == "refs/sntnl/ckpt/run-life/1"
+    finally:
+        db.close()
+
+
+def test_workspace_run_create_meta_roundtrip_and_validation(
+    monkeypatch, authenticated_client, workspace_run_db, tmp_path
+):
+    monkeypatch.setattr(
+        hud_routes,
+        "list_roots",
+        lambda: {"r1": {"id": "r1", "label": "R1", "path": str(tmp_path)}},
+    )
+    meta = {"run_mode": "plan", "skills": ["Formatter", "Tests"]}
+
+    created = authenticated_client.post(
+        "/api/sntnl/workspace/r1/runs",
+        json={
+            "run_id": "run-meta",
+            "instruction": "plan the widget",
+            "session_id": "session-meta",
+            "ckpt_before": None,
+            "meta": meta,
+        },
+    )
+    fetched = authenticated_client.get("/api/sntnl/workspace/runs/run-meta")
+    rejected = authenticated_client.post(
+        "/api/sntnl/workspace/r1/runs",
+        json={
+            "run_id": "run-bad-meta",
+            "instruction": "bad metadata",
+            "meta": ["not", "an", "object"],
+        },
+    )
+
+    assert created.status_code == 200
+    assert created.json()["meta"] == meta
+    assert fetched.status_code == 200
+    assert fetched.json()["meta"] == meta
+    assert rejected.status_code == 400
+    assert rejected.json()["detail"] == "invalid meta"
+
+    db = workspace_run_db()
+    try:
+        stored = db.query(WorkspaceAgentRun).filter(WorkspaceAgentRun.id == "run-meta").one()
+        assert stored.meta == json.dumps(meta)
     finally:
         db.close()
 

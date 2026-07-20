@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import re
 import time
 import logging
 from datetime import datetime
@@ -51,6 +52,84 @@ logger = logging.getLogger(__name__)
 # Track active streams for partial-save safety net
 _active_streams: Dict[str, dict] = {}
 _IMAGE_MODEL_PREFIXES = ("gpt-image", "dall-e", "chatgpt-image")
+_PINNED_SKILL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _-]{0,63}$")
+_PINNED_SKILL_LIMIT = 5
+_PINNED_SKILL_CHARS = 24576
+_CODE_PLAN_PREAMBLE = (
+    "PLAN MODE: propose the exact changes you would make (files, hunks, commands) "
+    "but do NOT modify anything. You have no write or execution tools this run."
+)
+
+
+def _parse_pinned_skills(raw_value: object) -> List[str]:
+    """Parse the CODE skill field without letting malformed input fail a run."""
+    if raw_value in (None, ""):
+        return []
+    try:
+        names = json.loads(raw_value) if isinstance(raw_value, str) else raw_value
+    except (TypeError, ValueError):
+        logger.warning("Ignoring invalid CODE skills field: malformed JSON")
+        return []
+    if (
+        not isinstance(names, list)
+        or len(names) > _PINNED_SKILL_LIMIT
+        or not all(isinstance(name, str) and _PINNED_SKILL_NAME_RE.fullmatch(name) for name in names)
+    ):
+        logger.warning("Ignoring invalid CODE skills field: expected up to five valid names")
+        return []
+    return names
+
+
+def _load_pinned_skill_prefix(names: List[str], skills_manager, owner: Optional[str]) -> str:
+    """Load whole skill blocks, preserving the total injection character cap."""
+    skipped = []
+    blocks = []
+    for name in names:
+        try:
+            md = skills_manager.read_skill_md(name, owner=owner)
+        except Exception:
+            md = None
+        if md is None:
+            skipped.append(name)
+            continue
+        blocks.append(
+            f"=== OPERATOR-PINNED SKILL: {name} ===\n{md}\n=== END SKILL ==="
+        )
+
+    parts = [f"NOTE: skills not found: {', '.join(skipped)}"] if skipped else []
+    size = len(parts[0]) if parts else 0
+    for block in blocks:
+        added = len(block) + (1 if parts else 0)
+        if size + added > _PINNED_SKILL_CHARS:
+            break
+        parts.append(block)
+        size += added
+    return "\n".join(parts)
+
+
+def _prepend_current_context_message(ctx, prefix: str) -> None:
+    """Prefix only the copied current-turn context, never persisted history."""
+    if not prefix:
+        return
+    enhanced = getattr(getattr(ctx, "preprocessed", None), "enhanced_message", None)
+    if isinstance(enhanced, str):
+        ctx.preprocessed.enhanced_message = prefix + enhanced
+
+    for entry in reversed(ctx.messages):
+        if not isinstance(entry, dict) or entry.get("role") != "user":
+            continue
+        content = entry.get("content")
+        if isinstance(content, str):
+            entry["content"] = prefix + content
+        elif isinstance(content, list):
+            copied = [dict(item) if isinstance(item, dict) else item for item in content]
+            for item in copied:
+                if isinstance(item, dict) and item.get("type") == "text":
+                    item["text"] = prefix + str(item.get("text") or "")
+                    break
+            entry["content"] = copied
+        return
+    logger.warning("Could not inject CODE context prefix: current user message missing")
 
 
 def _resolve_transient_mode(sess, requested_incognito: bool) -> bool:
@@ -525,6 +604,9 @@ def setup_chat_routes(
         requested_incognito = str(
             form_data.get("incognito", "") or (body or {}).get("incognito", "")
         ).lower() == "true"
+        run_mode = str(form_data.get("run_mode") or "edit").strip().lower()
+        if run_mode not in {"edit", "plan"}:
+            raise HTTPException(400, "invalid run_mode")
         # Plan mode is not part of the merge-ready UI. Ignore stale clients or
         # manual form posts that still send plan_mode=true.
         plan_mode = False
@@ -533,6 +615,8 @@ def setup_chat_routes(
         workspace, workspace_rejected = _resolve_request_workspace(
             request, form_data.get("workspace")
         )
+        code_path = chat_mode == "agent" and bool(workspace)
+        code_plan_mode = code_path and run_mode == "plan"
         # Plan mode is a modifier on agent mode — it only makes sense with tools.
         if plan_mode:
             chat_mode = "agent"
@@ -701,6 +785,19 @@ def setup_chat_routes(
         )
         allow_tool_preprocessing = not pre_context_tool_policy.block_all_tool_calls
 
+        code_prefix_parts = []
+        if code_path and skills_manager is not None:
+            pinned_names = _parse_pinned_skills(form_data.get("skills"))
+            if pinned_names:
+                skill_prefix = _load_pinned_skill_prefix(pinned_names, skills_manager, owner)
+                if skill_prefix:
+                    code_prefix_parts.append(skill_prefix)
+        if code_plan_mode:
+            code_prefix_parts.append(_CODE_PLAN_PREAMBLE)
+        code_context_prefix = "\n".join(code_prefix_parts)
+        if code_context_prefix:
+            code_context_prefix += "\n\n"
+
         # Build shared context (stream path uses enhanced_message for context preface)
         ctx = await build_chat_context(
             sess, request, chat_handler, chat_processor,
@@ -723,6 +820,7 @@ def setup_chat_routes(
             agent_mode=(chat_mode == "agent"),
             allow_tool_preprocessing=allow_tool_preprocessing,
         )
+        _prepend_current_context_message(ctx, code_context_prefix)
 
         _research_flags = {"do": do_research}  # Mutable container for generator scope
 
@@ -928,6 +1026,10 @@ def setup_chat_routes(
             # In chat mode compare, disable ALL agent tools (no bash, python, file ops)
             if chat_mode == 'chat':
                 disabled_tools.update({"bash", "python", "read_file", "write_file", "web_search", "web_fetch", "search_chats", "manage_tasks"})
+
+        # CODE plan runs retain read-only inspection but cannot write or execute.
+        if code_plan_mode:
+            disabled_tools.update({"write_file", "bash", "python"})
 
         # Plan mode: investigate read-only, propose a plan, don't mutate. Block
         # every tool not on the read-only allowlist. (stream_agent_loop enforces

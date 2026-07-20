@@ -831,12 +831,15 @@ def setup_sntnl_hud_routes(task_scheduler=None) -> APIRouter:
         instruction = body.get("instruction")
         session_id = body.get("session_id")
         ckpt_before = body.get("ckpt_before")
+        meta = body.get("meta")
         if not isinstance(instruction, str):
             raise HTTPException(400, "instruction required")
         if session_id is not None and not isinstance(session_id, str):
             raise HTTPException(400, "invalid session_id")
         if ckpt_before is not None and not isinstance(ckpt_before, str):
             raise HTTPException(400, "invalid ckpt_before")
+        if meta is not None and not isinstance(meta, dict):
+            raise HTTPException(400, "invalid meta")
 
         pruned: list[tuple[str, list[Optional[str]]]] = []
         db = SessionLocal()
@@ -850,6 +853,7 @@ def setup_sntnl_hud_routes(task_scheduler=None) -> APIRouter:
                 instruction=instruction,
                 session_id=session_id,
                 ckpt_before=ckpt_before,
+                meta=json.dumps(meta) if meta is not None else None,
             )
             db.add(run)
             db.flush()
