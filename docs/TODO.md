@@ -24,11 +24,17 @@ Last updated: 2026-07-20 — CONDUCTOR P1-P3 COMPLETE + view-iteration round
       · 2a-iii SOURCE DOCK — slim dock opens PROMPT/LOG in the center
         pane; inferred moments dash-ringed w/ ~ on the lane.
       IMPLEMENTATION NOTES (operator asks, for the build after the pick):
-      in-app Claude/Opus runs = native telemetry (already captured live);
-      external Codex runs = register run + link prompt/log files, then
-      deterministic codex-log parse for tool calls; LOCAL model (4070
-      qwen via converse) fills gaps automatically or on command — never
-      cloud; inferred moments visibly marked.
+      · hover phase REPLACES the row's timestamp in place (not a tooltip);
+        phases = explore/build/verify/repair/debug, template-derived.
+      · in-app Claude/Opus runs = native telemetry (captured live, free).
+      · external Codex runs = register run + link PROMPT + RUN LOG files;
+        deterministic codex-log parse for tool calls first; LOCAL model
+        (4070 qwen, ~115k ctx) fills gaps auto or on command — never
+        cloud. Parse is INCREMENTAL + CURSOR-CHECKPOINTED (operator
+        2026-07-20): emit each tool call the moment it's seen, persist the
+        last-line-read cursor, so a context-limit hit resumes from the
+        cursor instead of restarting; feed the log in chunks sized under
+        the window. Inferred moments visibly marked (~, dashed node).
 
 - Superseded finalist round (kept for reference):
       · thisrun-1-rail-iterations.html — 1a AS LIVE, 1b GROUPED RAIL
