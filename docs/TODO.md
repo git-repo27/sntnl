@@ -1,8 +1,25 @@
 # S.N.T.N.L — TODO
 
-Last updated: 2026-07-20 — CONDUCTOR sidebar COMPLETE through P3 (plan:
-`docs/superpowers/plans/2026-07-20-conductor-sidebar.md`); hud-shell ==
-main, all three phases shipped same-day.
+Last updated: 2026-07-20 — CONDUCTOR P1-P3 COMPLETE + view-iteration round
+(plan: `docs/superpowers/plans/2026-07-20-conductor-sidebar.md`); hud-shell
+== main; service restarted onto the P3 build with operator go.
+
+## View iterations (2026-07-20, after P3) — AWAITING OPERATOR PICK
+
+- [x] ± counts coloured green/red everywhere (universal chip) @ 93d88a0.
+- [x] THIS RUN iteration 1/3 — TIMELINE RAIL shipped live @ 93d88a0:
+      run header (glyph/title/time/◆hash/gate/±) + C3 CHANGES/FOLDERS +
+      TOOLS + LOG; rows share review-queue dots; ‹ › walk scoped to the
+      run's files. window.sntnlCode.debug harness seam added.
+- [ ] THIS RUN iterations 2/3 + 3/3 — UNIQUE candidates on the sheet
+      `screenshot-refs/thisrun-iterations.html` (+preview PNG):
+      2 = DELTA LEDGER (verdict block, proportional ± bars per file,
+      totals, APPLY/REJECT RUN), 3 = STORYBOARD (tool calls replayed in
+      order, writes with ±, failed commands flagged, outcome strip).
+      OPERATOR PICKS: keep rail, or swap in 2/3.
+- [ ] CHANGES tab iteration — next round (QUEUE TREE semantics already
+      operator-approved for review mode; awaiting its own candidates or a
+      direct go to implement QUEUE TREE for the tab).
 
 ## CONDUCTOR sidebar (2026-07-20) — P1 + P2 + P3 COMPLETE
 
