@@ -57,6 +57,13 @@ from services.workspace.checkpoints import (
     list_refs as list_checkpoint_refs,
     restore as restore_checkpoint,
 )
+from services.workspace.worktrees import (
+    changes as worktree_changes,
+    create as create_worktree,
+    list_for_root as list_worktrees_for_root,
+    remove as remove_worktree,
+    transfer as transfer_worktree,
+)
 from services.sntnl_intents import (
     INTENTS,
     ensure_intent_task,
@@ -1011,6 +1018,66 @@ def setup_sntnl_hud_routes(task_scheduler=None) -> APIRouter:
         root = _workspace_root(root_id)
         try:
             return await git_changes(root["path"])
+        except WorkspaceError as exc:
+            raise HTTPException(400, str(exc))
+
+    @router.post("/api/sntnl/workspace/{root_id}/worktree")
+    async def workspace_worktree_create(request: Request, root_id: str):
+        _workspace_guards(request)
+        root = _workspace_root(root_id)
+        body = await request.json()
+        run_id = _workspace_run_id(body.get("run_id"))
+        try:
+            return await create_worktree(root["path"], root_id, run_id)
+        except WorkspaceError as exc:
+            raise HTTPException(400, str(exc))
+
+    @router.get("/api/sntnl/workspace/{root_id}/worktree/{run_id}/changes")
+    async def workspace_worktree_changes(request: Request, root_id: str, run_id: str):
+        _workspace_guards(request)
+        root = _workspace_root(root_id)
+        safe_run_id = _workspace_run_id(run_id)
+        try:
+            return await worktree_changes(root["path"], root_id, safe_run_id)
+        except WorkspaceError as exc:
+            raise HTTPException(400, str(exc))
+
+    @router.post("/api/sntnl/workspace/{root_id}/worktree/{run_id}/transfer")
+    async def workspace_worktree_transfer(request: Request, root_id: str, run_id: str):
+        _workspace_guards(request)
+        root = _workspace_root(root_id)
+        safe_run_id = _workspace_run_id(run_id)
+        body = await request.json()
+        paths = body.get("paths")
+        if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
+            raise HTTPException(400, "paths list required")
+        try:
+            return await transfer_worktree(
+                root["path"],
+                root_id,
+                safe_run_id,
+                paths,
+                str(body.get("message") or ""),
+            )
+        except WorkspaceError as exc:
+            raise HTTPException(400, str(exc))
+
+    @router.delete("/api/sntnl/workspace/{root_id}/worktree/{run_id}")
+    async def workspace_worktree_remove(request: Request, root_id: str, run_id: str):
+        _workspace_guards(request)
+        root = _workspace_root(root_id)
+        safe_run_id = _workspace_run_id(run_id)
+        try:
+            return await remove_worktree(root["path"], root_id, safe_run_id)
+        except WorkspaceError as exc:
+            raise HTTPException(400, str(exc))
+
+    @router.get("/api/sntnl/workspace/{root_id}/worktrees")
+    async def workspace_worktrees(request: Request, root_id: str):
+        _workspace_guards(request)
+        root = _workspace_root(root_id)
+        try:
+            return await list_worktrees_for_root(root["path"], root_id)
         except WorkspaceError as exc:
             raise HTTPException(400, str(exc))
 

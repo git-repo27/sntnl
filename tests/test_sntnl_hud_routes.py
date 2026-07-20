@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import subprocess
 import sys
 import time
@@ -31,6 +32,7 @@ from routes import sntnl_hud_routes as hud_routes
 from routes.auth_routes import SESSION_COOKIE
 import core.database as cdb
 from core.database import ScheduledTask, TaskRun, WorkspaceAgentRun
+from services.workspace import worktrees as workspace_worktrees
 
 
 _TOKEN = "sntnl-test-session"
@@ -723,6 +725,153 @@ def test_workspace_tree_and_file_roundtrip(monkeypatch, authenticated_client, tm
 
     escape = authenticated_client.get("/api/sntnl/workspace/r1/file", params={"path": "../etc/passwd"})
     assert escape.status_code == 400
+
+
+def test_workspace_worktree_requires_auth_and_admin(monkeypatch, tmp_path):
+    monkeypatch.setattr(workspace_worktrees, "DATA_DIR", str(tmp_path / "data"))
+    if not app_module.AUTH_ENABLED:
+        pytest.skip("auth middleware was disabled when app.py was imported")
+    monkeypatch.setattr(
+        app_module.auth_manager,
+        "_config",
+        {"users": {"bob": {"password_hash": "hash", "is_admin": False}}},
+    )
+    monkeypatch.setattr(app_module.auth_manager, "_sessions", {})
+    client = TestClient(app_module.app, follow_redirects=False)
+
+    unauthenticated = client.post(
+        "/api/sntnl/workspace/r1/worktree", json={"run_id": "run"}
+    )
+    assert unauthenticated.status_code == 401
+
+    monkeypatch.setattr(
+        app_module.auth_manager,
+        "_sessions",
+        {_TOKEN: {"username": "bob", "expiry": time.time() + 3600}},
+    )
+    non_admin = client.post(
+        "/api/sntnl/workspace/r1/worktree",
+        cookies={SESSION_COOKIE: _TOKEN},
+        json={"run_id": "run"},
+    )
+    assert non_admin.status_code == 403
+
+
+def test_workspace_worktree_unknown_root_404(
+    monkeypatch, authenticated_client, tmp_path
+):
+    monkeypatch.setattr(workspace_worktrees, "DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(hud_routes, "list_roots", lambda: {})
+
+    response = authenticated_client.post(
+        "/api/sntnl/workspace/missing/worktree", json={"run_id": "run"}
+    )
+
+    assert response.status_code == 404
+
+
+def test_workspace_worktree_invalid_inputs_400(
+    monkeypatch, authenticated_client, tmp_path
+):
+    monkeypatch.setattr(workspace_worktrees, "DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(
+        hud_routes,
+        "list_roots",
+        lambda: {"r1": {"id": "r1", "label": "R1", "path": str(tmp_path)}},
+    )
+
+    bad_body_id = authenticated_client.post(
+        "/api/sntnl/workspace/r1/worktree", json={"run_id": "bad/run"}
+    )
+    bad_path_id = authenticated_client.get(
+        "/api/sntnl/workspace/r1/worktree/bad.run/changes"
+    )
+    bad_paths = authenticated_client.post(
+        "/api/sntnl/workspace/r1/worktree/run/transfer",
+        json={"paths": "tracked.txt", "message": "bad"},
+    )
+
+    assert bad_body_id.status_code == 400
+    assert bad_body_id.json()["detail"] == "invalid run_id"
+    assert bad_path_id.status_code == 400
+    assert bad_path_id.json()["detail"] == "invalid run_id"
+    assert bad_paths.status_code == 400
+    assert bad_paths.json()["detail"] == "paths list required"
+
+
+def test_workspace_worktree_routes_end_to_end(
+    monkeypatch, authenticated_client, tmp_path
+):
+    data_dir = tmp_path / "data"
+    root = tmp_path / "repo"
+    root.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    subprocess.run(["git", "config", "user.email", "route@test"], cwd=root, check=True)
+    subprocess.run(["git", "config", "user.name", "Route Test"], cwd=root, check=True)
+    tracked = root / "tracked.txt"
+    tracked.write_text("before\n")
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    subprocess.run(["git", "commit", "-qm", "initial"], cwd=root, check=True)
+    monkeypatch.setattr(workspace_worktrees, "DATA_DIR", str(data_dir))
+    monkeypatch.setattr(
+        hud_routes,
+        "list_roots",
+        lambda: {"r1": {"id": "r1", "label": "R1", "path": str(root)}},
+    )
+    status_before = subprocess.run(
+        ["git", "status", "--porcelain=v1", "-z"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+    ).stdout
+
+    created = authenticated_client.post(
+        "/api/sntnl/workspace/r1/worktree", json={"run_id": "route-run"}
+    )
+    assert created.status_code == 200
+    worktree = created.json()["path"]
+    with open(os.path.join(worktree, "tracked.txt"), "w") as fh:
+        fh.write("after\n")
+
+    listed = authenticated_client.get("/api/sntnl/workspace/r1/worktrees")
+    assert listed.status_code == 200
+    assert listed.json() == [{"run_id": "route-run", "path": worktree}]
+
+    changed = authenticated_client.get(
+        "/api/sntnl/workspace/r1/worktree/route-run/changes"
+    )
+    assert changed.status_code == 200
+    assert [row["path"] for row in changed.json()["files"]] == ["tracked.txt"]
+    assert "after" in changed.json()["files"][0]["diff"]
+    assert tracked.read_text() == "before\n"
+    assert subprocess.run(
+        ["git", "status", "--porcelain=v1", "-z"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+    ).stdout == status_before
+
+    transferred = authenticated_client.post(
+        "/api/sntnl/workspace/r1/worktree/route-run/transfer",
+        json={"paths": ["tracked.txt"], "message": "route transfer"},
+    )
+    assert transferred.status_code == 200
+    assert transferred.json()["paths"] == ["tracked.txt"]
+    assert tracked.read_text() == "after\n"
+    assert subprocess.run(
+        ["git", "show", "-s", "--format=%s", "HEAD"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip() == "route transfer"
+
+    removed = authenticated_client.delete(
+        "/api/sntnl/workspace/r1/worktree/route-run"
+    )
+    assert removed.status_code == 200
+    assert removed.json() == {"removed": True}
+    assert not os.path.exists(worktree)
 
 
 def test_workspace_checkpoint_requires_auth_and_admin(monkeypatch):
