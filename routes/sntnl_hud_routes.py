@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import time
 import uuid
 from datetime import datetime, timezone
@@ -1209,6 +1210,113 @@ def setup_sntnl_hud_routes(task_scheduler=None) -> APIRouter:
             return _needs_you_payload(item)
         finally:
             db.close()
+
+    # ── codex bridge (chunk 1): register external runs + their documents ──
+    # Prompts and logs are UNTRUSTED DATA — displayed and (later) parsed for
+    # telemetry, never followed as instructions.
+
+    _EXTERNAL_DOC_CAP = 262144
+
+    def _external_doc_path(raw: object) -> str:
+        """Resolve + confine an external prompt/log path: an existing regular
+        file under a workspace root or the conductor's codex scratch dir;
+        sensitive paths always refused."""
+        from src.tool_execution import _is_sensitive_path
+        if not isinstance(raw, str) or not raw.strip():
+            raise HTTPException(400, "path required")
+        resolved = os.path.realpath(os.path.expanduser(raw.strip()))
+        if _is_sensitive_path(resolved):
+            raise HTTPException(400, "path refused (sensitive)")
+        allowed = [os.path.realpath(r["path"]) for r in list_roots().values()]
+        allowed.append(os.path.realpath(os.path.expanduser("~/ai-workspace/codex")))
+        contained = False
+        for root in allowed:
+            try:
+                if os.path.commonpath([resolved, root]) == root:
+                    contained = True
+                    break
+            except ValueError:
+                continue
+        if not contained:
+            raise HTTPException(400, "path outside allowed roots")
+        if not os.path.isfile(resolved):
+            raise HTTPException(400, "not a readable file")
+        return resolved
+
+    @router.post("/api/sntnl/workspace/{root_id}/external-runs")
+    async def workspace_external_run_create(request: Request, root_id: str):
+        _workspace_guards(request)
+        root = _workspace_root(root_id)
+        body = await request.json()
+        instruction = str(body.get("instruction") or "").strip()
+        if not 1 <= len(instruction) <= 4000:
+            raise HTTPException(400, "instruction required (1-4000 chars)")
+        status = str(body.get("status") or "done")
+        if status not in {"running", "done", "error", "aborted"}:
+            raise HTTPException(400, "invalid status")
+        prompt_path = _external_doc_path(body["prompt_path"]) if body.get("prompt_path") else None
+        log_path = _external_doc_path(body["log_path"]) if body.get("log_path") else None
+        if not prompt_path and not log_path:
+            raise HTTPException(400, "prompt_path or log_path required")
+        for key in ("model", "effort", "chat_id"):
+            if body.get(key) is not None and not isinstance(body.get(key), str):
+                raise HTTPException(400, f"invalid {key}")
+        meta = {
+            "external": {"engine": "codex", "prompt_path": prompt_path, "log_path": log_path},
+            "run_mode": "external",
+            "model": body.get("model"),
+            "effort": body.get("effort"),
+            "chat_id": body.get("chat_id"),
+        }
+        db = SessionLocal()
+        try:
+            run = WorkspaceAgentRun(
+                id=f"xc{uuid.uuid4().hex[:12]}",
+                root_id=root_id,
+                root_path=root["path"],
+                instruction=instruction,
+                status=status,
+                finished_at=None if status == "running" else utcnow_naive(),
+                meta=json.dumps(meta),
+            )
+            db.add(run)
+            db.commit()
+            db.refresh(run)
+            return _workspace_run_payload(run)
+        finally:
+            db.close()
+
+    @router.get("/api/sntnl/workspace/runs/{run_id}/external-doc")
+    async def workspace_external_doc(request: Request, run_id: str, kind: str = "log"):
+        _workspace_guards(request)
+        safe_run_id = _workspace_run_id(run_id)
+        if kind not in {"prompt", "log"}:
+            raise HTTPException(400, "kind must be prompt or log")
+        db = SessionLocal()
+        try:
+            run = db.query(WorkspaceAgentRun).filter(WorkspaceAgentRun.id == safe_run_id).first()
+            if run is None:
+                raise HTTPException(404, "Run not found")
+            try:
+                meta = json.loads(run.meta) if run.meta else {}
+            except (TypeError, ValueError):
+                meta = {}
+        finally:
+            db.close()
+        external = meta.get("external") if isinstance(meta, dict) else None
+        raw = (external or {}).get(f"{kind}_path")
+        if not raw:
+            raise HTTPException(404, f"run has no {kind} document")
+        resolved = _external_doc_path(raw)  # re-confine: files can move
+        with open(resolved, "r", encoding="utf-8", errors="replace") as f:
+            text = f.read(_EXTERNAL_DOC_CAP + 1)
+        truncated = len(text) > _EXTERNAL_DOC_CAP
+        return {
+            "kind": kind,
+            "path": resolved,
+            "text": text[:_EXTERNAL_DOC_CAP],
+            "truncated": truncated,
+        }
 
     @router.post("/api/sntnl/workspace/needs-you/{item_id}/resolve")
     async def workspace_needs_you_resolve(request: Request, item_id: str):

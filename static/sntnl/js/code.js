@@ -3002,10 +3002,47 @@ function fmtDuration(ms) {
 }
 
 function agentEngineTag(meta) {
-  const model = meta?.model ? String(meta.model).split('/').pop() : 'in-app';
+  const engine = meta?.external?.engine ? `${meta.external.engine} · ` : '';
+  const model = meta?.model ? String(meta.model).split('/').pop() : (engine ? '' : 'in-app');
   const effort = meta?.effort ? ` · ${meta.effort}` : '';
   const mode = meta?.run_mode === 'plan' ? ' · plan' : '';
-  return `${model}${effort}${mode}`;
+  return `${engine}${model}${effort}${mode}`.replace(/ · $/, '');
+}
+
+// External (codex) run documents open read-only in the center pane.
+// UNTRUSTED DATA: rendered as text, never followed.
+async function openExternalDoc(runId, kind) {
+  try {
+    const payload = await fetchJson(
+      `/api/sntnl/workspace/runs/${encodeURIComponent(runId)}/external-doc?kind=${encodeURIComponent(kind)}`
+    );
+    const name = String(payload.path || kind).split('/').pop();
+    const suffix = payload.truncated ? ' (truncated)' : '';
+    openDiffReviewView(`${kind} — ${name}${suffix}`, payload.text || '(empty)');
+  } catch (error) {
+    flashStatus(`${kind.toUpperCase()}: ${error.message}`, true);
+  }
+}
+
+function externalDocLinks(run) {
+  const external = run.meta?.external;
+  if (!external) return null;
+  const links = document.createElement('div');
+  links.className = 'code-am-links';
+  for (const [kind, label] of [['prompt', 'prompt'], ['log', 'run log']]) {
+    if (!external[`${kind}_path`]) continue;
+    const lk = document.createElement('span');
+    lk.className = 'code-sb-lk';
+    lk.textContent = label;
+    lk.setAttribute('role', 'button');
+    lk.tabIndex = 0;
+    lk.addEventListener('click', (event) => {
+      event.stopPropagation();
+      openExternalDoc(run.id, kind);
+    });
+    links.appendChild(lk);
+  }
+  return links.childElementCount ? links : null;
 }
 
 function agentCard(run) {
@@ -3053,6 +3090,8 @@ function agentCard(run) {
       }
       card.appendChild(tail);
     }
+    const runningDocs = externalDocLinks(run);
+    if (runningDocs) card.appendChild(runningDocs);
     return card;
   }
 
@@ -3096,6 +3135,8 @@ function agentCard(run) {
   if (run.started_at) parts.push(`started ${runTime(run.started_at)}`);
   detail.textContent = parts.length ? parts.join(' · ') : 'no metrics recorded';
   card.appendChild(detail);
+  const docs = externalDocLinks(run);
+  if (docs) card.appendChild(docs);
   card.addEventListener('click', () => { detail.hidden = !detail.hidden; });
   return card;
 }
