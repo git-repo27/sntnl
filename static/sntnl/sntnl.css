@@ -2298,6 +2298,7 @@ body.is-dock-resizing { user-select: none; cursor: ns-resize; }
   font-size: 22px;
   line-height: 1;
 }
+.code-topbar .hud-mini-button { min-height: 38px; padding: 3px 14px; }
 .code-settings-row + .code-settings-row { margin-top: 8px; }
 .code-settings {
   position: absolute;
@@ -2522,7 +2523,7 @@ body.is-code-resizing { user-select: none; cursor: col-resize; }
   color: var(--text);
   background: transparent;
   font: inherit;
-  font-size: 16px;
+  font-size: calc(var(--code-read-px, 17px) - 1px);
   text-align: left;
   cursor: pointer;
   white-space: nowrap;
@@ -2603,7 +2604,7 @@ body.is-code-resizing { user-select: none; cursor: col-resize; }
   color: var(--text);
   background: var(--shade-soft);
   font: inherit;
-  font-size: 16px;
+  font-size: calc(var(--code-read-px, 17px) - 1px);
   resize: vertical;
 }
 
@@ -2849,7 +2850,7 @@ body.is-code-resizing { user-select: none; cursor: col-resize; }
   color: var(--text-lo);
   background: transparent;
   font: inherit;
-  font-size: 15px;
+  font-size: calc(var(--code-read-px, 17px) - 2px);
   text-align: left;
 }
 
@@ -3006,7 +3007,7 @@ button.code-touched-chip:hover {
   gap: 8px;
   padding: 6px 9px;
   color: var(--text-hi);
-  font-size: 15px;
+  font-size: calc(var(--code-read-px, 17px) - 2px);
   border-bottom: 1px solid var(--hairline-strong);
 }
 

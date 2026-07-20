@@ -1701,15 +1701,23 @@ function diffCard(file) {
   chevron.className = 'code-diff-chevron';
   chevron.textContent = '▸';
   const title = document.createElement('span');
-  // Status letter rides the path's last segment in a no-break span so a
-  // wrapping title never strands "· M" alone on its own line.
-  const cut = file.path.lastIndexOf('/');
-  const prefix = cut >= 0 ? file.path.slice(0, cut + 1) : '';
-  const last = cut >= 0 ? file.path.slice(cut + 1) : file.path;
-  if (prefix) title.appendChild(document.createTextNode(prefix));
+  // Wrap preferentially at path-segment boundaries (<wbr> after each '/');
+  // the status letter rides only the last few characters in a no-break
+  // span, so it never strands alone AND a long filename can still break —
+  // nothing ever overflows under the action column.
+  const parts = file.path.split('/');
+  const last = parts.pop();
+  for (const dir of parts) {
+    title.appendChild(document.createTextNode(`${dir}/`));
+    title.appendChild(document.createElement('wbr'));
+  }
+  const KEEP = 10;
+  const lastHead = last.length > KEEP ? last.slice(0, -KEEP) : '';
+  const lastTail = last.length > KEEP ? last.slice(-KEEP) : last;
+  if (lastHead) title.appendChild(document.createTextNode(lastHead));
   const tail = document.createElement('span');
   tail.style.whiteSpace = 'nowrap';
-  tail.textContent = `${last} · ${file.status.toUpperCase()}`;
+  tail.textContent = `${lastTail} · ${file.status.toUpperCase()}`;
   title.appendChild(tail);
   titleGroup.append(chevron, title);
   if (!state.thisRun && state.lastRun?.touched?.has(file.path)) {
