@@ -141,8 +141,17 @@ Reviews: `docs/reviews/2026-07-13-deep-code-review.md` (Codex, 18 P1/14 P2)
       attach via meta.chat_id + composer pill; plan → executions model);
       wrap-safe diff headers at any width; APPLY/REJECT +2pt, danger-hover
       fixed; creation double-submit guard.
+- [x] CONDUCTOR P1 @ dd51c49 (2026-07-20, operator-chosen design 6 of the
+      sidebar iteration series — mockups in screenshot-refs/changes-*.html):
+      trust header + sparkline + NEEDS YOU + chapters(chats)→chunks(runs)→
+      files, commit-hash attribution via apply/transfer → run meta. Plan
+      `docs/superpowers/plans/2026-07-20-conductor-sidebar.md`; REMAINING:
+      P2 (fold CHANGES review-duality into chapters, QUEUE TREE semantics,
+      center ‹ › nav), P3 (autopilot flag+PAUSE, needs-you queue table,
+      gate events, auto-summaries).
 - [ ] OWNER: interactive smoke after a model is plugged (voice partials
-      check + CODE cockpit flows incl. the post-run CHANGED FILES tree).
+      check + CODE cockpit flows incl. the post-run CHANGED FILES tree +
+      CONDUCTOR chapters with real chats).
 - [ ] P2: auth sessions are in-memory — every service restart logs the
       operator out mid-flight (root cause of the 2026-07-20 "roots
       vanished / size dead" report; client now redirects on 401 @
