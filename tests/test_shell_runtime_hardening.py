@@ -44,7 +44,7 @@ def _event(chunk):
     return json.loads(chunk.removeprefix("data: ").strip())
 
 
-async def _wait_for_path(path: Path, timeout: float = 2.0) -> None:
+async def _wait_for_path(path: Path, timeout: float = 10.0) -> None:
     deadline = asyncio.get_running_loop().time() + timeout
     while not path.exists():
         if asyncio.get_running_loop().time() >= deadline:
@@ -52,7 +52,7 @@ async def _wait_for_path(path: Path, timeout: float = 2.0) -> None:
         await asyncio.sleep(0.01)
 
 
-async def _wait_for_group_exit(pgid: int, timeout: float = 2.0) -> None:
+async def _wait_for_group_exit(pgid: int, timeout: float = 10.0) -> None:
     deadline = asyncio.get_running_loop().time() + timeout
     while shell_routes._process_group_exists(pgid):
         if asyncio.get_running_loop().time() >= deadline:

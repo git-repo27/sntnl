@@ -52,6 +52,10 @@ def test_agent_run_sends_skills_mode_and_history_meta():
     assert "run_mode: runMode" in src
     assert "isolated: runIsolated" in src
     assert "chat_id: state.activeChat?.id || null" in src
+    # Model selector rides the session-create form (server resolves model per
+    # session, not per chat_stream request).
+    assert "sessionForm.append('endpoint_id', runModel.endpointId)" in src
+    assert "sessionForm.append('model', runModel.modelId)" in src
 
 
 def test_skill_picker_and_mode_controls_are_keyboard_wired():

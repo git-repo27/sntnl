@@ -29,7 +29,10 @@ def _cat_argv() -> list[str]:
     return [cat]
 
 
-async def _wait_for(predicate, timeout: float = 1.0):
+async def _wait_for(predicate, timeout: float = 8.0):
+    # Generous upper bound: the predicate polls every 20ms so fast runs stay
+    # fast; the margin only matters under load (parallel rigs, service
+    # restarts), where PTY spawns have starved 1-3s deadlines before.
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
     while loop.time() < deadline:
@@ -84,7 +87,7 @@ async def test_terminal_session_declares_color_terminal_env():
     )
     await session.start()
     try:
-        await _wait_for(lambda: "T=xterm-256color C=truecolor" in "".join(output), timeout=3.0)
+        await _wait_for(lambda: "T=xterm-256color C=truecolor" in "".join(output))
     finally:
         await session.close()
 

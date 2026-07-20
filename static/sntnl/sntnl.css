@@ -2666,6 +2666,20 @@ body.is-code-resizing { user-select: none; cursor: col-resize; }
   background: var(--accent-soft);
 }
 
+.code-model-select {
+  max-width: 190px;
+  min-height: 26px;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  color: var(--text-lo);
+  background: var(--shade-soft);
+  font: inherit;
+  font-size: 13px;
+  letter-spacing: 0.05em;
+}
+.code-model-select:not([data-auto="true"]) { color: var(--accent); border-color: var(--border-strong); }
+
 /* Review views are mutually exclusive — a segmented group states that;
    the lit segment is the view currently on screen. */
 .code-view-group {

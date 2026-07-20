@@ -28,6 +28,7 @@ const refs = {
   run: document.getElementById('code-run'),
   runMode: document.getElementById('code-run-mode'),
   isolated: document.getElementById('code-isolated'),
+  modelSelect: document.getElementById('code-model'),
   scan: document.getElementById('code-scan'),
   thisRun: document.getElementById('code-this-run'),
   runs: document.getElementById('code-runs'),
@@ -153,6 +154,7 @@ function openPanel() {
     refreshWorktreeStrip(true);
   }
   loadSkills(true);
+  loadModelOptions();
 }
 
 function closePanel() {
@@ -299,6 +301,47 @@ function setRunMode(mode) {
 function setIsolated(on) {
   state.isolated = Boolean(on);
   refs.isolated?.setAttribute('aria-pressed', state.isolated ? 'true' : 'false');
+}
+
+// ── agent model selector ──
+
+async function loadModelOptions() {
+  if (!refs.modelSelect) return;
+  try {
+    const payload = await fetchJson('/api/models?background=false');
+    const items = Array.isArray(payload.items) ? payload.items : [];
+    const current = refs.modelSelect.value;
+    refs.modelSelect.replaceChildren();
+    const auto = document.createElement('option');
+    auto.value = '';
+    auto.textContent = 'MODEL: AUTO';
+    refs.modelSelect.appendChild(auto);
+    for (const item of items) {
+      if ((item.model_type || 'llm') !== 'llm') continue;
+      const models = Array.isArray(item.models) ? item.models : [];
+      const display = Array.isArray(item.models_display) ? item.models_display : [];
+      models.forEach((modelId, index) => {
+        const option = document.createElement('option');
+        option.value = `${item.endpoint_id || ''}::${modelId}`;
+        const label = display[index] || modelId;
+        option.textContent = `${item.endpoint_name || 'endpoint'} · ${label}${item.offline ? ' (offline)' : ''}`;
+        refs.modelSelect.appendChild(option);
+      });
+    }
+    if (Array.from(refs.modelSelect.options).some((o) => o.value === current)) {
+      refs.modelSelect.value = current;
+    }
+    refs.modelSelect.dataset.auto = refs.modelSelect.value === '' ? 'true' : 'false';
+  } catch (error) {
+    flashStatus(`MODELS: ${error.message}`, true);
+  }
+}
+
+function selectedModel() {
+  const value = refs.modelSelect?.value || '';
+  if (!value) return null;
+  const sep = value.indexOf('::');
+  return { endpointId: value.slice(0, sep), modelId: value.slice(sep + 2) };
 }
 
 // ── resizable panes ──
@@ -1196,6 +1239,11 @@ async function runAgent() {
     const sessionForm = new FormData();
     sessionForm.append('name', `SNTNL CODE ${new Date().toISOString().slice(0, 16)}`);
     sessionForm.append('skip_validation', 'true');
+    const runModel = selectedModel();
+    if (runModel) {
+      if (runModel.endpointId) sessionForm.append('endpoint_id', runModel.endpointId);
+      sessionForm.append('model', runModel.modelId);
+    }
     const sessionRes = await fetch(SESSION_URL, {
       method: 'POST',
       credentials: 'same-origin',
@@ -1214,7 +1262,8 @@ async function runAgent() {
         skills: runSkills,
         run_mode: runMode,
         isolated: runIsolated,
-        chat_id: state.activeChat?.id || null
+        chat_id: state.activeChat?.id || null,
+        model: runModel ? runModel.modelId : null
       }
     });
 
@@ -1410,6 +1459,7 @@ function runRow(run) {
   const metaParts = [];
   if (meta.run_mode) metaParts.push(`mode: ${meta.run_mode}`);
   if (meta.isolated) metaParts.push('isolated');
+  if (meta.model) metaParts.push(`model: ${String(meta.model).split('/').pop()}`);
   if (Array.isArray(meta.skills) && meta.skills.length) {
     metaParts.push(`skills: ${meta.skills.join(', ')}`);
   }
@@ -2088,6 +2138,9 @@ function initCodePanel() {
     setRunMode(state.runMode === 'edit' ? 'plan' : 'edit');
   });
   refs.isolated?.addEventListener('click', () => setIsolated(!state.isolated));
+  refs.modelSelect?.addEventListener('change', () => {
+    refs.modelSelect.dataset.auto = refs.modelSelect.value === '' ? 'true' : 'false';
+  });
   refs.instruction?.addEventListener('input', updateSkillPicker);
   refs.instruction?.addEventListener('keydown', (event) => {
     if (!state.skillToken || refs.skillPicker?.hidden) return;
