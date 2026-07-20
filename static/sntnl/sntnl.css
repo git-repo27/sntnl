@@ -2639,7 +2639,9 @@ body.is-code-resizing { user-select: none; cursor: col-resize; }
 
 /* Launch cluster: the panel's ONE filled button is the run trigger — every
    other control stays outline-quiet so the eye lands on the action. */
-.code-launch-group { display: inline-flex; align-items: center; gap: 8px; }
+/* stretch: EDIT/ISOLATED always match RUN AGENT's rendered height, including
+   when a compressed rail wraps its label taller. */
+.code-launch-group { display: inline-flex; align-items: stretch; gap: 8px; }
 .code-run-primary {
   color: var(--bg-deep);
   background: var(--accent);
