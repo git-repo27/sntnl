@@ -11,10 +11,26 @@ Last updated: 2026-07-20 — CONDUCTOR P1-P3 COMPLETE + view-iteration round
       run header (glyph/title/time/◆hash/gate/±) + C3 CHANGES/FOLDERS +
       TOOLS + LOG; rows share review-queue dots; ‹ › walk scoped to the
       run's files. window.sntnlCode.debug harness seam added.
-- [ ] THIS RUN — FINALIST VARIATION ROUND, AWAITING PICK. Operator named
-      1 (TIMELINE RAIL, live), 2 (STORYBOARD), 4 (BLAST RADIUS) the
-      contenders; each now has a 3-variant sheet in screenshot-refs/
-      (+preview PNGs):
+- [ ] THIS RUN — WINNER = 2a FLAT REPLAY (operator, 2026-07-20). Final
+      variation sheet AWAITING PICK: `thisrun-2a-iterations.html`
+      (+preview) — all three variants carry the operator's asks:
+      PHASE ON HOVER (explore/build/verify/repair/debug, template-derived
+      from tool patterns, no LLM) + AGENT VIEW (engine badge; links to the
+      PROMPT and RUN LOG documents; tool-call tracking).
+      · 2a-i AGENT FOOTER — replay untouched, hover phase tag at row edge,
+        agent card at bottom w/ coverage meter + RE-PARSE.
+      · 2a-ii PHASE RIBBON + AGENT HEADER — lane colour-segmented by
+        phase; provenance card leads at top.
+      · 2a-iii SOURCE DOCK — slim dock opens PROMPT/LOG in the center
+        pane; inferred moments dash-ringed w/ ~ on the lane.
+      IMPLEMENTATION NOTES (operator asks, for the build after the pick):
+      in-app Claude/Opus runs = native telemetry (already captured live);
+      external Codex runs = register run + link prompt/log files, then
+      deterministic codex-log parse for tool calls; LOCAL model (4070
+      qwen via converse) fills gaps automatically or on command — never
+      cloud; inferred moments visibly marked.
+
+- Superseded finalist round (kept for reference):
       · thisrun-1-rail-iterations.html — 1a AS LIVE, 1b GROUPED RAIL
         (folder groups + tallies, tools digest line), 1c VERDICT RAIL
         (outcome strip: gate/pending/decisions with jump links).

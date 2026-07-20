@@ -1,11 +1,13 @@
 # S.N.T.N.L — HANDOFF
 
 Last updated: 2026-07-20 late (CONDUCTOR P1-P3 shipped + view-iteration
-round: coloured ±, THIS RUN = Timeline Rail live. FINALIST round AWAITING
-PICK: contenders 1 rail / 2 storyboard / 4 blast radius each have a
-3-variant sheet — screenshot-refs/thisrun-{1-rail,2-storyboard,4-blast}-
-iterations.html (+previews); variants 1a/1b/1c, 2a/2b/2c, 4a/4b/4c per
-docs/TODO.md. CHANGES-tab iteration queued next)
+round: coloured ±, THIS RUN = Timeline Rail live. WINNER = 2a FLAT
+REPLAY; final 3-variant sheet screenshot-refs/thisrun-2a-iterations.html
+AWAITING PICK (2a-i agent footer / 2a-ii phase ribbon / 2a-iii source
+dock) — all carry hover phases + agent view (prompt/log links, tool-call
+tracking; codex runs parsed deterministically then local-model fallback,
+in-app runs native). Implementation notes in docs/TODO.md. CHANGES-tab
+iteration queued next)
 
 ## CODE cockpit — CONDUCTOR sidebar (CURRENT WORK)
 
