@@ -1,25 +1,40 @@
 # S.N.T.N.L — TODO
 
-Last updated: 2026-07-19 — CODE-workspace t3 arc STARTED (plan:
-`docs/superpowers/plans/2026-07-19-code-workspace-t3-arc.md`). Chunk 1
-(turn checkpoints) COMPLETE @ 2b74300, gate 5161/4/0; + standalone PTY
-tail-drain fix @ d8af886. Chunks 2-6 pending (work log, run history,
-skills+modes, worktrees, diff comments).
+Last updated: 2026-07-19 — CODE-workspace t3 arc: chunks 1-4 + 5a COMPLETE
+(plan: `docs/superpowers/plans/2026-07-19-code-workspace-t3-arc.md`);
+hud-shell @ d4c1846, gate 5198/4/0. Chunk 5b (isolated-runs frontend) IN
+FLIGHT on Codex; chunk 6 (diff comments) then arc-close QA sweep remain.
 
 ## CODE-workspace t3 arc (2026-07-19) — IN PROGRESS
 
-- [x] Chunk 1 — turn checkpoints: `services/workspace/checkpoints.py`
-      (refs/sntnl/ckpt/<run>/<seq> via temp index, capture/diff/restore/
-      list/delete), 4 admin-gated routes, HUD before/after capture +
-      THIS RUN diff toggle + RESTORE PRE-RUN. Codex sol xhigh,
-      conductor-reviewed, gate 5161/4/0 @ 2b74300. Polish notes for later
-      chunks: restore leaves pre-existing edits staged (read-tree to ref);
-      editor should reload open file after restore (picked up in chunk 2).
-- [ ] Chunk 2 — work log + files touched (structured tool entries, chips)
-- [ ] Chunk 3 — persistent run history (sntnl_agent_runs, RUNS rail)
-- [ ] Chunk 4 — skill picker ($-mention) + EDIT/PLAN run modes
-- [ ] Chunk 5 — worktree-per-run isolation
+- [x] Chunk 1 — turn checkpoints @ 2b74300 (gate 5161/4/0):
+      `services/workspace/checkpoints.py` (refs/sntnl/ckpt/<run>/<seq> via
+      temp index), 4 admin-gated routes, HUD before/after capture + THIS
+      RUN toggle + RESTORE PRE-RUN. Polish note: restore leaves
+      pre-existing edits staged (read-tree to ref).
+- [x] Chunk 2 — work log + files touched @ c87c68d (gate 5162/4/0):
+      typed tool entries w/ exit markers + expandable output + in-place
+      progress; touched-chip row (tool paths ∪ checkpoint diff); LAST RUN
+      badges; restore now reloads open file. Server: additive `path` on
+      tool_output. Also standalone: PTY tail-drain fix @ d8af886 (fast
+      commands lost final output ~40%; root-caused from a "flaky" test).
+- [x] Chunk 3 — persistent run history @ 65ec22f (gate 5169/4/0):
+      WorkspaceAgentRun/sntnl_agent_runs (50-per-root retention pruning
+      ckpt refs), 5 routes w/ lazy orphan sweep, RUNS rail (detail, SHOW
+      DIFF from refs, delete).
+- [x] Chunk 4 — skill picker + EDIT/PLAN modes @ 7b522f1 (gate 5182/4/0):
+      $-picker over /api/skills/index (keyboard, 5-pill cap), server-side
+      whole-block injection into context copy only (no replay
+      double-inject), PLAN strips write_file/bash/python from tool set,
+      meta{skills,run_mode} in history.
+- [x] Chunk 5a — worktree backend @ d4c1846 (combined gate 5198/4/0):
+      services/workspace/worktrees.py (data/worktrees confinement,
+      per-file patch transfer w/ honest partial-apply), 5 routes. Built in
+      PARALLEL with c4 in an isolated git worktree, folded back cleanly.
+- [ ] Chunk 5b — isolated-runs frontend (ISOLATED toggle, worktree diff
+      view w/ transfer, stale-worktree sweep) — Codex IN FLIGHT
 - [ ] Chunk 6 — diff line comments → next instruction
+- [ ] Arc close — QA sweep over whole arc diff, HANDOFF/memory sync
 
 ## Deep-review remediation arc (2026-07-13) — IN PROGRESS
 

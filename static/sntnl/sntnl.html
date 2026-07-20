@@ -358,6 +358,11 @@
       <button id="code-voice-settings" class="hud-mini-button" type="button">VOICE</button>
       <button id="code-close" class="hud-mini-button" type="button" aria-label="Close code workspace">CLOSE</button>
     </header>
+    <div id="code-worktree-strip" class="code-worktree-strip" hidden>
+      <span id="code-worktree-count"></span>
+      <button id="code-worktree-discard" class="hud-mini-button is-danger" type="button">DISCARD ALL</button>
+      <button id="code-worktree-dismiss" class="hud-mini-button" type="button" aria-label="Dismiss stale worktree notice">×</button>
+    </div>
     <div class="code-main">
       <aside class="code-tree-pane" aria-label="Files">
         <div class="code-pane-head"><span>FILES</span><button id="code-tree-refresh" class="hud-mini-button" type="button">RESCAN</button></div>
@@ -384,6 +389,8 @@
           <button id="code-run" class="hud-mini-button" type="button">RUN AGENT</button>
           <button id="code-run-mode" class="hud-mini-button code-run-mode" type="button"
             aria-pressed="false" aria-label="Run mode: edit">EDIT</button>
+          <button id="code-isolated" class="hud-mini-button code-isolated" type="button"
+            aria-pressed="false">ISOLATED</button>
           <button id="code-scan" class="hud-mini-button" type="button">SCAN CHANGES</button>
           <button id="code-this-run" class="hud-mini-button" type="button" aria-pressed="false" disabled>THIS RUN</button>
           <button id="code-runs" class="hud-mini-button" type="button" aria-pressed="false">RUNS</button>

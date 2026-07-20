@@ -27,6 +27,7 @@ const refs = {
   skillPicker: document.getElementById('code-skill-picker'),
   run: document.getElementById('code-run'),
   runMode: document.getElementById('code-run-mode'),
+  isolated: document.getElementById('code-isolated'),
   scan: document.getElementById('code-scan'),
   thisRun: document.getElementById('code-this-run'),
   runs: document.getElementById('code-runs'),
@@ -37,7 +38,11 @@ const refs = {
   applyBar: document.getElementById('code-apply-bar'),
   commitMsg: document.getElementById('code-commit-msg'),
   applyAll: document.getElementById('code-apply-all'),
-  rejectAll: document.getElementById('code-reject-all')
+  rejectAll: document.getElementById('code-reject-all'),
+  worktreeStrip: document.getElementById('code-worktree-strip'),
+  worktreeCount: document.getElementById('code-worktree-count'),
+  worktreeDiscard: document.getElementById('code-worktree-discard'),
+  worktreeDismiss: document.getElementById('code-worktree-dismiss')
 };
 
 const state = {
@@ -59,6 +64,10 @@ const state = {
   skillToken: null,
   skillPickerIndex: 0,
   runMode: 'edit',
+  isolated: false,
+  diffSource: 'tree',
+  staleWorktrees: [],
+  worktreeStripDismissed: false,
   statusTimer: null
 };
 
@@ -89,7 +98,11 @@ function currentRoot() {
 }
 
 function api(path) {
-  return `/api/sntnl/workspace/${encodeURIComponent(state.rootId)}${path}`;
+  return rootApi(state.rootId, path);
+}
+
+function rootApi(rootId, path) {
+  return `/api/sntnl/workspace/${encodeURIComponent(rootId)}${path}`;
 }
 
 async function fetchJson(url, options = {}) {
@@ -115,6 +128,8 @@ function openPanel() {
   refs.toggle?.setAttribute('aria-pressed', 'true');
   if (!state.roots.length) {
     loadRoots();
+  } else {
+    refreshWorktreeStrip(true);
   }
   loadSkills(true);
 }
@@ -260,6 +275,11 @@ function setRunMode(mode) {
   refs.runMode.setAttribute('aria-label', `Run mode: ${state.runMode}`);
 }
 
+function setIsolated(on) {
+  state.isolated = Boolean(on);
+  refs.isolated?.setAttribute('aria-pressed', state.isolated ? 'true' : 'false');
+}
+
 // ── roots + tree ──
 
 async function loadRoots() {
@@ -290,6 +310,44 @@ async function loadRoots() {
   setStatus('READY');
   await renderTree();
   await scanChanges({ quiet: true });
+  await refreshWorktreeStrip(true);
+}
+
+async function refreshWorktreeStrip(resetDismissed = false) {
+  if (!state.rootId || !refs.worktreeStrip) return;
+  if (resetDismissed) state.worktreeStripDismissed = false;
+  const rootId = state.rootId;
+  try {
+    const rows = await fetchJson(rootApi(rootId, '/worktrees'));
+    if (state.rootId !== rootId) return;
+    const active = state.running && state.lastRun?.isolated ? state.lastRun.runId : '';
+    state.staleWorktrees = (Array.isArray(rows) ? rows : [])
+      .filter((row) => row.run_id !== active);
+    const count = state.staleWorktrees.length;
+    refs.worktreeCount.textContent = `${count} stale worktree${count === 1 ? '' : 's'}`;
+    refs.worktreeStrip.hidden = !count || state.worktreeStripDismissed;
+  } catch (error) {
+    refs.worktreeStrip.hidden = true;
+    flashStatus(`WORKTREES: ${error.message}`, true);
+  }
+}
+
+async function discardStaleWorktrees() {
+  const rows = [...state.staleWorktrees];
+  const rootId = state.rootId;
+  if (!rows.length || !window.confirm(`Discard ${rows.length} stale worktree${rows.length === 1 ? '' : 's'}?`)) return;
+  const failed = [];
+  for (const row of rows) {
+    try {
+      await fetchJson(rootApi(rootId, `/worktree/${encodeURIComponent(row.run_id)}`), {
+        method: 'DELETE'
+      });
+    } catch (error) {
+      failed.push(`${row.run_id}: ${error.message}`);
+    }
+  }
+  await refreshWorktreeStrip();
+  flashStatus(failed.length ? `DISCARD FAILED: ${failed.join('; ')}` : 'STALE WORKTREES DISCARDED', Boolean(failed.length));
 }
 
 function treeItem(entry, depth) {
@@ -589,7 +647,7 @@ async function collectCheckpointTouched(run, rootId, rootPath) {
 }
 
 function updateCheckpointControls() {
-  const hasBefore = Boolean(state.lastRun?.beforeRef);
+  const hasBefore = Boolean(!state.lastRun?.isolated && state.lastRun?.beforeRef);
   const hasPair = Boolean(hasBefore && state.lastRun?.afterRef);
   if (!hasPair) state.thisRun = false;
   if (refs.thisRun) {
@@ -617,6 +675,37 @@ async function createCheckpoint(rootId, runId, seq) {
   } catch (error) {
     logLine(`checkpoint failed: ${error.message}`, 'is-error');
     return '';
+  }
+}
+
+async function createRunWorktree(rootId, runId) {
+  const url = rootApi(rootId, '/worktree');
+  const options = {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ run_id: runId })
+  };
+  try {
+    return await fetchJson(url, options);
+  } catch (error) {
+    if (error.status !== 400 || !error.message.includes('worktree already exists')) throw error;
+    await fetchJson(rootApi(rootId, `/worktree/${encodeURIComponent(runId)}`), {
+      method: 'DELETE'
+    });
+    return fetchJson(url, options);
+  }
+}
+
+async function collectWorktreeTouched(run, rootId, worktreePath) {
+  try {
+    const payload = await fetchJson(
+      rootApi(rootId, `/worktree/${encodeURIComponent(run.runId)}/changes`)
+    );
+    for (const file of payload.files || []) {
+      recordTouchedPath(file.path, worktreePath, true);
+    }
+  } catch (error) {
+    logLine(`worktree changes failed: ${error.message}`, 'is-error');
   }
 }
 
@@ -652,9 +741,11 @@ async function runAgent() {
   const runId = `r${Date.now().toString(36)}`;
   const runSkills = [...state.selectedSkills];
   const runMode = state.runMode;
+  const runIsolated = state.isolated;
   state.running = true;
   refs.run.disabled = true;
   refs.rootSelect.disabled = true;
+  refs.isolated.disabled = true;
   refs.agentLog.replaceChildren();
   state.openTools = [];
   state.lastRun = {
@@ -663,17 +754,39 @@ async function runAgent() {
     afterRef: '',
     touched: new Set(),
     clickableTouched: new Set(),
-    runMode
+    runMode,
+    isolated: runIsolated
   };
   renderTouchedFiles();
   state.thisRun = false;
   updateCheckpointControls();
   setStatus('AGENT RUNNING');
   logLine(`▸ ${instruction}`, 'is-instruction');
-  const beforeRef = await createCheckpoint(runRootId, runId, 0);
-  if (beforeRef) {
-    state.lastRun.beforeRef = beforeRef;
-    updateCheckpointControls();
+  let beforeRef = '';
+  let workspacePath = root.path;
+  if (runIsolated) {
+    try {
+      const worktree = await createRunWorktree(runRootId, runId);
+      workspacePath = worktree.path;
+      state.lastRun.worktreePath = worktree.path;
+      await refreshWorktreeStrip();
+    } catch (error) {
+      logLine(`✕ isolation failed: ${error.message}`, 'is-error');
+      setStatus('ISOLATION FAILED', true);
+      state.running = false;
+      refs.run.disabled = false;
+      refs.rootSelect.disabled = false;
+      refs.isolated.disabled = false;
+      updateCheckpointControls();
+      await refreshWorktreeStrip();
+      return;
+    }
+  } else {
+    beforeRef = await createCheckpoint(runRootId, runId, 0);
+    if (beforeRef) {
+      state.lastRun.beforeRef = beforeRef;
+      updateCheckpointControls();
+    }
   }
 
   let runStatus = 'done';
@@ -698,14 +811,14 @@ async function runAgent() {
       instruction,
       session_id: sessionId,
       ckpt_before: beforeRef || null,
-      meta: { skills: runSkills, run_mode: runMode }
+      meta: { skills: runSkills, run_mode: runMode, isolated: runIsolated }
     });
 
     const form = new FormData();
     form.append('message', instruction);
     form.append('session', sessionId);
     form.append('mode', 'agent');
-    form.append('workspace', root.path);
+    form.append('workspace', workspacePath);
     form.append('allow_bash', 'true');
     form.append('no_memory', 'true');
     if (runSkills.length) form.append('skills', JSON.stringify(runSkills));
@@ -749,7 +862,7 @@ async function runAgent() {
         } else if (chunk.type === 'tool_progress') {
           updateWorkProgress(chunk);
         } else if (chunk.type === 'tool_output') {
-          settleWorkEntry(chunk, root.path);
+          settleWorkEntry(chunk, workspacePath);
         } else if (chunk.type === 'workspace_rejected') {
           logLine('✕ workspace rejected by server', 'is-error');
         } else if (chunk.type === 'error') {
@@ -765,9 +878,14 @@ async function runAgent() {
     logLine(`✕ ${error.message}`, 'is-error');
     setStatus('AGENT FAILED', true);
   } finally {
-    const afterRef = await createCheckpoint(runRootId, runId, 1);
-    state.lastRun.afterRef = afterRef;
-    await collectCheckpointTouched(state.lastRun, runRootId, root.path);
+    let afterRef = '';
+    if (runIsolated) {
+      await collectWorktreeTouched(state.lastRun, runRootId, workspacePath);
+    } else {
+      afterRef = await createCheckpoint(runRootId, runId, 1);
+      state.lastRun.afterRef = afterRef;
+      await collectCheckpointTouched(state.lastRun, runRootId, root.path);
+    }
     await persistRunFinish(runId, {
       status: runStatus,
       ckpt_after: afterRef || null,
@@ -777,18 +895,28 @@ async function runAgent() {
     state.running = false;
     refs.run.disabled = false;
     refs.rootSelect.disabled = false;
+    refs.isolated.disabled = false;
     updateCheckpointControls();
     if (state.runsOpen) await loadRuns();
+    else if (runIsolated) await renderWorktreeChanges();
     else await scanChanges({ quiet: false });
-    if (state.openPath) {
+    if (state.openPath && !runIsolated) {
       // refresh the open file — the agent may have edited it
       const active = refs.tree.querySelector('.code-tree-row.is-active');
       await openFile(state.openPath, active);
     }
+    await refreshWorktreeStrip();
   }
 }
 
 // ── diff review ──
+
+function setDiffSource(source) {
+  state.diffSource = source === 'worktree' ? 'worktree' : 'tree';
+  if (refs.rejectAll) {
+    refs.rejectAll.textContent = state.diffSource === 'worktree' ? 'DISCARD WORKTREE' : 'REJECT ALL';
+  }
+}
 
 function setRunsOpen(open) {
   state.runsOpen = open;
@@ -821,6 +949,7 @@ function runStatusGlyph(status) {
 
 async function showRunDiff(run) {
   setRunsOpen(false);
+  setDiffSource('tree');
   refs.applyBar.hidden = true;
   refs.diffCards.replaceChildren();
   state.diffPaths = [];
@@ -870,6 +999,7 @@ function runRow(run) {
   const meta = run.meta && typeof run.meta === 'object' ? run.meta : {};
   const metaParts = [];
   if (meta.run_mode) metaParts.push(`mode: ${meta.run_mode}`);
+  if (meta.isolated) metaParts.push('isolated');
   if (Array.isArray(meta.skills) && meta.skills.length) {
     metaParts.push(`skills: ${meta.skills.join(', ')}`);
   }
@@ -936,6 +1066,7 @@ function runRow(run) {
 async function loadRuns() {
   if (!state.rootId || !state.runsOpen) return;
   const rootId = state.rootId;
+  setDiffSource('tree');
   refs.applyBar.hidden = true;
   state.diffPaths = [];
   refs.diffCards.replaceChildren(runMessage('LOADING RUNS…'));
@@ -969,6 +1100,7 @@ async function toggleRuns() {
 function diffCard(file) {
   const card = document.createElement('article');
   card.className = 'code-diff-card';
+  card.dataset.path = file.path;
   const head = document.createElement('header');
   const titleGroup = document.createElement('span');
   titleGroup.className = 'code-diff-title';
@@ -987,13 +1119,17 @@ function diffCard(file) {
   apply.type = 'button';
   apply.className = 'hud-mini-button';
   apply.textContent = 'APPLY';
-  apply.addEventListener('click', () => applyPaths([file.path]));
+  apply.addEventListener('click', () => {
+    if (state.diffSource === 'worktree') transferWorktreePaths([file.path]);
+    else applyPaths([file.path]);
+  });
   const reject = document.createElement('button');
   reject.type = 'button';
   reject.className = 'hud-mini-button is-danger';
   reject.textContent = 'REJECT';
   reject.addEventListener('click', () => rejectPaths([file.path]));
-  actions.append(apply, reject);
+  actions.appendChild(apply);
+  if (state.diffSource !== 'worktree') actions.appendChild(reject);
   head.append(titleGroup, actions);
   const pre = document.createElement('pre');
   pre.className = 'code-diff-body';
@@ -1016,6 +1152,7 @@ function renderDiffInto(pre, diffText) {
 async function scanChanges({ quiet } = {}) {
   if (!state.rootId) return;
   setRunsOpen(false);
+  setDiffSource('tree');
   try {
     let path = '/diff';
     if (state.thisRun && state.lastRun?.beforeRef && state.lastRun?.afterRef) {
@@ -1045,6 +1182,90 @@ async function scanChanges({ quiet } = {}) {
     }
   } catch (error) {
     if (!quiet) setStatus(`DIFF: ${error.message}`, true);
+  }
+}
+
+async function renderWorktreeChanges() {
+  const run = state.lastRun;
+  if (!state.rootId || !run?.isolated) return;
+  setRunsOpen(false);
+  state.thisRun = false;
+  updateCheckpointControls();
+  setDiffSource('worktree');
+  try {
+    const payload = await fetchJson(
+      api(`/worktree/${encodeURIComponent(run.runId)}/changes`)
+    );
+    refs.diffCards.replaceChildren();
+    const files = payload.files || [];
+    state.diffPaths = files.map((file) => file.path);
+    for (const file of files) refs.diffCards.appendChild(diffCard(file));
+    refs.applyBar.hidden = files.length === 0;
+    setStatus(files.length ? `${files.length} ISOLATED CHANGE${files.length === 1 ? '' : 'S'}` : 'ISOLATED WORKTREE CLEAN');
+  } catch (error) {
+    state.diffPaths = [];
+    refs.applyBar.hidden = true;
+    refs.diffCards.replaceChildren(runMessage(`WORKTREE DIFF: ${error.message}`, true));
+    setStatus(`WORKTREE DIFF: ${error.message}`, true);
+  }
+}
+
+function showDiffError(paths, message) {
+  for (const card of refs.diffCards.querySelectorAll('.code-diff-card')) {
+    if (!paths.includes(card.dataset.path)) continue;
+    let line = card.querySelector('.code-diff-error');
+    if (!line) {
+      line = document.createElement('div');
+      line.className = 'code-diff-error';
+      card.querySelector('header').after(line);
+    }
+    line.textContent = message;
+  }
+}
+
+async function transferWorktreePaths(paths) {
+  const runId = state.lastRun?.runId;
+  if (!runId || state.diffSource !== 'worktree') return;
+  const message = refs.commitMsg.value.trim() || `Transfer isolated run ${runId}`;
+  try {
+    const result = await fetchJson(api(`/worktree/${encodeURIComponent(runId)}/transfer`), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ paths, message })
+    });
+    const applied = result.paths || paths;
+    for (const card of refs.diffCards.querySelectorAll('.code-diff-card')) {
+      if (applied.includes(card.dataset.path)) card.remove();
+    }
+    state.diffPaths = state.diffPaths.filter((path) => !applied.includes(path));
+    refs.applyBar.hidden = state.diffPaths.length === 0;
+    refs.commitMsg.value = '';
+    flashStatus(`TRANSFERRED ${result.rev || ''}`.trim());
+    if (state.openPath && applied.includes(state.openPath)) {
+      await openFile(state.openPath, treeRowForPath(state.openPath));
+    }
+  } catch (error) {
+    if (error.status === 400) showDiffError(paths, error.message);
+    flashStatus(`TRANSFER: ${error.message}`, true);
+  }
+}
+
+async function discardWorktree() {
+  const run = state.lastRun;
+  if (!run?.isolated || !window.confirm('Discard this isolated worktree?')) return;
+  try {
+    await fetchJson(api(`/worktree/${encodeURIComponent(run.runId)}`), { method: 'DELETE' });
+    state.diffPaths = [];
+    refs.diffCards.replaceChildren();
+    refs.applyBar.hidden = true;
+    run.touched.clear();
+    run.clickableTouched.clear();
+    renderTouchedFiles();
+    setDiffSource('tree');
+    flashStatus('WORKTREE DISCARDED');
+    await refreshWorktreeStrip();
+  } catch (error) {
+    flashStatus(`DISCARD: ${error.message}`, true);
   }
 }
 
@@ -1126,6 +1347,7 @@ function initCodePanel() {
     state.editor?.setValue('');
     await renderTree();
     await scanChanges({ quiet: true });
+    await refreshWorktreeStrip(true);
   });
   refs.treeRefresh?.addEventListener('click', renderTree);
   refs.save?.addEventListener('click', saveFile);
@@ -1133,6 +1355,7 @@ function initCodePanel() {
   refs.runMode?.addEventListener('click', () => {
     setRunMode(state.runMode === 'edit' ? 'plan' : 'edit');
   });
+  refs.isolated?.addEventListener('click', () => setIsolated(!state.isolated));
   refs.instruction?.addEventListener('input', updateSkillPicker);
   refs.instruction?.addEventListener('keydown', (event) => {
     if (!state.skillToken || refs.skillPicker?.hidden) return;
@@ -1162,8 +1385,20 @@ function initCodePanel() {
     await scanChanges({ quiet: false });
   });
   refs.restorePreRun?.addEventListener('click', restorePreRun);
-  refs.applyAll?.addEventListener('click', () => state.diffPaths.length && applyPaths(state.diffPaths));
-  refs.rejectAll?.addEventListener('click', () => state.diffPaths.length && rejectPaths(state.diffPaths));
+  refs.applyAll?.addEventListener('click', () => {
+    if (!state.diffPaths.length) return;
+    if (state.diffSource === 'worktree') transferWorktreePaths([...state.diffPaths]);
+    else applyPaths(state.diffPaths);
+  });
+  refs.rejectAll?.addEventListener('click', () => {
+    if (state.diffSource === 'worktree') discardWorktree();
+    else if (state.diffPaths.length) rejectPaths(state.diffPaths);
+  });
+  refs.worktreeDiscard?.addEventListener('click', discardStaleWorktrees);
+  refs.worktreeDismiss?.addEventListener('click', () => {
+    state.worktreeStripDismissed = true;
+    refs.worktreeStrip.hidden = true;
+  });
   document.addEventListener('keydown', (event) => {
     if (event.code === 'KeyS' && (event.ctrlKey || event.metaKey) && !refs.panel.hidden) {
       event.preventDefault();
@@ -1178,6 +1413,8 @@ function initCodePanel() {
     ) closeSkillPicker();
   });
   setRunMode('edit');
+  setIsolated(false);
+  setDiffSource('tree');
   renderSkillPills();
   updateCheckpointControls();
 }
