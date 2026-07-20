@@ -132,9 +132,18 @@ function rootApi(rootId, path) {
   return `/api/sntnl/workspace/${encodeURIComponent(rootId)}${path}`;
 }
 
+let authRedirectArmed = false;
+
 async function fetchJson(url, options = {}) {
   const response = await fetch(url, { credentials: 'same-origin', ...options });
   if (!response.ok) {
+    // A dead session (e.g. after a service restart) must send the operator
+    // back to login — not quietly hollow out dropdowns and panels.
+    if (response.status === 401 && !authRedirectArmed) {
+      authRedirectArmed = true;
+      setStatus('SESSION EXPIRED — REDIRECTING TO LOGIN', true);
+      window.setTimeout(() => { window.location.href = '/login'; }, 900);
+    }
     let detail = `${response.status}`;
     try {
       const body = await response.json();
