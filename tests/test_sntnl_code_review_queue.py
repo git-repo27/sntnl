@@ -16,6 +16,18 @@ def _src() -> str:
     return _CODE_JS.read_text(encoding="utf-8")
 
 
+def test_this_run_rail_uses_checkpoint_pair_and_shares_the_queue():
+    src = _src()
+    view = src[src.index("async function renderThisRunView(") : src.index("function thisRunHeader(")]
+    # The rail renders the run's OWN diff (checkpoint pair), refreshes the
+    # shared review queue, and scopes the center ‹ › walk to this run's files.
+    assert "checkpoint-diff?${query}" in view
+    assert "mergeReviewQueue(" in view
+    assert "q.order = files.map((f) => f.path).filter((p) => q.byPath[p])" in view
+    # Toggling THIS RUN renders the rail, not the flat card list.
+    assert "if (state.thisRun) await renderThisRunView();" in src
+
+
 def test_conductor_fetches_working_tree_diff_with_runs():
     src = _src()
     load = src[src.index("async function loadRuns()") : src.index("async function toggleRuns()")]

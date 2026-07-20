@@ -3133,6 +3133,26 @@ button.code-touched-chip:hover {
   letter-spacing: 0.12em;
 }
 .code-cd-glyph.is-warn { color: var(--warn); }
+
+/* ── THIS RUN timeline header ── */
+.code-tr-head {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 6px 9px;
+  margin-bottom: 6px;
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--accent-line);
+  border-radius: 3px;
+  background: var(--panel-soft);
+  color: var(--text-hi);
+  font-size: calc(var(--code-read-px, 17px) - 3px);
+}
+.code-tr-glyph { flex: 0 0 auto; width: 14px; text-align: center; color: var(--good); }
+.code-tr-head.is-error { border-left-color: var(--danger); }
+.code-tr-head.is-error .code-tr-glyph { color: var(--danger); }
+.code-tr-head.is-aborted .code-tr-glyph { color: var(--text-dim); }
+
 .code-cd-gate { color: var(--good); }
 .code-cd-gate.is-bad { color: var(--danger); }
 .code-tl-gate { flex: 0 0 auto; color: var(--good); font-size: 11px; }
@@ -3396,6 +3416,10 @@ button.code-changed-row { cursor: pointer; }
 button.code-changed-row:hover { color: var(--accent); background: var(--panel-soft); }
 .code-changed-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .code-changed-counts { margin-left: auto; flex: 0 0 auto; }
+/* The universal ± chip reads green/red everywhere it appears — chapter
+   heads, run rows, queue rows, diff-card headers — not just diff bodies. */
+.code-changed-counts .diff-add { color: var(--good); }
+.code-changed-counts .diff-del { color: var(--danger); }
 .code-last-run-badge {
   flex: 0 0 auto;
   padding: 1px 4px;

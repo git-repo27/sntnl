@@ -2710,6 +2710,113 @@ async function loadRuns() {
   }
 }
 
+// ── THIS RUN as a single-run timeline (operator-chosen rail style) ──
+// The checkpoint-pair diff rendered with the timeline vocabulary: run header,
+// C3 CHANGES/FOLDERS sections whose rows share the review-queue dots, TOOLS
+// and LOG from the persisted run. Isolated runs keep the worktree diff view.
+
+async function renderThisRunView() {
+  const lr = state.lastRun;
+  if (!state.rootId || !lr?.beforeRef || !lr?.afterRef) return;
+  const rootId = state.rootId;
+  setRunsOpen(false);
+  setDiffSource('tree');
+  refs.applyBar.hidden = true;
+  state.diffPaths = [];
+  refs.diffCards.replaceChildren(runMessage('LOADING THIS RUN…'));
+  try {
+    const query = new URLSearchParams({ from_ref: lr.beforeRef, to_ref: lr.afterRef });
+    const [run, diffPayload, treePayload] = await Promise.all([
+      fetchJson(`/api/sntnl/workspace/runs/${encodeURIComponent(lr.runId)}`).catch(() => null),
+      fetchJson(`/api/sntnl/workspace/${encodeURIComponent(rootId)}/checkpoint-diff?${query}`),
+      fetchJson(`/api/sntnl/workspace/${encodeURIComponent(rootId)}/diff`).catch(() => null)
+    ]);
+    if (!state.thisRun || state.rootId !== rootId) return;
+    queueUiUpdaters = [];
+    if (treePayload) mergeReviewQueue(treePayload.git ? treePayload.files || [] : []);
+    else if (!state.reviewQueue) state.reviewQueue = { byPath: {}, order: [] };
+
+    const rawFiles = diffPayload.files || [];
+    const files = rawFiles.map((f) => ({ path: f.path, ...diffLineCounts(f.diff) }));
+    const runObj = run || {
+      id: lr.runId, root_id: rootId, status: 'done', started_at: null,
+      instruction: '', ckpt_before: lr.beforeRef, ckpt_after: lr.afterRef, meta: {}
+    };
+    // ‹ › in the center walks this run's still-reviewable files.
+    const q = state.reviewQueue;
+    q.order = files.map((f) => f.path).filter((p) => q.byPath[p]);
+    q.runByPath = Object.fromEntries(q.order.map((p) => [p, runObj.id]));
+
+    refs.diffCards.replaceChildren();
+    refs.diffCards.appendChild(thisRunHeader(runObj, files));
+    if (files.length) {
+      refs.diffCards.appendChild(tlSection('CHANGES', String(files.length), tlFileRows(runObj, files)));
+      const folders = tlFolderRows(files);
+      refs.diffCards.appendChild(tlSection('FOLDERS', String(folders.count), folders.body));
+    } else {
+      refs.diffCards.appendChild(runMessage('NO CHANGES THIS RUN'));
+    }
+    const tools = runObj.meta?.tools;
+    if (tools) {
+      const total = Object.values(tools.counts || {}).reduce((n, x) => n + x, 0);
+      refs.diffCards.appendChild(tlSection('TOOLS', String(total), tlToolsBody(tools)));
+    }
+    if (runObj.log_tail) {
+      const log = document.createElement('pre');
+      log.className = 'code-run-log';
+      log.textContent = runObj.log_tail;
+      const box = document.createElement('div');
+      box.appendChild(log);
+      refs.diffCards.appendChild(tlSection('LOG', '', box, false));
+    }
+  } catch (error) {
+    if (!state.thisRun || state.rootId !== rootId) return;
+    const text = error.status === 400 ? 'checkpoints pruned' : `THIS RUN: ${error.message}`;
+    refs.diffCards.replaceChildren(runMessage(text, true));
+  }
+}
+
+function thisRunHeader(run, files) {
+  const meta = run.meta && typeof run.meta === 'object' ? run.meta : {};
+  const head = document.createElement('div');
+  head.className = `code-tr-head is-${run.status || 'done'}`;
+  const glyph = document.createElement('span');
+  glyph.className = 'code-tr-glyph';
+  glyph.textContent = runStatusGlyph(run.status || 'done');
+  const title = document.createElement('span');
+  title.className = 'code-tl-title';
+  title.textContent = runPreview(run.instruction) || 'this run';
+  title.title = run.instruction || '';
+  const when = document.createElement('span');
+  when.className = 'code-tl-when';
+  when.textContent = run.started_at ? runTime(run.started_at) : '';
+  head.append(glyph, title, when);
+  if (meta.run_mode === 'plan') {
+    const badge = document.createElement('span');
+    badge.className = 'code-tl-badge is-plan';
+    badge.textContent = 'PLAN';
+    head.appendChild(badge);
+  }
+  if (meta.commit_rev) {
+    const hash = document.createElement('span');
+    hash.className = 'code-tl-hash';
+    hash.textContent = `◆ ${String(meta.commit_rev).slice(0, 7)}`;
+    head.appendChild(hash);
+  }
+  if (meta.gate) {
+    const gate = document.createElement('span');
+    gate.className = `code-tl-gate${meta.gate.ok ? '' : ' is-bad'}`;
+    gate.textContent = meta.gate.ok ? 'gate ✓' : 'gate ✕';
+    gate.title = meta.gate.cmd || '';
+    head.appendChild(gate);
+  }
+  head.appendChild(countsSpan(
+    files.reduce((n, f) => n + (f.add || 0), 0),
+    files.reduce((n, f) => n + (f.del || 0), 0)
+  ));
+  return head;
+}
+
 async function toggleRuns() {
   if (state.runsOpen) {
     setRunsOpen(false);
@@ -3393,7 +3500,8 @@ function initCodePanel() {
     setRunsOpen(false);
     state.thisRun = !state.thisRun;
     updateCheckpointControls();
-    await scanChanges({ quiet: false });
+    if (state.thisRun) await renderThisRunView();
+    else await scanChanges({ quiet: false });
   });
   refs.restorePreRun?.addEventListener('click', restorePreRun);
   refs.applyAll?.addEventListener('click', () => {
@@ -3446,5 +3554,9 @@ window.sntnlCode = {
     state.editor.replaceSelection(clean + ' ');
     state.editor.focus();
     return true;
-  }
+  },
+  // Harness seam (like window.sntnlVoiceStream): the browser rig drives
+  // session-only states (THIS RUN needs an in-session lastRun) that clicks
+  // alone can't reach. Admin-only page; no behavior rides on this.
+  debug: { state: () => state, renderThisRunView, updateCheckpointControls }
 };
