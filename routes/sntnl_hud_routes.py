@@ -1318,6 +1318,54 @@ def setup_sntnl_hud_routes(task_scheduler=None) -> APIRouter:
             "truncated": truncated,
         }
 
+    @router.post("/api/sntnl/workspace/runs/{run_id}/parse-log")
+    async def workspace_external_parse(request: Request, run_id: str):
+        """Deterministic telemetry pass over a registered codex log: merges
+        calls/gate into run meta, autofills model/effort from the log
+        header, records coverage + cursor for the local-model fill."""
+        from services.codex_log import parse_codex_log
+        _workspace_guards(request)
+        safe_run_id = _workspace_run_id(run_id)
+        db = SessionLocal()
+        try:
+            run = db.query(WorkspaceAgentRun).filter(WorkspaceAgentRun.id == safe_run_id).first()
+            if run is None:
+                raise HTTPException(404, "Run not found")
+            try:
+                meta = json.loads(run.meta) if run.meta else {}
+            except (TypeError, ValueError):
+                meta = {}
+            if not isinstance(meta, dict):
+                meta = {}
+            external = meta.get("external") or {}
+            raw = external.get("log_path")
+            if not raw:
+                raise HTTPException(400, "run has no registered log")
+            resolved = _external_doc_path(raw)
+            with open(resolved, "r", encoding="utf-8", errors="replace") as f:
+                text = f.read(2 * 1024 * 1024)
+            result = parse_codex_log(text)
+            meta["calls"] = result["calls"][:60]
+            if result["gate"]:
+                meta["gate"] = result["gate"]
+            if not meta.get("model") and result["header"].get("model"):
+                meta["model"] = result["header"]["model"]
+            if not meta.get("effort") and result["header"].get("effort"):
+                meta["effort"] = result["header"]["effort"]
+            external["parse"] = {
+                "cursor": result["cursor"],
+                "coverage": round(result["coverage"], 3),
+                "exec_markers": result["exec_markers"],
+                "mode": "deterministic",
+            }
+            meta["external"] = external
+            run.meta = json.dumps(meta)
+            db.commit()
+            db.refresh(run)
+            return _workspace_run_payload(run)
+        finally:
+            db.close()
+
     @router.post("/api/sntnl/workspace/needs-you/{item_id}/resolve")
     async def workspace_needs_you_resolve(request: Request, item_id: str):
         _workspace_guards(request)

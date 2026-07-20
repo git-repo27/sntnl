@@ -132,6 +132,76 @@ def test_external_routes_require_admin(monkeypatch):
     ).status_code == 403
 
 
+_SAMPLE_LOG = """Reading prompt from stdin...
+OpenAI Codex v0.142.5
+--------
+workdir: /tmp/repo
+model: gpt-5.6-sol
+provider: openai
+reasoning effort: ultra
+session id: 0000-demo
+--------
+user
+TASK — harden refresh
+exec
+/bin/bash -lc "sed -n '1,40p' src/auth.py" in /tmp/repo
+ succeeded in 3ms:
+def refresh():
+codex
+Reading the auth module first.
+exec
+/bin/bash -lc "apply_patch <<'EOF'\\n*** Update File: src/auth.py\\nEOF" in /tmp/repo
+ succeeded in 12ms:
+Done
+exec
+/bin/bash -lc ".venv/bin/pytest -q tests/test_auth.py" in /tmp/repo
+ failed in 900ms:
+1 failed
+exec
+/bin/bash -lc "echo mystery" in /tmp/repo
+"""
+
+
+def test_parser_extracts_header_calls_gate_and_marks_inferred():
+    from services.codex_log import parse_codex_log
+    r = parse_codex_log(_SAMPLE_LOG)
+    assert r["header"] == {
+        "workdir": "/tmp/repo", "model": "gpt-5.6-sol",
+        "effort": "ultra", "session_id": "0000-demo",
+    }
+    assert r["exec_markers"] == 4 and len(r["calls"]) == 4
+    kinds = [c["t"] for c in r["calls"]]
+    assert kinds == ["bash", "write_file", "bash", "bash"]
+    assert r["calls"][2]["ok"] is False
+    # Status line missing → outcome marked inferred, never guessed as fact.
+    assert r["calls"][3].get("inf") is True
+    assert r["gate"] == {"cmd": ".venv/bin/pytest -q tests/test_auth.py", "ok": False}
+    assert 0 < r["coverage"] < 1
+
+
+def test_parse_log_route_merges_telemetry(
+    authenticated_client, workspace_run_db, bridge_root
+):
+    (bridge_root / "task-codex-run.log").write_text(_SAMPLE_LOG)
+    run = _register(authenticated_client, bridge_root, model=None, effort=None).json()
+    parsed = authenticated_client.post(
+        f"/api/sntnl/workspace/runs/{run['id']}/parse-log"
+    )
+    assert parsed.status_code == 200
+    meta = parsed.json()["meta"]
+    assert len(meta["calls"]) == 4
+    assert meta["gate"]["ok"] is False
+    # Header autofill only when registration left them blank.
+    assert meta["model"] == "gpt-5.6-sol" and meta["effort"] == "ultra"
+    parse = meta["external"]["parse"]
+    assert parse["mode"] == "deterministic" and parse["exec_markers"] == 4
+    # No log registered → clear 400.
+    bare = _register(authenticated_client, bridge_root, log_path=None).json()
+    assert authenticated_client.post(
+        f"/api/sntnl/workspace/runs/{bare['id']}/parse-log"
+    ).status_code == 400
+
+
 def test_frontend_links_and_engine_tag_pins():
     from pathlib import Path
     src = (Path(__file__).resolve().parent.parent / "static" / "sntnl" / "js" / "code.js").read_text(
