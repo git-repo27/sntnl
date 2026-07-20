@@ -29,7 +29,7 @@ import app as app_module
 from routes import sntnl_hud_routes as hud_routes
 from routes.auth_routes import SESSION_COOKIE
 import core.database as cdb
-from core.database import ScheduledTask, TaskRun
+from core.database import ScheduledTask, TaskRun, WorkspaceAgentRun
 
 
 _TOKEN = "sntnl-test-session"
@@ -831,6 +831,298 @@ def test_workspace_checkpoint_routes_end_to_end(monkeypatch, authenticated_clien
         ["git", "status", "--porcelain"], cwd=tmp_path, check=True, capture_output=True
     )
     assert status.stdout == b""
+
+
+@pytest.fixture()
+def workspace_run_db(monkeypatch, tmp_path):
+    engine = create_engine(
+        f"sqlite:///{tmp_path / 'workspace-runs.db'}",
+        connect_args={"check_same_thread": False},
+        poolclass=NullPool,
+    )
+    cdb.Base.metadata.create_all(engine)
+    testing_session = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    monkeypatch.setattr(hud_routes, "SessionLocal", testing_session)
+    return testing_session
+
+
+def test_workspace_agent_run_model_roundtrip_and_retention(
+    monkeypatch, authenticated_client, workspace_run_db, tmp_path
+):
+    started = datetime(2026, 7, 1, 12, 0)
+    before = "refs/sntnl/ckpt/oldest/0"
+    after = "refs/sntnl/ckpt/oldest/1"
+    db = workspace_run_db()
+    try:
+        oldest = WorkspaceAgentRun(
+            id="oldest",
+            root_id="r1",
+            root_path=str(tmp_path),
+            instruction="old instruction",
+            status="done",
+            started_at=started,
+            finished_at=started,
+            session_id="session-old",
+            ckpt_before=before,
+            ckpt_after=after,
+            files_touched='["old.py"]',
+            log_tail="old log",
+            meta='{"source":"test"}',
+        )
+        db.add(oldest)
+        for index in range(1, 50):
+            db.add(
+                WorkspaceAgentRun(
+                    id=f"kept-{index:02d}",
+                    root_id="r1",
+                    root_path=str(tmp_path),
+                    instruction=f"instruction {index}",
+                    started_at=started.replace(minute=index),
+                )
+            )
+        db.commit()
+        loaded = db.query(WorkspaceAgentRun).filter(WorkspaceAgentRun.id == "oldest").one()
+        assert loaded.root_path == str(tmp_path)
+        assert loaded.files_touched == '["old.py"]'
+        assert loaded.meta == '{"source":"test"}'
+    finally:
+        db.close()
+
+    delete_refs = AsyncMock(return_value={"deleted": [before, after]})
+    monkeypatch.setattr(hud_routes, "delete_checkpoint_refs", delete_refs)
+    monkeypatch.setattr(
+        hud_routes,
+        "list_roots",
+        lambda: {"r1": {"id": "r1", "label": "R1", "path": str(tmp_path)}},
+    )
+
+    created = authenticated_client.post(
+        "/api/sntnl/workspace/r1/runs",
+        json={
+            "run_id": "newest",
+            "instruction": "new instruction",
+            "session_id": "session-new",
+            "ckpt_before": "refs/sntnl/ckpt/newest/0",
+        },
+    )
+
+    assert created.status_code == 200
+    assert created.json()["status"] == "running"
+    db = workspace_run_db()
+    try:
+        assert db.query(WorkspaceAgentRun).filter(WorkspaceAgentRun.root_id == "r1").count() == 50
+        assert db.query(WorkspaceAgentRun).filter(WorkspaceAgentRun.id == "oldest").first() is None
+        assert db.query(WorkspaceAgentRun).filter(WorkspaceAgentRun.id == "newest").one().root_path == str(tmp_path)
+    finally:
+        db.close()
+    delete_refs.assert_awaited_once_with(str(tmp_path), [before, after])
+
+
+def test_workspace_run_lifecycle_duplicate_and_invalid_status(
+    monkeypatch, authenticated_client, workspace_run_db, tmp_path
+):
+    monkeypatch.setattr(
+        hud_routes,
+        "list_roots",
+        lambda: {"r1": {"id": "r1", "label": "R1", "path": str(tmp_path)}},
+    )
+    body = {
+        "run_id": "run-life",
+        "instruction": "update the widget",
+        "session_id": "session-life",
+        "ckpt_before": "refs/sntnl/ckpt/run-life/0",
+    }
+
+    created = authenticated_client.post("/api/sntnl/workspace/r1/runs", json=body)
+    duplicate = authenticated_client.post("/api/sntnl/workspace/r1/runs", json=body)
+    invalid = authenticated_client.post(
+        "/api/sntnl/workspace/runs/run-life/finish",
+        json={"status": "success", "ckpt_after": None, "files_touched": [], "log_tail": ""},
+    )
+    finished = authenticated_client.post(
+        "/api/sntnl/workspace/runs/run-life/finish",
+        json={
+            "status": "done",
+            "ckpt_after": "refs/sntnl/ckpt/run-life/1",
+            "files_touched": ["one.py", "two.js"],
+            "log_tail": "completed cleanly",
+        },
+    )
+    listed = authenticated_client.get("/api/sntnl/workspace/r1/runs")
+    single = authenticated_client.get("/api/sntnl/workspace/runs/run-life")
+
+    assert created.status_code == 200
+    assert created.json()["status"] == "running"
+    assert duplicate.status_code == 409
+    assert invalid.status_code == 400
+    assert finished.status_code == 200
+    assert finished.json()["status"] == "done"
+    assert finished.json()["files_touched"] == ["one.py", "two.js"]
+    assert finished.json()["log_tail"] == "completed cleanly"
+    assert finished.json()["finished_at"] is not None
+    assert listed.status_code == 200
+    assert listed.json()["total"] == 1
+    assert listed.json()["runs"][0]["id"] == "run-life"
+    assert single.status_code == 200
+    assert single.json() == finished.json()
+
+    db = workspace_run_db()
+    try:
+        stored = db.query(WorkspaceAgentRun).filter(WorkspaceAgentRun.id == "run-life").one()
+        assert stored.status == "done"
+        assert stored.ckpt_after == "refs/sntnl/ckpt/run-life/1"
+    finally:
+        db.close()
+
+
+def test_workspace_run_routes_require_admin(monkeypatch):
+    if not app_module.AUTH_ENABLED:
+        pytest.skip("auth middleware was disabled when app.py was imported")
+
+    monkeypatch.setattr(
+        app_module.auth_manager,
+        "_config",
+        {"users": {"bob": {"password_hash": "hash", "is_admin": False}}},
+    )
+    monkeypatch.setattr(
+        app_module.auth_manager,
+        "_sessions",
+        {_TOKEN: {"username": "bob", "expiry": time.time() + 3600}},
+    )
+    client = TestClient(app_module.app, follow_redirects=False)
+
+    response = client.post(
+        "/api/sntnl/workspace/r1/runs",
+        cookies={SESSION_COOKIE: _TOKEN},
+        json={"run_id": "guarded", "instruction": "no", "session_id": None, "ckpt_before": None},
+    )
+
+    assert response.status_code == 403
+
+
+def test_workspace_run_404s_and_run_id_validation(
+    monkeypatch, authenticated_client, workspace_run_db
+):
+    monkeypatch.setattr(hud_routes, "list_roots", lambda: {})
+
+    unknown_root = authenticated_client.post(
+        "/api/sntnl/workspace/missing/runs",
+        json={"run_id": "new", "instruction": "x", "session_id": None, "ckpt_before": None},
+    )
+    unknown_finish = authenticated_client.post(
+        "/api/sntnl/workspace/runs/missing/finish",
+        json={"status": "done", "ckpt_after": None, "files_touched": [], "log_tail": ""},
+    )
+    unknown_get = authenticated_client.get("/api/sntnl/workspace/runs/missing")
+    unknown_delete = authenticated_client.delete("/api/sntnl/workspace/runs/missing")
+    invalid_id = authenticated_client.get("/api/sntnl/workspace/runs/bad.run")
+
+    assert unknown_root.status_code == 404
+    assert unknown_finish.status_code == 404
+    assert unknown_get.status_code == 404
+    assert unknown_delete.status_code == 404
+    assert invalid_id.status_code == 400
+
+
+def test_workspace_run_list_aborts_orphan_and_persists(
+    monkeypatch, authenticated_client, workspace_run_db, tmp_path
+):
+    monkeypatch.setattr(
+        hud_routes,
+        "list_roots",
+        lambda: {"r1": {"id": "r1", "label": "R1", "path": str(tmp_path)}},
+    )
+    monkeypatch.setattr(hud_routes.agent_runs, "is_active", lambda session_id: False)
+    db = workspace_run_db()
+    try:
+        db.add(
+            WorkspaceAgentRun(
+                id="orphan",
+                root_id="r1",
+                root_path=str(tmp_path),
+                instruction="unfinished work",
+                status="running",
+                session_id="lost-session",
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+
+    response = authenticated_client.get("/api/sntnl/workspace/r1/runs")
+
+    assert response.status_code == 200
+    assert response.json()["runs"][0]["status"] == "aborted"
+    assert response.json()["runs"][0]["finished_at"] is not None
+    db = workspace_run_db()
+    try:
+        stored = db.query(WorkspaceAgentRun).filter(WorkspaceAgentRun.id == "orphan").one()
+        assert stored.status == "aborted"
+        assert stored.finished_at is not None
+    finally:
+        db.close()
+
+
+def test_workspace_run_delete_removes_row_and_refs(
+    monkeypatch, authenticated_client, workspace_run_db, tmp_path
+):
+    before = "refs/sntnl/ckpt/delete-me/0"
+    after = "refs/sntnl/ckpt/delete-me/1"
+    db = workspace_run_db()
+    try:
+        db.add(
+            WorkspaceAgentRun(
+                id="delete-me",
+                root_id="vanished",
+                root_path=str(tmp_path),
+                instruction="temporary run",
+                ckpt_before=before,
+                ckpt_after=after,
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+    delete_refs = AsyncMock(return_value={"deleted": [before, after]})
+    monkeypatch.setattr(hud_routes, "delete_checkpoint_refs", delete_refs)
+    monkeypatch.setattr(hud_routes, "list_roots", lambda: {})
+
+    response = authenticated_client.delete("/api/sntnl/workspace/runs/delete-me")
+
+    assert response.status_code == 200
+    assert response.json() == {"deleted": "delete-me"}
+    db = workspace_run_db()
+    try:
+        assert db.query(WorkspaceAgentRun).filter(WorkspaceAgentRun.id == "delete-me").first() is None
+    finally:
+        db.close()
+    delete_refs.assert_awaited_once_with(str(tmp_path), [before, after])
+
+
+def test_workspace_run_finish_keeps_log_tail_and_caps_files(
+    monkeypatch, authenticated_client, workspace_run_db, tmp_path
+):
+    monkeypatch.setattr(
+        hud_routes,
+        "list_roots",
+        lambda: {"r1": {"id": "r1", "label": "R1", "path": str(tmp_path)}},
+    )
+    created = authenticated_client.post(
+        "/api/sntnl/workspace/r1/runs",
+        json={"run_id": "large", "instruction": "lots", "session_id": "s", "ckpt_before": None},
+    )
+    assert created.status_code == 200
+    oversized = "discard-me" + ("x" * 32768)
+    files = [f"file-{index}.txt" for index in range(205)]
+
+    response = authenticated_client.post(
+        "/api/sntnl/workspace/runs/large/finish",
+        json={"status": "error", "ckpt_after": None, "files_touched": files, "log_tail": oversized},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["log_tail"] == "x" * 32768
+    assert response.json()["files_touched"] == files[:200]
 
 
 def test_brain_search_merges_kinds_and_keeps_labels_short(monkeypatch):

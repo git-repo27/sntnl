@@ -23,6 +23,7 @@ const refs = {
   run: document.getElementById('code-run'),
   scan: document.getElementById('code-scan'),
   thisRun: document.getElementById('code-this-run'),
+  runs: document.getElementById('code-runs'),
   restorePreRun: document.getElementById('code-restore-pre-run'),
   agentLog: document.getElementById('code-agent-log'),
   touchedRow: document.getElementById('code-touched-row'),
@@ -43,6 +44,7 @@ const state = {
   diffPaths: [],
   lastRun: null,
   thisRun: false,
+  runsOpen: false,
   openTools: []
 };
 
@@ -76,7 +78,9 @@ async function fetchJson(url, options = {}) {
       const body = await response.json();
       detail = body.detail || detail;
     } catch (_) { /* keep status */ }
-    throw new Error(typeof detail === 'string' ? detail : JSON.stringify(detail));
+    const error = new Error(typeof detail === 'string' ? detail : JSON.stringify(detail));
+    error.status = response.status;
+    throw error;
   }
   return response.json();
 }
@@ -457,6 +461,30 @@ async function createCheckpoint(rootId, runId, seq) {
   }
 }
 
+async function persistRunStart(rootId, payload) {
+  try {
+    await fetchJson(`/api/sntnl/workspace/${encodeURIComponent(rootId)}/runs`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+  } catch (error) {
+    logLine(`run history start failed: ${error.message}`, 'is-error');
+  }
+}
+
+async function persistRunFinish(runId, payload) {
+  try {
+    await fetchJson(`/api/sntnl/workspace/runs/${encodeURIComponent(runId)}/finish`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+  } catch (error) {
+    logLine(`run history finish failed: ${error.message}`, 'is-error');
+  }
+}
+
 async function runAgent() {
   const root = currentRoot();
   const instruction = refs.instruction.value.trim();
@@ -486,6 +514,7 @@ async function runAgent() {
     updateCheckpointControls();
   }
 
+  let runStatus = 'done';
   try {
     // chat_stream rejects unknown session ids, so create a bare session per
     // run (same skip_validation fallback the main chat compose uses); the
@@ -502,6 +531,12 @@ async function runAgent() {
     if (!sessionId) {
       throw new Error(`session create failed (${sessionRes.status})`);
     }
+    await persistRunStart(runRootId, {
+      run_id: runId,
+      instruction,
+      session_id: sessionId,
+      ckpt_before: beforeRef || null
+    });
 
     const form = new FormData();
     form.append('message', instruction);
@@ -561,17 +596,25 @@ async function runAgent() {
     logLine('■ run complete', 'is-done');
     setStatus('RUN COMPLETE');
   } catch (error) {
+    runStatus = 'error';
     logLine(`✕ ${error.message}`, 'is-error');
     setStatus('AGENT FAILED', true);
   } finally {
     const afterRef = await createCheckpoint(runRootId, runId, 1);
     state.lastRun.afterRef = afterRef;
     await collectCheckpointTouched(state.lastRun, runRootId, root.path);
+    await persistRunFinish(runId, {
+      status: runStatus,
+      ckpt_after: afterRef || null,
+      files_touched: Array.from(state.lastRun.touched),
+      log_tail: String(refs.agentLog?.textContent || '').slice(-32768)
+    });
     state.running = false;
     refs.run.disabled = false;
     refs.rootSelect.disabled = false;
     updateCheckpointControls();
-    await scanChanges({ quiet: false });
+    if (state.runsOpen) await loadRuns();
+    else await scanChanges({ quiet: false });
     if (state.openPath) {
       // refresh the open file — the agent may have edited it
       const active = refs.tree.querySelector('.code-tree-row.is-active');
@@ -581,6 +624,169 @@ async function runAgent() {
 }
 
 // ── diff review ──
+
+function setRunsOpen(open) {
+  state.runsOpen = open;
+  if (!refs.runs) return;
+  refs.runs.textContent = open ? 'RUNS: ON' : 'RUNS';
+  refs.runs.setAttribute('aria-pressed', open ? 'true' : 'false');
+}
+
+function runMessage(text, isError = false) {
+  const message = document.createElement('div');
+  message.className = `code-runs-message${isError ? ' is-error' : ''}`;
+  message.textContent = text;
+  return message;
+}
+
+function runTime(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '--:--';
+  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+}
+
+function runPreview(instruction) {
+  const text = String(instruction || '').replace(/\s+/g, ' ').trim();
+  return text.length > 60 ? `${text.slice(0, 59)}…` : text;
+}
+
+function runStatusGlyph(status) {
+  return { done: '✓', error: '✕', aborted: '◌', running: '…' }[status] || '·';
+}
+
+async function showRunDiff(run) {
+  setRunsOpen(false);
+  refs.applyBar.hidden = true;
+  refs.diffCards.replaceChildren();
+  state.diffPaths = [];
+  const query = new URLSearchParams({
+    from_ref: run.ckpt_before,
+    to_ref: run.ckpt_after
+  });
+  try {
+    const payload = await fetchJson(
+      `/api/sntnl/workspace/${encodeURIComponent(run.root_id)}/checkpoint-diff?${query}`
+    );
+    const files = payload.files || [];
+    for (const file of files) refs.diffCards.appendChild(diffCard(file));
+    if (!files.length) refs.diffCards.appendChild(runMessage('NO CHANGES IN THIS RUN'));
+  } catch (error) {
+    const text = error.status === 400 ? 'checkpoints pruned' : `RUN DIFF: ${error.message}`;
+    refs.diffCards.appendChild(runMessage(text, true));
+  }
+}
+
+function runRow(run) {
+  const row = document.createElement('article');
+  row.className = `code-run-row is-${run.status}`;
+  const summary = document.createElement('button');
+  summary.type = 'button';
+  summary.className = 'code-run-summary';
+  summary.setAttribute('aria-expanded', 'false');
+  const glyph = document.createElement('span');
+  glyph.className = 'code-run-glyph';
+  glyph.textContent = runStatusGlyph(run.status);
+  const time = document.createElement('span');
+  time.className = 'code-run-time';
+  time.textContent = runTime(run.started_at);
+  const preview = document.createElement('span');
+  preview.className = 'code-run-preview';
+  preview.textContent = runPreview(run.instruction);
+  summary.append(glyph, time, preview);
+
+  const detail = document.createElement('div');
+  detail.className = 'code-run-detail';
+  detail.hidden = true;
+  const instruction = document.createElement('div');
+  instruction.className = 'code-run-instruction';
+  instruction.textContent = run.instruction || '';
+  detail.appendChild(instruction);
+
+  const files = Array.isArray(run.files_touched) ? run.files_touched : [];
+  if (files.length) {
+    const chips = document.createElement('div');
+    chips.className = 'code-run-files';
+    for (const path of files) {
+      const chip = document.createElement('span');
+      chip.className = 'code-touched-chip';
+      chip.textContent = path.split('/').filter(Boolean).pop() || path;
+      chip.title = path;
+      chips.appendChild(chip);
+    }
+    detail.appendChild(chips);
+  }
+
+  const log = document.createElement('pre');
+  log.className = 'code-run-log';
+  log.textContent = run.log_tail || '(no log captured)';
+  detail.appendChild(log);
+  const actions = document.createElement('div');
+  actions.className = 'code-run-actions';
+  if (run.ckpt_before && run.ckpt_after) {
+    const showDiff = document.createElement('button');
+    showDiff.type = 'button';
+    showDiff.className = 'hud-mini-button';
+    showDiff.textContent = 'SHOW DIFF';
+    showDiff.addEventListener('click', () => showRunDiff(run));
+    actions.appendChild(showDiff);
+  }
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'hud-mini-button is-danger';
+  remove.textContent = 'DELETE';
+  remove.addEventListener('click', async () => {
+    if (!window.confirm('Delete this run and its checkpoint refs?')) return;
+    try {
+      await fetchJson(`/api/sntnl/workspace/runs/${encodeURIComponent(run.id)}`, {
+        method: 'DELETE'
+      });
+      await loadRuns();
+    } catch (error) {
+      detail.appendChild(runMessage(`DELETE: ${error.message}`, true));
+    }
+  });
+  actions.appendChild(remove);
+  detail.appendChild(actions);
+  summary.addEventListener('click', () => {
+    detail.hidden = !detail.hidden;
+    summary.setAttribute('aria-expanded', detail.hidden ? 'false' : 'true');
+  });
+  row.append(summary, detail);
+  return row;
+}
+
+async function loadRuns() {
+  if (!state.rootId || !state.runsOpen) return;
+  const rootId = state.rootId;
+  refs.applyBar.hidden = true;
+  state.diffPaths = [];
+  refs.diffCards.replaceChildren(runMessage('LOADING RUNS…'));
+  try {
+    const payload = await fetchJson(
+      `/api/sntnl/workspace/${encodeURIComponent(rootId)}/runs?limit=20&offset=0`
+    );
+    if (!state.runsOpen || state.rootId !== rootId) return;
+    refs.diffCards.replaceChildren();
+    const runs = Array.isArray(payload.runs) ? payload.runs : [];
+    for (const run of runs) refs.diffCards.appendChild(runRow(run));
+    if (!runs.length) refs.diffCards.appendChild(runMessage('NO SAVED RUNS'));
+  } catch (error) {
+    if (!state.runsOpen || state.rootId !== rootId) return;
+    refs.diffCards.replaceChildren(runMessage(`RUNS: ${error.message}`, true));
+  }
+}
+
+async function toggleRuns() {
+  if (state.runsOpen) {
+    setRunsOpen(false);
+    await scanChanges({ quiet: false });
+    return;
+  }
+  state.thisRun = false;
+  updateCheckpointControls();
+  setRunsOpen(true);
+  await loadRuns();
+}
 
 function diffCard(file) {
   const card = document.createElement('article');
@@ -631,6 +837,7 @@ function renderDiffInto(pre, diffText) {
 
 async function scanChanges({ quiet } = {}) {
   if (!state.rootId) return;
+  setRunsOpen(false);
   try {
     let path = '/diff';
     if (state.thisRun && state.lastRun?.beforeRef && state.lastRun?.afterRef) {
@@ -734,6 +941,7 @@ function initCodePanel() {
     state.lastRun = null;
     state.openTools = [];
     state.thisRun = false;
+    setRunsOpen(false);
     renderTouchedFiles();
     updateCheckpointControls();
     refs.fileLabel.textContent = 'NO FILE OPEN';
@@ -745,8 +953,10 @@ function initCodePanel() {
   refs.save?.addEventListener('click', saveFile);
   refs.run?.addEventListener('click', runAgent);
   refs.scan?.addEventListener('click', () => scanChanges({ quiet: false }));
+  refs.runs?.addEventListener('click', toggleRuns);
   refs.thisRun?.addEventListener('click', async () => {
     if (!state.lastRun?.beforeRef || !state.lastRun?.afterRef) return;
+    setRunsOpen(false);
     state.thisRun = !state.thisRun;
     updateCheckpointControls();
     await scanChanges({ quiet: false });

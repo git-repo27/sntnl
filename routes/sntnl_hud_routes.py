@@ -13,7 +13,16 @@ from starlette.websockets import WebSocketDisconnect
 from sqlalchemy import or_
 
 from core.constants import BASE_DIR
-from core.database import Document, Memory, Note, ProviderAuthSession, ScheduledTask, SessionLocal
+from core.database import (
+    Document,
+    Memory,
+    Note,
+    ProviderAuthSession,
+    ScheduledTask,
+    SessionLocal,
+    WorkspaceAgentRun,
+    utcnow_naive,
+)
 from core.database import Session as ChatSession
 from routes.document_helpers import _owner_session_filter
 from routes.auth_routes import SESSION_COOKIE
@@ -41,7 +50,9 @@ from services.workspace import (
     write_file,
 )
 from services.workspace.checkpoints import (
+    _RUN_ID_RE as WORKSPACE_RUN_ID_RE,
     capture as capture_checkpoint,
+    delete_refs as delete_checkpoint_refs,
     diff_refs as diff_checkpoint_refs,
     list_refs as list_checkpoint_refs,
     restore as restore_checkpoint,
@@ -765,12 +776,198 @@ def setup_sntnl_hud_routes(task_scheduler=None) -> APIRouter:
             raise HTTPException(404, "Unknown workspace root")
         return root
 
+    def _workspace_run_id(run_id: object) -> str:
+        if not isinstance(run_id, str) or WORKSPACE_RUN_ID_RE.fullmatch(run_id) is None:
+            raise HTTPException(400, "invalid run_id")
+        return run_id
+
+    def _workspace_run_payload(run: WorkspaceAgentRun) -> Dict[str, Any]:
+        def parsed(value: Optional[str], fallback: Any) -> Any:
+            if value is None:
+                return None
+            try:
+                return json.loads(value)
+            except (TypeError, ValueError):
+                return fallback
+
+        return {
+            "id": run.id,
+            "root_id": run.root_id,
+            "root_path": run.root_path,
+            "instruction": run.instruction,
+            "status": run.status,
+            "started_at": _to_iso(run.started_at),
+            "finished_at": _to_iso(run.finished_at),
+            "session_id": run.session_id,
+            "ckpt_before": run.ckpt_before,
+            "ckpt_after": run.ckpt_after,
+            "files_touched": parsed(run.files_touched, []),
+            "log_tail": run.log_tail,
+            "meta": parsed(run.meta, {}),
+        }
+
+    async def _delete_run_refs(root_path: str, refs: Iterable[Optional[str]]) -> None:
+        present = [ref for ref in refs if ref]
+        if not present:
+            return
+        try:
+            await delete_checkpoint_refs(root_path, present)
+        except Exception:
+            logger.warning("Failed to prune CODE workspace checkpoint refs", exc_info=True)
+
     @router.get("/api/sntnl/workspace/roots")
     async def workspace_roots(request: Request):
         _workspace_guards(request)
         # Paths included by design: the chat agent API takes a workspace
         # path, and this surface is admin-only on a single-user app.
         return {"roots": list(list_roots().values())}
+
+    @router.post("/api/sntnl/workspace/{root_id}/runs")
+    async def workspace_run_create(request: Request, root_id: str):
+        _workspace_guards(request)
+        root = _workspace_root(root_id)
+        body = await request.json()
+        run_id = _workspace_run_id(body.get("run_id"))
+        instruction = body.get("instruction")
+        session_id = body.get("session_id")
+        ckpt_before = body.get("ckpt_before")
+        if not isinstance(instruction, str):
+            raise HTTPException(400, "instruction required")
+        if session_id is not None and not isinstance(session_id, str):
+            raise HTTPException(400, "invalid session_id")
+        if ckpt_before is not None and not isinstance(ckpt_before, str):
+            raise HTTPException(400, "invalid ckpt_before")
+
+        pruned: list[tuple[str, list[Optional[str]]]] = []
+        db = SessionLocal()
+        try:
+            if db.query(WorkspaceAgentRun).filter(WorkspaceAgentRun.id == run_id).first():
+                raise HTTPException(409, "run_id already exists")
+            run = WorkspaceAgentRun(
+                id=run_id,
+                root_id=root_id,
+                root_path=root["path"],
+                instruction=instruction,
+                session_id=session_id,
+                ckpt_before=ckpt_before,
+            )
+            db.add(run)
+            db.flush()
+            extras = (
+                db.query(WorkspaceAgentRun)
+                .filter(WorkspaceAgentRun.root_id == root_id)
+                .order_by(WorkspaceAgentRun.started_at.asc(), WorkspaceAgentRun.id.asc())
+                .all()
+            )[:-50]
+            for old in extras:
+                pruned.append((old.root_path, [old.ckpt_before, old.ckpt_after]))
+                db.delete(old)
+            db.commit()
+            db.refresh(run)
+            payload = _workspace_run_payload(run)
+        finally:
+            db.close()
+
+        for old_root_path, refs in pruned:
+            await _delete_run_refs(old_root_path, refs)
+        return payload
+
+    @router.post("/api/sntnl/workspace/runs/{run_id}/finish")
+    async def workspace_run_finish(request: Request, run_id: str):
+        _workspace_guards(request)
+        safe_run_id = _workspace_run_id(run_id)
+        body = await request.json()
+        status = body.get("status")
+        ckpt_after = body.get("ckpt_after")
+        files_touched = body.get("files_touched")
+        log_tail = body.get("log_tail")
+        if status not in {"done", "error", "aborted"}:
+            raise HTTPException(400, "invalid run status")
+        if ckpt_after is not None and not isinstance(ckpt_after, str):
+            raise HTTPException(400, "invalid ckpt_after")
+        if not isinstance(files_touched, list) or not all(
+            isinstance(path, str) for path in files_touched
+        ):
+            raise HTTPException(400, "files_touched list required")
+        if not isinstance(log_tail, str):
+            raise HTTPException(400, "log_tail required")
+
+        db = SessionLocal()
+        try:
+            run = db.query(WorkspaceAgentRun).filter(WorkspaceAgentRun.id == safe_run_id).first()
+            if run is None:
+                raise HTTPException(404, "Run not found")
+            run.status = status
+            run.finished_at = utcnow_naive()
+            run.ckpt_after = ckpt_after
+            run.files_touched = json.dumps(files_touched[:200])
+            run.log_tail = log_tail[-32768:]
+            db.commit()
+            db.refresh(run)
+            return _workspace_run_payload(run)
+        finally:
+            db.close()
+
+    @router.get("/api/sntnl/workspace/{root_id}/runs")
+    async def workspace_runs(
+        request: Request, root_id: str, limit: int = 20, offset: int = 0
+    ):
+        _workspace_guards(request)
+        _workspace_root(root_id)
+        if not 1 <= limit <= 50 or offset < 0:
+            raise HTTPException(400, "invalid pagination")
+        db = SessionLocal()
+        try:
+            query = db.query(WorkspaceAgentRun).filter(WorkspaceAgentRun.root_id == root_id)
+            total = query.count()
+            runs = (
+                query.order_by(WorkspaceAgentRun.started_at.desc(), WorkspaceAgentRun.id.desc())
+                .offset(offset)
+                .limit(limit)
+                .all()
+            )
+            swept = False
+            for run in runs:
+                if run.status == "running" and not agent_runs.is_active(run.session_id):
+                    run.status = "aborted"
+                    run.finished_at = utcnow_naive()
+                    swept = True
+            if swept:
+                db.commit()
+            return {"runs": [_workspace_run_payload(run) for run in runs], "total": total}
+        finally:
+            db.close()
+
+    @router.get("/api/sntnl/workspace/runs/{run_id}")
+    async def workspace_run_get(request: Request, run_id: str):
+        _workspace_guards(request)
+        safe_run_id = _workspace_run_id(run_id)
+        db = SessionLocal()
+        try:
+            run = db.query(WorkspaceAgentRun).filter(WorkspaceAgentRun.id == safe_run_id).first()
+            if run is None:
+                raise HTTPException(404, "Run not found")
+            return _workspace_run_payload(run)
+        finally:
+            db.close()
+
+    @router.delete("/api/sntnl/workspace/runs/{run_id}")
+    async def workspace_run_delete(request: Request, run_id: str):
+        _workspace_guards(request)
+        safe_run_id = _workspace_run_id(run_id)
+        db = SessionLocal()
+        try:
+            run = db.query(WorkspaceAgentRun).filter(WorkspaceAgentRun.id == safe_run_id).first()
+            if run is None:
+                raise HTTPException(404, "Run not found")
+            root_path = run.root_path
+            refs = [run.ckpt_before, run.ckpt_after]
+            db.delete(run)
+            db.commit()
+        finally:
+            db.close()
+        await _delete_run_refs(root_path, refs)
+        return {"deleted": safe_run_id}
 
     @router.get("/api/sntnl/workspace/{root_id}/tree")
     async def workspace_tree(request: Request, root_id: str, path: str = ""):

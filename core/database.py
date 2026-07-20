@@ -681,6 +681,29 @@ class TaskRun(Base):
     )
 
 
+class WorkspaceAgentRun(Base):
+    """Persistent history for a CODE workspace agent run."""
+    __tablename__ = "sntnl_agent_runs"
+
+    id            = Column(String, primary_key=True)
+    root_id       = Column(String, nullable=False, index=True)
+    root_path     = Column(String, nullable=False)
+    instruction   = Column(Text, nullable=False)
+    status        = Column(String, nullable=False, default="running")  # running|done|error|aborted
+    started_at    = Column(DateTime, nullable=False, default=utcnow_naive)
+    finished_at   = Column(DateTime, nullable=True)
+    session_id    = Column(String, nullable=True)
+    ckpt_before   = Column(String, nullable=True)
+    ckpt_after    = Column(String, nullable=True)
+    files_touched = Column(Text, nullable=True)  # JSON array
+    log_tail      = Column(Text, nullable=True)
+    meta          = Column(Text, nullable=True)  # Reserved JSON object
+
+    __table_args__ = (
+        Index('ix_sntnl_agent_runs_root_started', 'root_id', 'started_at'),
+    )
+
+
 class Memory(Base):
     """
     SQLAlchemy model for Memory table.

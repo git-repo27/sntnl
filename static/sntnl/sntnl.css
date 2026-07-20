@@ -2396,7 +2396,7 @@ body.is-dock-resizing { user-select: none; cursor: ns-resize; }
   resize: vertical;
 }
 
-.code-agent-actions { display: flex; gap: 8px; }
+.code-agent-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
 .brain-search {
   width: 100%;
@@ -2510,6 +2510,60 @@ button.code-touched-chip:hover {
   color: var(--accent);
   background: var(--panel-soft);
 }
+
+.code-run-row {
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--border);
+  border-radius: 4px;
+  background: var(--shade-soft);
+  overflow: hidden;
+}
+.code-run-row.is-done { border-left-color: var(--good); }
+.code-run-row.is-error { border-left-color: var(--danger); }
+.code-run-row.is-running { border-left-color: var(--accent); }
+.code-run-summary {
+  display: grid;
+  grid-template-columns: 18px 46px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  color: var(--text-lo);
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.code-run-summary:hover { background: var(--panel-soft); }
+.code-run-glyph { color: var(--text-dim); }
+.code-run-row.is-done .code-run-glyph { color: var(--good); }
+.code-run-row.is-error .code-run-glyph { color: var(--danger); }
+.code-run-row.is-running .code-run-glyph { color: var(--accent); }
+.code-run-time { color: var(--text-dim); font-size: 13px; }
+.code-run-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.code-run-detail {
+  padding: 8px;
+  border-top: 1px solid var(--hairline-strong);
+}
+.code-run-instruction { color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.code-run-files { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+.code-run-log {
+  max-height: 180px;
+  margin: 8px 0 0;
+  padding: 7px;
+  overflow: auto;
+  color: var(--text-lo);
+  background: var(--shade-soft);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.code-run-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 8px; }
+.code-runs-message { padding: 8px; color: var(--text-dim); }
+.code-runs-message.is-error { color: var(--danger); }
 
 .code-diff-cards {
   flex: 1;
