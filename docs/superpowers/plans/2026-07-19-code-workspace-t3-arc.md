@@ -1,5 +1,14 @@
 # CODE Workspace Upgrade Arc (t3code-inspired) — 2026-07-19
 
+> **STATUS: COMPLETE 2026-07-19.** All chunks landed on hud-shell @ 1a58a3b,
+> final gate 5204/4/0, arc QA sweep P0/P1 none (P2s in docs/TODO.md).
+> Commits: c1 2b74300 (+d8af886 PTY fix), c2 c87c68d, c3 65ec22f,
+> c4 7b522f1, c5a d4c1846 (parallel worktree build), c5b 2f51b3b,
+> polish 6fe8d5b (Claude), c6 1a58a3b (Claude-built — operator directive
+> 2026-07-19: frontend belongs to Claude). Chunk 5 split into 5a/5b for
+> parallelism; chunk 6 added a small additive backend route
+> (/runs/{id}/meta shallow-merge) beyond the original scope note.
+
 ## Goal
 
 Bring the CODE workspace from "one-shot agent runs + working-tree diff scan"

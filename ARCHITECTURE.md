@@ -73,7 +73,16 @@ plus the two arc plans in `docs/superpowers/plans/` here.
 - **CODE panel** — file tree + vendored CodeMirror 5.65.21 + save; AGENT
   EDIT rail streams an agent run and renders git diff cards with per-file
   APPLY (scoped `git add -- <file>` commit) / REJECT (per-file restore,
-  never `git clean`).
+  never `git clean`). Agent-cockpit layer (t3 arc, 2026-07-19): per-run
+  checkpoints as hidden git refs (`services/workspace/checkpoints.py`,
+  THIS RUN diff + RESTORE PRE-RUN), structured work log + touched-file
+  chips from tool SSE payloads, persistent run history
+  (`sntnl_agent_runs` + RUNS rail), `$`-skill picker + server-enforced
+  PLAN mode (chat_stream `skills`/`run_mode` fields), isolated
+  worktree-per-run execution with per-file transfer-back
+  (`services/workspace/worktrees.py`, `data/worktrees/` confinement),
+  and click-to-comment diff review that assembles the next agent
+  instruction (comments persist on the run row's meta JSON).
 - **Terminal dock** — xterm.js over an authed PTY WebSocket; SSH targets
   from `sntnl_ssh_targets` (argv-exec, regex-validated, admin-gated).
 - **Terminal UI** (`tui/`) — Textual client for SSH sessions: vitals,

@@ -1,9 +1,37 @@
 # S.N.T.N.L — HANDOFF
 
-Last updated: 2026-07-13 night (deep-review remediation arc: chunks 1-7
-COMPLETE + QA-swept; chunk 8 + arc close pending operator)
+Last updated: 2026-07-19 (CODE-workspace t3 arc COMPLETE + QA-swept)
 
-## Deep-review remediation arc (CURRENT WORK)
+## CODE-workspace t3 arc (CURRENT — COMPLETE 2026-07-19)
+
+- The CODE panel is now a full agent cockpit. hud-shell @ 1a58a3b, final
+  gate 5204/4/0, arc QA sweep P0/P1: none (P2s logged in TODO.md). Plan
+  with per-chunk detail: `docs/superpowers/plans/2026-07-19-code-workspace-t3-arc.md`
+  (concepts adapted from a review of pingdotgg/t3code — concepts only).
+- Eight commits: c1 checkpoints 2b74300 (+ PTY tail-drain fix d8af886),
+  c2 work log c87c68d, c3 run history 65ec22f, c4 skills+modes 7b522f1,
+  c5a worktree backend d4c1846 (built in PARALLEL in an isolated git
+  worktree, folded back), c5b isolated-runs frontend 2f51b3b, Claude
+  polish pass 6fe8d5b, c6 diff comments 1a58a3b (Claude-built).
+- New seams a cold session should know: `services/workspace/checkpoints.py`
+  (hidden refs/sntnl/ckpt/<run>/<seq>, temp-index capture),
+  `services/workspace/worktrees.py` (data/worktrees confinement, per-file
+  patch transfer), `sntnl_agent_runs` table (WorkspaceAgentRun in
+  core/database.py; meta JSON carries skills/run_mode/isolated/comments),
+  chat_stream form fields `skills` + `run_mode` (CODE path only; PLAN
+  strips write_file/bash/python server-side), additive `path` field on
+  tool_output SSE payloads, run-meta shallow-merge route
+  POST /api/sntnl/workspace/runs/{id}/meta.
+- Operator directives recorded this arc: frontend tasks belong to Claude
+  (Codex UI structure gets a mandatory refine-and-elevate pass); luna is
+  Sonnet-tier — sol always preferred; Codex spend free-gated.
+- **Single next step:** service restart + live smoke (service still runs
+  the pre-arc build; restart brings deep-review remediation + this arc
+  live together — follow the deep-review arc-close protocol below, then
+  smoke the CODE cockpit: run agent, THIS RUN diff, RUNS rail, PLAN run,
+  isolated run + transfer, a diff comment → SEND TO AGENT).
+
+## Deep-review remediation arc (chunk 8 + close remain)
 
 - Two 2026-07-13 reviews, conductor-verified: Codex deep review
   (`docs/reviews/2026-07-13-deep-code-review.md`, 18 P1/14 P2/1 P3) +

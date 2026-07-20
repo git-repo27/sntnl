@@ -31,10 +31,30 @@ FLIGHT on Codex; chunk 6 (diff comments) then arc-close QA sweep remain.
       services/workspace/worktrees.py (data/worktrees confinement,
       per-file patch transfer w/ honest partial-apply), 5 routes. Built in
       PARALLEL with c4 in an isolated git worktree, folded back cleanly.
-- [ ] Chunk 5b — isolated-runs frontend (ISOLATED toggle, worktree diff
-      view w/ transfer, stale-worktree sweep) — Codex IN FLIGHT
-- [ ] Chunk 6 — diff line comments → next instruction
-- [ ] Arc close — QA sweep over whole arc diff, HANDOFF/memory sync
+- [x] Chunk 5b — isolated-runs frontend @ 2f51b3b (gate 5203/4/0): ISOLATED
+      toggle (create-fail = abort, never silent fallback), worktree diff
+      view w/ per-file/all transfer + DISCARD, stale-worktree strip. Codex
+      structure + operator directive: frontend is Claude's from now on.
+- [x] Claude polish pass @ 6fe8d5b (gate 5203/4/0): RUN AGENT = the one
+      filled button; PLAN active = warn; CHANGES/THIS RUN/RUNS segmented
+      view group w/ lit active segment; THIS RUN = way back to isolated
+      worktree diff (was unreachable); live pulse (reduced-motion
+      guarded); worktree notice bar; TOUCHED eyebrow; pill radius fix.
+- [x] Chunk 6 — diff line comments @ 1a58a3b (gate 5204/4/0, Claude-built):
+      click-to-comment on diff lines w/ hunk-aware real line numbers,
+      review strip SEND TO AGENT (prefills composer) + CLEAR, additive
+      /runs/{id}/meta shallow-merge route (32KB cap), comments render in
+      RUNS rail after reload.
+- [x] Arc-close QA sweep DONE 2026-07-19 — **P0: none | P1: none** |
+      P2: (1) checkpoint restore leaves pre-existing edits staged
+      (cosmetic; checkpoints.py read-tree); (2) capture on very large
+      repos can hit the 20s git timeout → run proceeds checkpoint-less
+      (by design, logged in HUD); (3) direct-API concurrent runs on one
+      root could interleave checkpoints/worktrees (UI serializes; admin-
+      only surface); (4) repo lacks docs/QA SWEEP CHECKLIST.md — sweep
+      dimensions applied manually, consider adding the file.
+      XSS: no innerHTML/eval in new JS (textContent everywhere). No new
+      egress. No git clean anywhere. SSE contract unchanged.
 
 ## Deep-review remediation arc (2026-07-13) — IN PROGRESS
 
