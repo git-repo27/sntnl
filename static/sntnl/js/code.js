@@ -42,7 +42,11 @@ const refs = {
   worktreeStrip: document.getElementById('code-worktree-strip'),
   worktreeCount: document.getElementById('code-worktree-count'),
   worktreeDiscard: document.getElementById('code-worktree-discard'),
-  worktreeDismiss: document.getElementById('code-worktree-dismiss')
+  worktreeDismiss: document.getElementById('code-worktree-dismiss'),
+  reviewStrip: document.getElementById('code-review-strip'),
+  reviewCount: document.getElementById('code-review-count'),
+  reviewSend: document.getElementById('code-review-send'),
+  reviewClear: document.getElementById('code-review-clear')
 };
 
 const state = {
@@ -68,8 +72,11 @@ const state = {
   diffSource: 'tree',
   staleWorktrees: [],
   worktreeStripDismissed: false,
+  reviewComments: [],
   statusTimer: null
 };
+
+const MAX_REVIEW_COMMENTS = 50;
 
 const MODE_BY_EXT = {
   py: 'python', js: 'javascript', mjs: 'javascript', ts: 'javascript',
@@ -762,6 +769,8 @@ async function runAgent() {
   refs.isolated.disabled = true;
   refs.agentLog.replaceChildren();
   state.openTools = [];
+  state.reviewComments = [];
+  renderReviewStrip();
   state.lastRun = {
     runId,
     beforeRef: '',
@@ -1025,6 +1034,23 @@ function runRow(run) {
     detail.appendChild(metaLine);
   }
 
+  const comments = Array.isArray(meta.comments) ? meta.comments : [];
+  if (comments.length) {
+    const list = document.createElement('div');
+    list.className = 'code-run-comments';
+    for (const comment of comments) {
+      const row = document.createElement('div');
+      row.className = 'code-run-comment';
+      const where = comment.kind === 'del'
+        ? `${comment.path} (removed near ${comment.line ?? '?'})`
+        : `${comment.path}:${comment.line ?? '?'}`;
+      row.textContent = `${where} — ${comment.text}`;
+      row.title = comment.lineText || '';
+      list.appendChild(row);
+    }
+    detail.appendChild(list);
+  }
+
   const files = Array.isArray(run.files_touched) ? run.files_touched : [];
   if (files.length) {
     const chips = document.createElement('div');
@@ -1148,18 +1174,165 @@ function diffCard(file) {
   head.append(titleGroup, actions);
   const pre = document.createElement('pre');
   pre.className = 'code-diff-body';
-  renderDiffInto(pre, file.diff || '(no diff)');
+  renderDiffInto(pre, file.diff || '(no diff)', file.path);
   card.append(head, pre);
   return card;
 }
 
-function renderDiffInto(pre, diffText) {
+// ── review comments ──
+
+function renderReviewStrip() {
+  if (!refs.reviewStrip) return;
+  const count = state.reviewComments.length;
+  if (refs.reviewCount) {
+    refs.reviewCount.textContent = `${count} REVIEW COMMENT${count === 1 ? '' : 'S'}`;
+  }
+  refs.reviewStrip.hidden = count === 0;
+}
+
+function persistReviewComments() {
+  const runId = state.lastRun?.runId;
+  if (!runId) return;
+  fetchJson(`/api/sntnl/workspace/runs/${encodeURIComponent(runId)}/meta`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ merge: { comments: state.reviewComments } })
+  }).catch(() => { /* review notes are best-effort; the strip still holds them */ });
+}
+
+function commentAnnotation(comment, onDelete) {
+  const note = document.createElement('div');
+  note.className = 'code-diff-note';
+  const text = document.createElement('span');
+  text.className = 'code-diff-note-text';
+  text.textContent = comment.text;
+  const drop = document.createElement('button');
+  drop.type = 'button';
+  drop.className = 'code-diff-note-drop';
+  drop.textContent = '×';
+  drop.setAttribute('aria-label', 'Delete comment');
+  drop.addEventListener('click', onDelete);
+  note.append(text, drop);
+  return note;
+}
+
+function attachComment(lineEl, path, lineNo, kind, lineText) {
+  if (lineEl.nextElementSibling?.classList.contains('code-diff-note-editor')) {
+    lineEl.nextElementSibling.remove();
+    return;
+  }
+  if (state.reviewComments.length >= MAX_REVIEW_COMMENTS) {
+    flashStatus('COMMENT LIMIT REACHED', true);
+    return;
+  }
+  const editor = document.createElement('div');
+  editor.className = 'code-diff-note-editor';
+  const input = document.createElement('textarea');
+  input.rows = 2;
+  input.placeholder = 'What should the agent change here?';
+  const actions = document.createElement('div');
+  actions.className = 'code-diff-note-actions';
+  const save = document.createElement('button');
+  save.type = 'button';
+  save.className = 'hud-mini-button';
+  save.textContent = 'ADD COMMENT';
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.className = 'hud-mini-button';
+  cancel.textContent = 'CANCEL';
+  cancel.addEventListener('click', () => editor.remove());
+  save.addEventListener('click', () => {
+    const text = input.value.trim();
+    if (!text) return;
+    const comment = { path, line: lineNo, kind, lineText: lineText.slice(0, 200), text };
+    state.reviewComments.push(comment);
+    const note = commentAnnotation(comment, () => {
+      state.reviewComments = state.reviewComments.filter((item) => item !== comment);
+      note.remove();
+      renderReviewStrip();
+      persistReviewComments();
+    });
+    editor.replaceWith(note);
+    renderReviewStrip();
+    persistReviewComments();
+  });
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); save.click(); }
+    if (event.key === 'Escape') { event.preventDefault(); editor.remove(); }
+  });
+  actions.append(save, cancel);
+  editor.append(input, actions);
+  lineEl.after(editor);
+  input.focus();
+}
+
+function reviewInstruction() {
+  const lines = ['Address these review comments:', ''];
+  state.reviewComments.forEach((comment, index) => {
+    const where = comment.kind === 'del'
+      ? `${comment.path} (removed near line ${comment.line ?? '?'})`
+      : `${comment.path}:${comment.line ?? '?'}`;
+    lines.push(`${index + 1}. ${where} — \`${comment.lineText.trim()}\``);
+    lines.push(`   ${comment.text}`);
+  });
+  return lines.join('\n');
+}
+
+function sendCommentsToAgent() {
+  if (!state.reviewComments.length || !refs.instruction) return;
+  const assembled = reviewInstruction();
+  const existing = refs.instruction.value.trim();
+  refs.instruction.value = existing ? `${existing}\n\n${assembled}` : assembled;
+  refs.instruction.focus();
+  refs.instruction.scrollIntoView({ block: 'nearest' });
+  flashStatus('REVIEW COMMENTS STAGED — EDIT AND RUN');
+}
+
+function clearReviewComments() {
+  state.reviewComments = [];
+  document.querySelectorAll('.code-diff-note, .code-diff-note-editor').forEach((el) => el.remove());
+  renderReviewStrip();
+  persistReviewComments();
+}
+
+/* Hunk-aware rendering: every content line knows its NEW-file line number
+   from the @@ headers, so a comment lands as `path:realLine`, not a diff
+   offset. */
+function renderDiffInto(pre, diffText, path = '') {
+  let newLine = null;
   for (const line of diffText.split('\n')) {
     const span = document.createElement('span');
     span.textContent = line + '\n';
-    if (line.startsWith('+') && !line.startsWith('+++')) span.className = 'diff-add';
-    else if (line.startsWith('-') && !line.startsWith('---')) span.className = 'diff-del';
-    else if (line.startsWith('@@')) span.className = 'diff-hunk';
+    let kind = null;
+    let lineNo = null;
+    if (line.startsWith('@@')) {
+      span.className = 'diff-hunk';
+      const match = /\+([0-9]+)/.exec(line);
+      newLine = match ? parseInt(match[1], 10) : null;
+    } else if (line.startsWith('+') && !line.startsWith('+++')) {
+      span.className = 'diff-add';
+      if (newLine !== null) { lineNo = newLine; newLine += 1; }
+      kind = 'add';
+    } else if (line.startsWith('-') && !line.startsWith('---')) {
+      span.className = 'diff-del';
+      if (newLine !== null) lineNo = newLine;
+      kind = 'del';
+    } else if (newLine !== null && !line.startsWith('\\')) {
+      lineNo = newLine;
+      newLine += 1;
+      kind = 'ctx';
+    }
+    if (path && kind) {
+      span.classList.add('is-commentable');
+      span.setAttribute('role', 'button');
+      span.tabIndex = 0;
+      span.title = 'Comment on this line';
+      const open = () => attachComment(span, path, lineNo, kind, line);
+      span.addEventListener('click', open);
+      span.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); }
+      });
+    }
     pre.appendChild(span);
   }
 }
@@ -1357,6 +1530,8 @@ function initCodePanel() {
     state.lastRun = null;
     state.openTools = [];
     state.thisRun = false;
+    state.reviewComments = [];
+    renderReviewStrip();
     setRunsOpen(false);
     renderTouchedFiles();
     updateCheckpointControls();
@@ -1418,6 +1593,8 @@ function initCodePanel() {
     else if (state.diffPaths.length) rejectPaths(state.diffPaths);
   });
   refs.worktreeDiscard?.addEventListener('click', discardStaleWorktrees);
+  refs.reviewSend?.addEventListener('click', sendCommentsToAgent);
+  refs.reviewClear?.addEventListener('click', clearReviewComments);
   refs.worktreeDismiss?.addEventListener('click', () => {
     state.worktreeStripDismissed = true;
     refs.worktreeStrip.hidden = true;

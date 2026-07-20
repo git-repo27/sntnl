@@ -1320,6 +1320,58 @@ def test_workspace_run_finish_keeps_log_tail_and_caps_files(
     assert response.json()["files_touched"] == files[:200]
 
 
+def test_workspace_run_meta_merge_roundtrip_and_validation(
+    monkeypatch, authenticated_client, workspace_run_db, tmp_path
+):
+    """Review comments merge into run meta without clobbering existing keys."""
+    monkeypatch.setattr(
+        hud_routes,
+        "list_roots",
+        lambda: {"r1": {"id": "r1", "label": "R1", "path": str(tmp_path)}},
+    )
+    created = authenticated_client.post(
+        "/api/sntnl/workspace/r1/runs",
+        json={
+            "run_id": "review",
+            "instruction": "review me",
+            "session_id": "s",
+            "ckpt_before": None,
+            "meta": {"run_mode": "edit"},
+        },
+    )
+    assert created.status_code == 200
+
+    comments = [{"path": "a.py", "line": 3, "kind": "add", "lineText": "+x", "text": "rename x"}]
+    merged = authenticated_client.post(
+        "/api/sntnl/workspace/runs/review/meta",
+        json={"merge": {"comments": comments}},
+    )
+    assert merged.status_code == 200
+    payload = merged.json()["meta"]
+    assert payload["comments"] == comments
+    assert payload["run_mode"] == "edit"  # merge, not replace
+
+    assert (
+        authenticated_client.post(
+            "/api/sntnl/workspace/runs/review/meta", json={"merge": "nope"}
+        ).status_code
+        == 400
+    )
+    assert (
+        authenticated_client.post(
+            "/api/sntnl/workspace/runs/missing/meta", json={"merge": {}}
+        ).status_code
+        == 404
+    )
+    oversized = {"merge": {"blob": "y" * 33000}}
+    assert (
+        authenticated_client.post(
+            "/api/sntnl/workspace/runs/review/meta", json=oversized
+        ).status_code
+        == 400
+    )
+
+
 def test_brain_search_merges_kinds_and_keeps_labels_short(monkeypatch):
     """Second-brain search (B1): notes + memories + documents by text match,
     same short-label + deep-link row shape as the trail."""

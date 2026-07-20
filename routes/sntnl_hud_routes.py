@@ -949,6 +949,37 @@ def setup_sntnl_hud_routes(task_scheduler=None) -> APIRouter:
         finally:
             db.close()
 
+    @router.post("/api/sntnl/workspace/runs/{run_id}/meta")
+    async def workspace_run_meta(request: Request, run_id: str):
+        """Shallow-merge review-side metadata (e.g. diff comments) into a run."""
+        _workspace_guards(request)
+        safe_run_id = _workspace_run_id(run_id)
+        body = await request.json()
+        merge = body.get("merge")
+        if not isinstance(merge, dict):
+            raise HTTPException(400, "merge object required")
+        db = SessionLocal()
+        try:
+            run = db.query(WorkspaceAgentRun).filter(WorkspaceAgentRun.id == safe_run_id).first()
+            if run is None:
+                raise HTTPException(404, "Run not found")
+            try:
+                current = json.loads(run.meta) if run.meta else {}
+            except (TypeError, ValueError):
+                current = {}
+            if not isinstance(current, dict):
+                current = {}
+            current.update(merge)
+            encoded = json.dumps(current)
+            if len(encoded) > 32768:
+                raise HTTPException(400, "meta too large")
+            run.meta = encoded
+            db.commit()
+            db.refresh(run)
+            return _workspace_run_payload(run)
+        finally:
+            db.close()
+
     @router.get("/api/sntnl/workspace/runs/{run_id}")
     async def workspace_run_get(request: Request, run_id: str):
         _workspace_guards(request)
