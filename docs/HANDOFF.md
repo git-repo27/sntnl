@@ -1,8 +1,9 @@
 # S.N.T.N.L — HANDOFF
 
 Last updated: 2026-07-20 late (CONDUCTOR P1-P3 shipped + view-iteration
-round: coloured ±, THIS RUN = Timeline Rail live, 2 unique THIS RUN
-candidates on screenshot-refs/thisrun-iterations.html AWAITING PICK;
+round: coloured ±, THIS RUN = Timeline Rail live; 4-up candidate sheet on
+screenshot-refs/thisrun-iterations.html AWAITING PICK — rail/live,
+storyboard/contender, micro-diff stack, debrief; ledger dropped;
 CHANGES-tab iteration queued next)
 
 ## CODE cockpit — CONDUCTOR sidebar (CURRENT WORK)

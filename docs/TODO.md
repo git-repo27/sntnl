@@ -11,12 +11,15 @@ Last updated: 2026-07-20 — CONDUCTOR P1-P3 COMPLETE + view-iteration round
       run header (glyph/title/time/◆hash/gate/±) + C3 CHANGES/FOLDERS +
       TOOLS + LOG; rows share review-queue dots; ‹ › walk scoped to the
       run's files. window.sntnlCode.debug harness seam added.
-- [ ] THIS RUN iterations 2/3 + 3/3 — UNIQUE candidates on the sheet
-      `screenshot-refs/thisrun-iterations.html` (+preview PNG):
-      2 = DELTA LEDGER (verdict block, proportional ± bars per file,
-      totals, APPLY/REJECT RUN), 3 = STORYBOARD (tool calls replayed in
-      order, writes with ±, failed commands flagged, outcome strip).
-      OPERATOR PICKS: keep rail, or swap in 2/3.
+- [ ] THIS RUN — 4-up candidate sheet AWAITING PICK
+      (`screenshot-refs/thisrun-iterations.html` + preview PNG):
+      1 = TIMELINE RAIL (live now), 2 = STORYBOARD (operator-flagged
+      strong contender: tool calls replayed in order, failed commands on
+      the lane, outcome strip), 3 = MICRO-DIFF STACK (code-forward: first
+      hunk of every file inline, "+n more" opens center review),
+      4 = DEBRIEF (five questions: asked/did/changed/broke/needs-you;
+      "IT DID" template-composed per decision 2). DELTA LEDGER dropped
+      2026-07-20 by operator.
 - [ ] CHANGES tab iteration — next round (QUEUE TREE semantics already
       operator-approved for review mode; awaiting its own candidates or a
       direct go to implement QUEUE TREE for the tab).
