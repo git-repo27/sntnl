@@ -365,6 +365,38 @@ uv pip sync requirements.lock                          # reproduce it exactly la
 
 `requirements.lock` is gitignored and platform-specific (compile it on the OS you deploy to). Regenerate it deliberately when you want to take upgrades. The plain `uv pip install -r requirements.txt` keeps following the unpinned requirements like pip does.
 
+### Hash-pinned installs (supply-chain hardening)
+
+`requirements-hashed.txt` (checked in, 2026-07-19) pins every package in
+`requirements.txt`'s dependency closure to an exact version **and** a set of
+sha256 wheel hashes. Installing with hashes makes pip refuse any artifact
+that doesn't match — a tampered or substituted package fails loudly instead
+of installing:
+
+```bash
+pip install --require-hashes -r requirements-hashed.txt
+```
+
+Notes:
+
+- Regenerate deliberately (never as a side effect of an upgrade), and always
+  **constrain to a tested environment** so the pins match what you actually
+  verified — an unconstrained `pip-compile` of the unpinned
+  `requirements.txt` will happily resolve versions nothing has tested (and
+  takes a very long time doing it):
+
+  ```bash
+  .venv/bin/pip freeze > /tmp/constraints.txt
+  .venv/bin/pip-compile --generate-hashes -c /tmp/constraints.txt \
+      --output-file requirements-hashed.txt requirements.txt
+  ```
+
+- The file covers the runtime closure of `requirements.txt` only; optional
+  extras (`requirements-optional.txt`) and dev/test tooling are outside it.
+- Hashes cover published wheels for all platforms, so the same file works on
+  Linux/macOS/Windows for the pinned versions; regenerate after any Python
+  minor-version jump.
+
 ### Outlook / Office 365 email
 Odysseus email accounts currently use IMAP/SMTP username-password auth. Outlook
 and Microsoft 365 generally require OAuth instead, so normal Microsoft mailbox
