@@ -1,6 +1,34 @@
 # S.N.T.N.L — HANDOFF
 
-Last updated: 2026-07-19 (CODE-workspace t3 arc COMPLETE + QA-swept)
+Last updated: 2026-07-20 late (CONDUCTOR P1 shipped; P2/P3 next)
+
+## CODE cockpit — CONDUCTOR sidebar (CURRENT WORK)
+
+- State: hud-shell == main @ dd51c49+docs, gate 5206/4/0 (pipefail), service
+  live at the 2026-07-20 morning build (static changes since serve from
+  disk — reload only; a service RESTART logs the operator out, avoid unless
+  needed).
+- Shipped 2026-07-20 after the t3 arc: Timeline Rail → CONDUCTOR P1
+  (design 6: trust header/sparkline/NEEDS YOU/chapters=chats→chunks=runs→
+  files→center diff review), chats+sub-chats hierarchy, model+host
+  selectors, gear settings (font/size/buttons), flat diff list, mass
+  root-causes (service-worker stale shell → network-first; in-memory
+  session logout → 401 redirect; PTY read-loop output theft; PTY pgid
+  test race — all with repro evidence in commit messages).
+- **Entry point for the next sidebar session:**
+  `docs/superpowers/plans/2026-07-20-conductor-sidebar.md` (P2/P3 scope,
+  grounded facts, locked decisions) + the paste-ready cold-start prompt at
+  `~/ai-workspace/handoffs/conductor-p2-coldstart-prompt.md`.
+- Mockup lineage (operator-approved design 6 "CONDUCTOR"; QUEUE TREE
+  semantics approved for review mode): screenshot-refs/changes-*.html,
+  sidebar-*.html.
+- Harness recipe (verification is MANDATORY per-feature): Xvfb :99 +
+  ODYSSEUS_DATA_DIR=~/workspace/sntnl-test-data APP_PORT=7322 app.py; login
+  tester/sntnl-test-pass-1 via claude/tools/snap.py (--fill/--js/--console;
+  --js runs BEFORE --click; returns discarded — log via window.__consoleLog).
+  Seeded fixtures: stripe-repo in scratchpad (recreate if absent), chats+runs
+  seeded directly in ~/workspace/sntnl-test-data/app.db. KILL rig+ALL Xvfb
+  before gating (load flakes; pgrep patterns must bracket-escape).
 
 ## CODE-workspace t3 arc (CURRENT — COMPLETE 2026-07-19)
 
