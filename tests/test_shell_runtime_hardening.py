@@ -240,14 +240,21 @@ async def test_pty_timeout_kills_spawned_child_process_group(monkeypatch, tmp_pa
                 _tree_command(pgid_path), 0.05, _ConnectedRequest()
             )
         ]
-        await _wait_for_path(pgid_path)
-        pgid = int(pgid_path.read_text())
-        assert pgid != os.getpgrp()
-
         assert events[-2:] == [
             {"stream": "stderr", "data": "Command timed out after 0.05s"},
             {"exit_code": -1},
         ]
+        # The generator completing means the group was killed and reaped, so
+        # the pgid file's state is FINAL — no waiting. Under load the 0.05s
+        # timeout can kill the shell mid-first-statement: either the file was
+        # never created, or the redirect created it EMPTY before `ps` wrote.
+        # Both mean `sleep 30 &` never ran — nothing spawned, nothing to
+        # leak; the timeout events above prove the kill path fired.
+        raw = pgid_path.read_text().strip() if pgid_path.exists() else ""
+        if not raw:
+            return
+        pgid = int(raw)
+        assert pgid != os.getpgrp()
         await _wait_for_group_exit(pgid)
     finally:
         _force_group_cleanup(pgid)

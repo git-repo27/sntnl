@@ -34,6 +34,7 @@ const refs = {
   settings: document.getElementById('code-settings'),
   fontSelect: document.getElementById('code-font-select'),
   fontSize: document.getElementById('code-font-size'),
+  btnSize: document.getElementById('code-btn-size'),
   scan: document.getElementById('code-scan'),
   thisRun: document.getElementById('code-this-run'),
   runs: document.getElementById('code-runs'),
@@ -342,6 +343,19 @@ function applyUiFont(stack, persist) {
 
 const UI_FONT_SIZE_KEY = 'sntnl-code-read-px';
 const READ_SIZES = [14, 15, 16, 17, 18, 20, 22];
+const BTN_SIZE_KEY = 'sntnl-code-btn-px';
+const BTN_SIZES = [12, 13, 14, 15, 16, 17, 18];
+
+function applyBtnSize(px, persist) {
+  const value = BTN_SIZES.includes(px) ? px : 15;
+  const panel = document.querySelector('.code-panel');
+  if (value === 15) panel?.style.removeProperty('--code-btn-px');
+  else panel?.style.setProperty('--code-btn-px', `${value}px`);
+  if (persist) {
+    if (value === 15) localStorage.removeItem(BTN_SIZE_KEY);
+    else localStorage.setItem(BTN_SIZE_KEY, String(value));
+  }
+}
 
 function applyReadSize(px, persist) {
   const value = READ_SIZES.includes(px) ? px : 17;
@@ -382,6 +396,18 @@ function initUiFontSetting() {
     const savedPx = parseInt(localStorage.getItem(UI_FONT_SIZE_KEY) || '17', 10);
     refs.fontSize.value = String(READ_SIZES.includes(savedPx) ? savedPx : 17);
     applyReadSize(savedPx, false);
+  }
+  if (refs.btnSize) {
+    refs.btnSize.replaceChildren();
+    for (const px of BTN_SIZES) {
+      const option = document.createElement('option');
+      option.value = String(px);
+      option.textContent = `${px}px${px === 15 ? ' (DEFAULT)' : ''}`;
+      refs.btnSize.appendChild(option);
+    }
+    const savedBtn = parseInt(localStorage.getItem(BTN_SIZE_KEY) || '15', 10);
+    refs.btnSize.value = String(BTN_SIZES.includes(savedBtn) ? savedBtn : 15);
+    applyBtnSize(savedBtn, false);
   }
 }
 
@@ -2296,6 +2322,7 @@ function initCodePanel() {
   refs.settingsToggle?.addEventListener('click', () => toggleSettings());
   refs.fontSelect?.addEventListener('change', () => applyUiFont(refs.fontSelect.value, true));
   refs.fontSize?.addEventListener('change', () => applyReadSize(parseInt(refs.fontSize.value, 10), true));
+  refs.btnSize?.addEventListener('change', () => applyBtnSize(parseInt(refs.btnSize.value, 10), true));
   document.addEventListener('pointerdown', (event) => {
     if (
       refs.settings && !refs.settings.hidden

@@ -2300,6 +2300,10 @@ body.is-dock-resizing { user-select: none; cursor: ns-resize; }
 }
 .code-topbar .hud-mini-button { min-height: 38px; padding: 3px 14px; }
 .code-settings-row + .code-settings-row { margin-top: 8px; }
+/* BUTTONS size setting: every mini-button + segmented tab inside the CODE
+   panel tracks --code-btn-px (gear keeps its fixed icon size). */
+.code-panel .hud-mini-button:not(.code-settings-gear) { font-size: var(--code-btn-px, 15px); }
+.code-panel .code-side-tab { font-size: calc(var(--code-btn-px, 15px) - 2px); }
 .code-settings {
   position: absolute;
   z-index: 5;
@@ -2406,7 +2410,7 @@ body.is-code-resizing { user-select: none; cursor: col-resize; }
 .code-project-empty { padding: 2px 10px 2px 26px; color: var(--text-dim); font-size: 13px; }
 
 .code-project-toolbar { display: flex; gap: 6px; padding: 3px 10px 5px 24px; }
-.code-project-toolbar .hud-mini-button { min-height: 20px; padding: 0 7px; font-size: 12px; }
+.code-project-toolbar .hud-mini-button { min-height: 20px; padding: 0 7px; font-size: calc(var(--code-btn-px, 15px) - 3px); }
 
 .code-project-node {
   display: flex;
@@ -3071,7 +3075,6 @@ button.code-changed-row:hover { color: var(--accent); background: var(--panel-so
 .code-diff-actions .hud-mini-button {
   min-height: 22px;
   padding: 1px 8px;
-  font-size: 14px;
   letter-spacing: 0.06em;
 }
 .code-diff-card header { flex-wrap: nowrap; align-items: flex-start; }
