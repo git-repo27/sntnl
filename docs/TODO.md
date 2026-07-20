@@ -11,9 +11,18 @@ Last updated: 2026-07-20 — CONDUCTOR P1-P3 COMPLETE + view-iteration round
       run header (glyph/title/time/◆hash/gate/±) + C3 CHANGES/FOLDERS +
       TOOLS + LOG; rows share review-queue dots; ‹ › walk scoped to the
       run's files. window.sntnlCode.debug harness seam added.
-- [ ] THIS RUN — MONITOR REFINEMENT ROUND, AWAITING PICK. Operator kept
-      i-1 + i-2 (fleet board out), clarified the OUTCOME strip keeps its
-      box (only prompt/log chips went hyperlink). Two sheets:
+- [x] THIS RUN — WINNER i1-b BUILT @ a471fb3 (gate 5226/4/0): flat
+      replay from the new persisted meta.calls trail (timestamps swap to
+      template phases on hover), boxed outcome strip w/ bare links,
+      AGENTS monitor (i1-b live-tail cards; settled collapse to
+      completion+run time, click expands tokens/files/tools/gate/commit;
+      effort tag next to model; finish route stamps session token totals
+      into run meta). Observational — no verdict controls on cards.
+- [ ] NEXT CHUNK — Codex bridge: register external runs (prompt.md + run
+      log links), deterministic codex-log parse, LOCAL incremental
+      cursor-checkpointed parser (notes below). Then CHANGES-tab
+      iteration.
+- Superseded refinement round (sheets kept):
       · `thisrun-i1-iterations.html` — i1-a AS PITCHED (4-line cards),
         i1-b LIVE TAIL (running agents grow a 3-moment replay tail,
         settled stay compact), i1-c HEADLINE BAR (full-width bar as the
