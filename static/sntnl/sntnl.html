@@ -365,9 +365,17 @@
     </div>
     <div class="code-main">
       <aside class="code-tree-pane" aria-label="Files">
-        <div class="code-pane-head"><span>FILES</span><button id="code-tree-refresh" class="hud-mini-button" type="button">RESCAN</button></div>
+        <div class="code-pane-head">
+          <div class="code-side-tabs" role="tablist" aria-label="Sidebar view">
+            <button id="code-tab-files" class="code-side-tab is-active" type="button" role="tab" aria-selected="true">FILES</button>
+            <button id="code-tab-projects" class="code-side-tab" type="button" role="tab" aria-selected="false">PROJECTS</button>
+          </div>
+          <button id="code-tree-refresh" class="hud-mini-button" type="button">RESCAN</button>
+        </div>
         <div id="code-tree" class="code-tree" role="tree"></div>
+        <div id="code-projects" class="code-projects" hidden></div>
       </aside>
+      <div id="code-divider-left" class="code-divider" role="separator" aria-orientation="vertical" aria-label="Resize file pane" title="Drag to resize · double-click to reset"></div>
       <div class="code-editor-pane">
         <div class="code-pane-head">
           <span id="code-file-label">NO FILE OPEN</span>
@@ -375,6 +383,7 @@
         </div>
         <div id="code-editor" class="code-editor"></div>
       </div>
+      <div id="code-divider-right" class="code-divider" role="separator" aria-orientation="vertical" aria-label="Resize agent pane" title="Drag to resize · double-click to reset"></div>
       <aside class="code-agent-pane" aria-label="Agent edit">
         <div class="code-pane-head"><span>AGENT EDIT</span><span class="section-tag">DIFF.REVIEW</span></div>
         <div id="code-skill-pills" class="code-skill-pills" hidden></div>

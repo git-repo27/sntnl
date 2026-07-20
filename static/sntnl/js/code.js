@@ -46,7 +46,12 @@ const refs = {
   reviewStrip: document.getElementById('code-review-strip'),
   reviewCount: document.getElementById('code-review-count'),
   reviewSend: document.getElementById('code-review-send'),
-  reviewClear: document.getElementById('code-review-clear')
+  reviewClear: document.getElementById('code-review-clear'),
+  tabFiles: document.getElementById('code-tab-files'),
+  tabProjects: document.getElementById('code-tab-projects'),
+  projects: document.getElementById('code-projects'),
+  dividerLeft: document.getElementById('code-divider-left'),
+  dividerRight: document.getElementById('code-divider-right')
 };
 
 const state = {
@@ -73,10 +78,16 @@ const state = {
   staleWorktrees: [],
   worktreeStripDismissed: false,
   reviewComments: [],
+  sideTab: 'files',
+  projectRuns: {},
   statusTimer: null
 };
 
 const MAX_REVIEW_COMMENTS = 50;
+const PANE_LIMITS = {
+  tree: { min: 170, max: 460, def: 280, key: 'sntnl-code-tree-w', cssVar: '--code-tree-w' },
+  rail: { min: 280, max: 640, def: 380, key: 'sntnl-code-rail-w', cssVar: '--code-rail-w' }
+};
 
 const MODE_BY_EXT = {
   py: 'python', js: 'javascript', mjs: 'javascript', ts: 'javascript',
@@ -287,6 +298,168 @@ function setIsolated(on) {
   refs.isolated?.setAttribute('aria-pressed', state.isolated ? 'true' : 'false');
 }
 
+// ── resizable panes ──
+
+function applyPaneWidth(which, px) {
+  const cfg = PANE_LIMITS[which];
+  const clamped = Math.max(cfg.min, Math.min(cfg.max, Math.round(px)));
+  document.querySelector('.code-main')?.style.setProperty(cfg.cssVar, `${clamped}px`);
+  return clamped;
+}
+
+function initPaneResizer(divider, which) {
+  if (!divider) return;
+  const cfg = PANE_LIMITS[which];
+  const saved = parseInt(localStorage.getItem(cfg.key) || '', 10);
+  if (!Number.isNaN(saved)) applyPaneWidth(which, saved);
+  divider.addEventListener('pointerdown', (event) => {
+    event.preventDefault();
+    try { divider.setPointerCapture(event.pointerId); } catch (_) { /* synthetic/stale pointer */ }
+    divider.classList.add('is-dragging');
+    document.body.classList.add('is-code-resizing');
+    const startX = event.clientX;
+    const startW = parseInt(getComputedStyle(document.querySelector('.code-main'))
+      .getPropertyValue(cfg.cssVar), 10) || cfg.def;
+    const onMove = (move) => {
+      const delta = which === 'tree' ? move.clientX - startX : startX - move.clientX;
+      applyPaneWidth(which, startW + delta);
+    };
+    const onUp = () => {
+      divider.classList.remove('is-dragging');
+      document.body.classList.remove('is-code-resizing');
+      divider.removeEventListener('pointermove', onMove);
+      divider.removeEventListener('pointerup', onUp);
+      const main = document.querySelector('.code-main');
+      const current = parseInt(getComputedStyle(main).getPropertyValue(cfg.cssVar), 10);
+      if (!Number.isNaN(current)) localStorage.setItem(cfg.key, String(current));
+    };
+    divider.addEventListener('pointermove', onMove);
+    divider.addEventListener('pointerup', onUp);
+  });
+  divider.addEventListener('dblclick', () => {
+    applyPaneWidth(which, cfg.def);
+    localStorage.removeItem(cfg.key);
+  });
+}
+
+// ── sidebar tabs + projects view ──
+
+function relTime(value) {
+  const t = new Date(value).getTime();
+  if (Number.isNaN(t)) return '';
+  const s = Math.max(0, (Date.now() - t) / 1000);
+  if (s < 60) return 'now';
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  return `${Math.floor(s / 86400)}d ago`;
+}
+
+function setSideTab(tab) {
+  state.sideTab = tab === 'projects' ? 'projects' : 'files';
+  const files = state.sideTab === 'files';
+  refs.tabFiles?.classList.toggle('is-active', files);
+  refs.tabFiles?.setAttribute('aria-selected', files ? 'true' : 'false');
+  refs.tabProjects?.classList.toggle('is-active', !files);
+  refs.tabProjects?.setAttribute('aria-selected', files ? 'false' : 'true');
+  if (refs.tree) refs.tree.hidden = !files;
+  if (refs.projects) refs.projects.hidden = files;
+  if (refs.treeRefresh) refs.treeRefresh.hidden = !files;
+  if (!files) renderProjects();
+}
+
+async function projectRunsFor(rootId) {
+  const cached = state.projectRuns[rootId];
+  if (cached && Date.now() - cached.at < 30000) return cached.runs;
+  const payload = await fetchJson(rootApi(rootId, '/runs?limit=20&offset=0'));
+  const runs = Array.isArray(payload.runs) ? payload.runs : [];
+  state.projectRuns[rootId] = { at: Date.now(), runs };
+  return runs;
+}
+
+async function openProjectRun(rootId, runId) {
+  if (state.running) return;
+  if (state.rootId !== rootId && refs.rootSelect) {
+    refs.rootSelect.value = rootId;
+    refs.rootSelect.dispatchEvent(new Event('change'));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  }
+  state.pendingExpandRun = runId;
+  if (!state.runsOpen) await toggleRuns();
+  else await loadRuns();
+}
+
+function renderProjects() {
+  if (!refs.projects) return;
+  refs.projects.replaceChildren();
+  for (const root of state.roots) {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = `code-project-row${root.id === state.rootId ? ' is-current' : ''}`;
+    const caret = document.createElement('span');
+    caret.className = 'code-project-caret';
+    caret.textContent = '▸';
+    const name = document.createElement('span');
+    name.className = 'code-project-name';
+    name.textContent = root.label || root.id;
+    name.title = root.path;
+    row.append(caret, name);
+    const runsBox = document.createElement('div');
+    runsBox.className = 'code-project-runs';
+    runsBox.hidden = true;
+    row.addEventListener('click', async () => {
+      runsBox.hidden = !runsBox.hidden;
+      caret.textContent = runsBox.hidden ? '▸' : '▾';
+      if (runsBox.hidden || runsBox.childElementCount) return;
+      runsBox.replaceChildren();
+      const loading = document.createElement('div');
+      loading.className = 'code-project-empty';
+      loading.textContent = 'loading…';
+      runsBox.appendChild(loading);
+      try {
+        const runs = await projectRunsFor(root.id);
+        runsBox.replaceChildren();
+        if (!runs.length) {
+          const empty = document.createElement('div');
+          empty.className = 'code-project-empty';
+          empty.textContent = 'no runs yet';
+          runsBox.appendChild(empty);
+        }
+        for (const run of runs) {
+          const item = document.createElement('button');
+          item.type = 'button';
+          item.className = 'code-project-run';
+          const glyph = document.createElement('span');
+          glyph.className = 'code-run-glyph';
+          glyph.textContent = runStatusGlyph(run.status);
+          const text = document.createElement('span');
+          text.className = 'code-project-run-text';
+          text.textContent = runPreview(run.instruction);
+          text.title = run.instruction || '';
+          const when = document.createElement('span');
+          when.className = 'code-project-run-when';
+          when.textContent = relTime(run.started_at);
+          item.append(glyph, text, when);
+          item.addEventListener('click', () => openProjectRun(root.id, run.id));
+          runsBox.appendChild(item);
+        }
+      } catch (error) {
+        runsBox.replaceChildren();
+        const failed = document.createElement('div');
+        failed.className = 'code-project-empty';
+        failed.textContent = `runs: ${error.message}`;
+        runsBox.appendChild(failed);
+      }
+    });
+    refs.projects.append(row, runsBox);
+  }
+  if (!state.roots.length) {
+    const empty = document.createElement('div');
+    empty.className = 'code-project-empty';
+    empty.textContent = 'no workspace roots configured';
+    refs.projects.appendChild(empty);
+  }
+}
+
 // ── roots + tree ──
 
 async function loadRoots() {
@@ -373,6 +546,7 @@ function treeItem(entry, depth) {
 async function renderTree() {
   refs.tree.replaceChildren();
   await expandDir('', refs.tree, 0);
+  decorateTreeGitStatus();
 }
 
 async function expandDir(path, container, depth) {
@@ -398,6 +572,7 @@ async function expandDir(path, container, depth) {
         row.classList.toggle('is-open', !open);
         if (!open && !children.childElementCount && !entry.heavy) {
           await expandDir(entry.path, children, depth + 1);
+          decorateTreeGitStatus();
         }
       });
     } else {
@@ -921,8 +1096,13 @@ async function runAgent() {
     refs.isolated.disabled = false;
     updateCheckpointControls();
     if (state.runsOpen) await loadRuns();
-    else if (runIsolated) await renderWorktreeChanges();
-    else await scanChanges({ quiet: false });
+    else if (runIsolated) {
+      const wtFiles = await renderWorktreeChanges();
+      appendChangedFilesEntry(wtFiles || []);
+    } else {
+      const scanned = await scanChanges({ quiet: false });
+      appendChangedFilesEntry(scanned || []);
+    }
     if (state.openPath && !runIsolated) {
       // refresh the open file — the agent may have edited it
       const active = refs.tree.querySelector('.code-tree-row.is-active');
@@ -1118,7 +1298,15 @@ async function loadRuns() {
     if (!state.runsOpen || state.rootId !== rootId) return;
     refs.diffCards.replaceChildren();
     const runs = Array.isArray(payload.runs) ? payload.runs : [];
-    for (const run of runs) refs.diffCards.appendChild(runRow(run));
+    for (const run of runs) {
+      const row = runRow(run);
+      refs.diffCards.appendChild(row);
+      if (state.pendingExpandRun && run.id === state.pendingExpandRun) {
+        row.querySelector('.code-run-summary')?.click();
+        row.scrollIntoView({ block: 'nearest' });
+      }
+    }
+    state.pendingExpandRun = null;
     if (!runs.length) refs.diffCards.appendChild(runMessage('NO SAVED RUNS'));
   } catch (error) {
     if (!state.runsOpen || state.rootId !== rootId) return;
@@ -1145,9 +1333,15 @@ function diffCard(file) {
   const head = document.createElement('header');
   const titleGroup = document.createElement('span');
   titleGroup.className = 'code-diff-title';
+  titleGroup.setAttribute('role', 'button');
+  titleGroup.tabIndex = 0;
+  titleGroup.title = 'Expand / collapse diff';
+  const chevron = document.createElement('span');
+  chevron.className = 'code-diff-chevron';
+  chevron.textContent = '▸';
   const title = document.createElement('span');
   title.textContent = `${file.path} · ${file.status.toUpperCase()}`;
-  titleGroup.appendChild(title);
+  titleGroup.append(chevron, title);
   if (!state.thisRun && state.lastRun?.touched?.has(file.path)) {
     const badge = document.createElement('span');
     badge.className = 'code-last-run-badge';
@@ -1175,8 +1369,116 @@ function diffCard(file) {
   const pre = document.createElement('pre');
   pre.className = 'code-diff-body';
   renderDiffInto(pre, file.diff || '(no diff)', file.path);
+  pre.hidden = true;
+  const toggle = () => {
+    pre.hidden = !pre.hidden;
+    card.classList.toggle('is-open', !pre.hidden);
+  };
+  titleGroup.addEventListener('click', toggle);
+  titleGroup.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggle(); }
+  });
   card.append(head, pre);
   return card;
+}
+
+function expandCardFor(path) {
+  for (const card of refs.diffCards.querySelectorAll('.code-diff-card')) {
+    if (card.dataset.path !== path) continue;
+    const pre = card.querySelector('.code-diff-body');
+    if (pre?.hidden) {
+      pre.hidden = false;
+      card.classList.add('is-open');
+    }
+    card.scrollIntoView({ block: 'nearest' });
+    return true;
+  }
+  return false;
+}
+
+// ── post-run changed-files tree (t3code-style console block) ──
+
+function diffLineCounts(diffText) {
+  let add = 0;
+  let del = 0;
+  for (const line of String(diffText || '').split('\n')) {
+    if (line.startsWith('+') && !line.startsWith('+++')) add += 1;
+    else if (line.startsWith('-') && !line.startsWith('---')) del += 1;
+  }
+  return { add, del };
+}
+
+function countsSpan(add, del) {
+  const counts = document.createElement('span');
+  counts.className = 'code-changed-counts';
+  const plus = document.createElement('span');
+  plus.className = 'diff-add';
+  plus.textContent = `+${add}`;
+  const slash = document.createElement('span');
+  slash.textContent = ' / ';
+  const minus = document.createElement('span');
+  minus.className = 'diff-del';
+  minus.textContent = `-${del}`;
+  counts.append(plus, slash, minus);
+  return counts;
+}
+
+function appendChangedFilesEntry(files) {
+  if (!refs.agentLog || !files.length) return;
+  const stats = files.map((file) => ({ file, ...diffLineCounts(file.diff) }));
+  const totalAdd = stats.reduce((n, s) => n + s.add, 0);
+  const totalDel = stats.reduce((n, s) => n + s.del, 0);
+
+  const block = document.createElement('div');
+  block.className = 'code-changed-block';
+  const head = document.createElement('div');
+  head.className = 'code-changed-head';
+  const label = document.createElement('span');
+  label.textContent = `CHANGED FILES (${files.length})`;
+  const totals = document.createElement('span');
+  totals.className = 'code-changed-totals';
+  totals.append(countsSpan(totalAdd, totalDel));
+  head.append(label, totals);
+  block.appendChild(head);
+
+  // Group by folder, folders sorted, root-level files last under "·".
+  const groups = new Map();
+  for (const s of stats) {
+    const idx = s.file.path.lastIndexOf('/');
+    const folder = idx > 0 ? s.file.path.slice(0, idx) : '';
+    if (!groups.has(folder)) groups.set(folder, []);
+    groups.get(folder).push(s);
+  }
+  for (const folder of Array.from(groups.keys()).sort((a, b) => (a || '~').localeCompare(b || '~'))) {
+    const members = groups.get(folder);
+    if (folder) {
+      const row = document.createElement('div');
+      row.className = 'code-changed-row is-folder';
+      const name = document.createElement('span');
+      name.className = 'code-changed-name';
+      name.textContent = `${folder}/`;
+      row.append(name, countsSpan(
+        members.reduce((n, s) => n + s.add, 0),
+        members.reduce((n, s) => n + s.del, 0)
+      ));
+      block.appendChild(row);
+    }
+    for (const s of members) {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'code-changed-row';
+      row.style.paddingLeft = folder ? '22px' : '8px';
+      const name = document.createElement('span');
+      name.className = 'code-changed-name';
+      name.textContent = s.file.path.slice(folder ? folder.length + 1 : 0);
+      name.title = s.file.path;
+      row.append(name, countsSpan(s.add, s.del));
+      row.addEventListener('click', () => expandCardFor(s.file.path));
+      block.appendChild(row);
+    }
+  }
+  refs.agentLog.appendChild(block);
+  refs.agentLog.scrollTop = refs.agentLog.scrollHeight;
 }
 
 // ── review comments ──
@@ -1356,10 +1658,15 @@ async function scanChanges({ quiet } = {}) {
     if (!payload.git) {
       if (!quiet) setStatus('NOT A GIT ROOT — DIFF REVIEW OFF');
       refs.applyBar.hidden = true;
-      return;
+      return [];
     }
     const files = payload.files || [];
     state.diffPaths = files.map((f) => f.path);
+    if (path === '/diff') {
+      state.changedByPath = {};
+      for (const file of files) state.changedByPath[file.path] = file.status;
+      decorateTreeGitStatus();
+    }
     for (const file of files) {
       refs.diffCards.appendChild(diffCard(file));
     }
@@ -1368,8 +1675,31 @@ async function scanChanges({ quiet } = {}) {
       const clean = state.thisRun ? 'NO CHANGES THIS RUN' : 'WORKING TREE CLEAN';
       setStatus(files.length ? `${files.length} CHANGED FILE${files.length > 1 ? 'S' : ''}` : clean);
     }
+    return files;
   } catch (error) {
     if (!quiet) setStatus(`DIFF: ${error.message}`, true);
+    return [];
+  }
+}
+
+// Cursor-style explorer tinting: modified files warn-tinted (M), new files
+// good-tinted (U), ancestor folders carry the tint without a badge.
+function decorateTreeGitStatus() {
+  if (!refs.tree) return;
+  const changed = state.changedByPath || {};
+  const newish = (s) => s === 'untracked' || s === 'A' || s === '??';
+  for (const row of refs.tree.querySelectorAll('.code-tree-row')) {
+    row.classList.remove('is-git-modified', 'is-git-new', 'is-git-dirty-dir');
+    const p = row.dataset.path;
+    if (!p) continue;
+    if (row.classList.contains('is-dir')) {
+      const prefix = `${p}/`;
+      if (Object.keys(changed).some((c) => c.startsWith(prefix))) {
+        row.classList.add('is-git-dirty-dir');
+      }
+    } else if (p in changed) {
+      row.classList.add(newish(changed[p]) ? 'is-git-new' : 'is-git-modified');
+    }
   }
 }
 
@@ -1390,11 +1720,13 @@ async function renderWorktreeChanges() {
     for (const file of files) refs.diffCards.appendChild(diffCard(file));
     refs.applyBar.hidden = files.length === 0;
     setStatus(files.length ? `${files.length} ISOLATED CHANGE${files.length === 1 ? '' : 'S'}` : 'ISOLATED WORKTREE CLEAN');
+    return files;
   } catch (error) {
     state.diffPaths = [];
     refs.applyBar.hidden = true;
     refs.diffCards.replaceChildren(runMessage(`WORKTREE DIFF: ${error.message}`, true));
     setStatus(`WORKTREE DIFF: ${error.message}`, true);
+    return [];
   }
 }
 
@@ -1595,6 +1927,10 @@ function initCodePanel() {
   refs.worktreeDiscard?.addEventListener('click', discardStaleWorktrees);
   refs.reviewSend?.addEventListener('click', sendCommentsToAgent);
   refs.reviewClear?.addEventListener('click', clearReviewComments);
+  refs.tabFiles?.addEventListener('click', () => setSideTab('files'));
+  refs.tabProjects?.addEventListener('click', () => setSideTab('projects'));
+  initPaneResizer(refs.dividerLeft, 'tree');
+  initPaneResizer(refs.dividerRight, 'rail');
   refs.worktreeDismiss?.addEventListener('click', () => {
     state.worktreeStripDismissed = true;
     refs.worktreeStrip.hidden = true;
