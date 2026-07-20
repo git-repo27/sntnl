@@ -646,19 +646,33 @@ async function collectCheckpointTouched(run, rootId, rootPath) {
   }
 }
 
+function updateViewButtons() {
+  const view = state.runsOpen
+    ? 'runs'
+    : (state.diffSource === 'worktree' || state.thisRun) ? 'run' : 'tree';
+  refs.scan?.classList.toggle('is-active-view', view === 'tree');
+  refs.thisRun?.classList.toggle('is-active-view', view === 'run');
+  refs.runs?.classList.toggle('is-active-view', view === 'runs');
+}
+
 function updateCheckpointControls() {
   const hasBefore = Boolean(!state.lastRun?.isolated && state.lastRun?.beforeRef);
-  const hasPair = Boolean(hasBefore && state.lastRun?.afterRef);
+  // THIS RUN doubles as the worktree view for isolated runs — the only way
+  // back to an isolated diff after switching views.
+  const hasWorktree = Boolean(
+    state.lastRun?.isolated && state.lastRun?.worktreePath && !state.lastRun?.worktreeDiscarded
+  );
+  const hasPair = Boolean(hasBefore && state.lastRun?.afterRef) || hasWorktree;
   if (!hasPair) state.thisRun = false;
   if (refs.thisRun) {
     refs.thisRun.disabled = !hasPair;
-    refs.thisRun.textContent = state.thisRun ? 'THIS RUN: ON' : 'THIS RUN';
     refs.thisRun.setAttribute('aria-pressed', state.thisRun ? 'true' : 'false');
   }
   if (refs.restorePreRun) {
     refs.restorePreRun.hidden = !hasBefore;
     refs.restorePreRun.disabled = state.running;
   }
+  updateViewButtons();
 }
 
 async function createCheckpoint(rootId, runId, seq) {
@@ -916,13 +930,14 @@ function setDiffSource(source) {
   if (refs.rejectAll) {
     refs.rejectAll.textContent = state.diffSource === 'worktree' ? 'DISCARD WORKTREE' : 'REJECT ALL';
   }
+  updateViewButtons();
 }
 
 function setRunsOpen(open) {
   state.runsOpen = open;
   if (!refs.runs) return;
-  refs.runs.textContent = open ? 'RUNS: ON' : 'RUNS';
   refs.runs.setAttribute('aria-pressed', open ? 'true' : 'false');
+  updateViewButtons();
 }
 
 function runMessage(text, isError = false) {
@@ -1260,8 +1275,10 @@ async function discardWorktree() {
     refs.applyBar.hidden = true;
     run.touched.clear();
     run.clickableTouched.clear();
+    run.worktreeDiscarded = true;
     renderTouchedFiles();
     setDiffSource('tree');
+    updateCheckpointControls();
     flashStatus('WORKTREE DISCARDED');
     await refreshWorktreeStrip();
   } catch (error) {
@@ -1378,6 +1395,12 @@ function initCodePanel() {
   refs.scan?.addEventListener('click', () => scanChanges({ quiet: false }));
   refs.runs?.addEventListener('click', toggleRuns);
   refs.thisRun?.addEventListener('click', async () => {
+    if (state.lastRun?.isolated) {
+      if (state.lastRun.worktreePath && !state.lastRun.worktreeDiscarded) {
+        await renderWorktreeChanges();
+      }
+      return;
+    }
     if (!state.lastRun?.beforeRef || !state.lastRun?.afterRef) return;
     setRunsOpen(false);
     state.thisRun = !state.thisRun;

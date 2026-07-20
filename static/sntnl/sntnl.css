@@ -2416,11 +2416,12 @@ body.is-dock-resizing { user-select: none; cursor: ns-resize; }
   padding: 2px 7px;
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 3px;
   color: var(--accent);
   background: var(--panel-soft);
   font: inherit;
   font-size: 13px;
+  letter-spacing: 0.06em;
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
@@ -2467,23 +2468,78 @@ body.is-dock-resizing { user-select: none; cursor: ns-resize; }
 }
 .code-skill-empty { padding: 7px 8px; color: var(--text-dim); font-size: 13px; }
 
-.code-agent-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.code-run-mode[aria-pressed="true"],
-.code-isolated[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+.code-agent-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Launch cluster: the panel's ONE filled button is the run trigger — every
+   other control stays outline-quiet so the eye lands on the action. */
+.code-launch-group { display: inline-flex; align-items: center; gap: 8px; }
+.code-run-primary {
+  color: var(--bg-deep);
+  background: var(--accent);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+.code-run-primary:hover:not(:disabled) {
+  color: var(--bg-deep);
+  background: var(--accent);
+  box-shadow: 0 0 12px var(--accent-glow);
+}
+.code-run-primary:disabled { opacity: 0.45; }
+
+/* PLAN changes what a run is allowed to do — its active state reads as
+   caution (warn), not as the ordinary accent. */
+.code-run-mode[aria-pressed="true"] {
+  color: var(--warn);
+  border-color: var(--warn);
+  background: var(--panel-soft);
+}
+.code-isolated[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: var(--border-strong);
+  background: var(--accent-soft);
+}
+
+/* Review views are mutually exclusive — a segmented group states that;
+   the lit segment is the view currently on screen. */
+.code-view-group {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  overflow: hidden;
+}
+.code-view-group .hud-mini-button {
+  border: 0;
+  border-radius: 0;
+  border-left: 1px solid var(--hairline-strong);
+}
+.code-view-group .hud-mini-button:first-child { border-left: 0; }
+.code-view-group .hud-mini-button.is-active-view {
+  color: var(--accent);
+  background: var(--panel-soft);
+}
+
+.code-restore { margin-left: auto; }
 
 .code-worktree-strip {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
   gap: 8px;
-  padding: 5px 12px;
+  padding: 5px 12px 5px 10px;
   border-bottom: 1px solid var(--border);
+  border-left: 2px solid var(--warn);
   color: var(--warn);
   background: var(--shade-soft);
   font-size: 13px;
   letter-spacing: 0.06em;
 }
 .code-worktree-strip[hidden] { display: none; }
+#code-worktree-count { margin-right: auto; }
 
 .brain-search {
   width: 100%;
@@ -2514,12 +2570,28 @@ body.is-dock-resizing { user-select: none; cursor: ns-resize; }
 
 .code-work-entry {
   margin: 3px 0;
-  border-left: 2px solid var(--border);
+  border-left: 2px solid var(--accent-dim);
   background: var(--shade-soft);
+  transition: border-left-color 0.25s ease;
 }
 
 .code-work-entry.is-settled { border-left-color: var(--good); }
 .code-work-entry.is-error { border-left-color: var(--danger); }
+
+/* A live entry breathes; a settled one holds still. */
+.code-work-entry:not(.is-settled) .code-work-marker,
+.code-run-row.is-running .code-run-glyph {
+  animation: code-live-pulse 1.3s ease-in-out infinite;
+}
+@keyframes code-live-pulse {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .code-work-entry { transition: none; }
+  .code-work-entry:not(.is-settled) .code-work-marker,
+  .code-run-row.is-running .code-run-glyph { animation: none; }
+}
 
 .code-work-summary {
   display: grid;
@@ -2532,6 +2604,7 @@ body.is-dock-resizing { user-select: none; cursor: ns-resize; }
   color: var(--text-lo);
   background: transparent;
   font: inherit;
+  font-size: 15px;
   text-align: left;
 }
 
@@ -2574,8 +2647,15 @@ body.is-dock-resizing { user-select: none; cursor: ns-resize; }
 .code-touched-row {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 5px;
   margin-top: 8px;
+}
+.code-touched-row::before {
+  content: "TOUCHED";
+  color: var(--text-dim);
+  font-size: 11px;
+  letter-spacing: 0.14em;
 }
 .code-touched-row[hidden] { display: none; }
 .code-touched-chip {

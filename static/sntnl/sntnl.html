@@ -386,15 +386,19 @@
             aria-label="Skills" hidden></div>
         </div>
         <div class="code-agent-actions">
-          <button id="code-run" class="hud-mini-button" type="button">RUN AGENT</button>
-          <button id="code-run-mode" class="hud-mini-button code-run-mode" type="button"
-            aria-pressed="false" aria-label="Run mode: edit">EDIT</button>
-          <button id="code-isolated" class="hud-mini-button code-isolated" type="button"
-            aria-pressed="false">ISOLATED</button>
-          <button id="code-scan" class="hud-mini-button" type="button">SCAN CHANGES</button>
-          <button id="code-this-run" class="hud-mini-button" type="button" aria-pressed="false" disabled>THIS RUN</button>
-          <button id="code-runs" class="hud-mini-button" type="button" aria-pressed="false">RUNS</button>
-          <button id="code-restore-pre-run" class="hud-mini-button is-danger" type="button" hidden>RESTORE PRE-RUN</button>
+          <div class="code-launch-group" role="group" aria-label="Launch">
+            <button id="code-run" class="hud-mini-button code-run-primary" type="button">RUN AGENT</button>
+            <button id="code-run-mode" class="hud-mini-button code-run-mode" type="button"
+              aria-pressed="false" aria-label="Run mode: edit">EDIT</button>
+            <button id="code-isolated" class="hud-mini-button code-isolated" type="button"
+              aria-pressed="false">ISOLATED</button>
+          </div>
+          <div class="code-view-group" role="group" aria-label="Change views">
+            <button id="code-scan" class="hud-mini-button" type="button">CHANGES</button>
+            <button id="code-this-run" class="hud-mini-button" type="button" aria-pressed="false" disabled>THIS RUN</button>
+            <button id="code-runs" class="hud-mini-button" type="button" aria-pressed="false">RUNS</button>
+          </div>
+          <button id="code-restore-pre-run" class="hud-mini-button is-danger code-restore" type="button" hidden>RESTORE PRE-RUN</button>
         </div>
         <div id="code-agent-log" class="code-agent-log" aria-live="polite"></div>
         <div id="code-touched-row" class="code-touched-row" hidden></div>
