@@ -30,6 +30,9 @@ const refs = {
   isolated: document.getElementById('code-isolated'),
   modelSelect: document.getElementById('code-model'),
   hostSelect: document.getElementById('code-host'),
+  settingsToggle: document.getElementById('code-settings-toggle'),
+  settings: document.getElementById('code-settings'),
+  fontSelect: document.getElementById('code-font-select'),
   scan: document.getElementById('code-scan'),
   thisRun: document.getElementById('code-this-run'),
   runs: document.getElementById('code-runs'),
@@ -305,6 +308,52 @@ function setIsolated(on) {
 }
 
 // ── target host + agent model selector ──
+
+// ── settings: UI font ──
+// Local stacks only — the CSP blocks external fonts by design.
+const UI_FONTS = [
+  { label: 'FIRA CODE (SNTNL)', value: '"SNTNL Fira Code", "SFMono-Regular", Consolas, monospace' },
+  { label: 'DEJAVU MONO', value: '"DejaVu Sans Mono", monospace' },
+  { label: 'LIBERATION MONO', value: '"Liberation Mono", monospace' },
+  { label: 'UBUNTU MONO', value: '"Ubuntu Mono", monospace' },
+  { label: 'SYSTEM MONO', value: 'monospace' }
+];
+const UI_FONT_KEY = 'sntnl-ui-font';
+
+function applyUiFont(stack, persist) {
+  if (stack) document.documentElement.style.setProperty('--font-mono', stack);
+  else document.documentElement.style.removeProperty('--font-mono');
+  if (persist) {
+    if (stack && stack !== UI_FONTS[0].value) localStorage.setItem(UI_FONT_KEY, stack);
+    else localStorage.removeItem(UI_FONT_KEY);
+  }
+  state.editor?.refresh();
+}
+
+function initUiFontSetting() {
+  if (refs.fontSelect) {
+    refs.fontSelect.replaceChildren();
+    for (const font of UI_FONTS) {
+      const option = document.createElement('option');
+      option.value = font.value;
+      option.textContent = font.label;
+      option.style.fontFamily = font.value;
+      refs.fontSelect.appendChild(option);
+    }
+  }
+  const saved = localStorage.getItem(UI_FONT_KEY);
+  if (saved) {
+    applyUiFont(saved, false);
+    if (refs.fontSelect && UI_FONTS.some((f) => f.value === saved)) refs.fontSelect.value = saved;
+  }
+}
+
+function toggleSettings(open) {
+  if (!refs.settings || !refs.settingsToggle) return;
+  const next = open ?? refs.settings.hidden;
+  refs.settings.hidden = !next;
+  refs.settingsToggle.setAttribute('aria-expanded', next ? 'true' : 'false');
+}
 
 function currentCodeHost() {
   return refs.hostSelect?.value === '4070' ? '4070' : 'thinkpad';
@@ -2170,6 +2219,16 @@ function initCodePanel() {
     refs.modelSelect.dataset.auto = refs.modelSelect.value === '' ? 'true' : 'false';
   });
   refs.hostSelect?.addEventListener('change', () => setCodeHost(refs.hostSelect.value, true));
+  refs.settingsToggle?.addEventListener('click', () => toggleSettings());
+  refs.fontSelect?.addEventListener('change', () => applyUiFont(refs.fontSelect.value, true));
+  document.addEventListener('pointerdown', (event) => {
+    if (
+      refs.settings && !refs.settings.hidden
+      && !refs.settings.contains(event.target)
+      && event.target !== refs.settingsToggle
+    ) toggleSettings(false);
+  });
+  initUiFontSetting();
   document.addEventListener('sntnl-host-change', (event) => {
     setCodeHost(event.detail?.host, false);
   });

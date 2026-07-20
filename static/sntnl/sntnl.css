@@ -2290,6 +2290,40 @@ body.is-dock-resizing { user-select: none; cursor: ns-resize; }
 }
 
 #code-status { margin-left: auto; }
+
+.code-settings-wrap { position: relative; }
+.code-settings {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 5px);
+  right: 0;
+  min-width: 230px;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--panel-strong);
+  box-shadow: 0 8px 20px var(--shade-soft);
+}
+.code-settings[hidden] { display: none; }
+.code-settings-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-lo);
+  font-size: 13px;
+  letter-spacing: 0.1em;
+}
+.code-settings-row select {
+  flex: 1;
+  min-height: 24px;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  color: var(--text);
+  background: var(--shade-soft);
+  font: inherit;
+  font-size: 13px;
+}
 #code-status.is-error { color: var(--danger); }
 
 .code-main {
@@ -2640,8 +2674,18 @@ body.is-code-resizing { user-select: none; cursor: col-resize; }
 /* Launch cluster: the panel's ONE filled button is the run trigger — every
    other control stays outline-quiet so the eye lands on the action. */
 /* stretch: EDIT/ISOLATED always match RUN AGENT's rendered height, including
-   when a compressed rail wraps its label taller. */
-.code-launch-group { display: inline-flex; align-items: stretch; gap: 8px; }
+   when a compressed rail wraps its label taller. When the group wraps, the
+   buttons grow to fill each row so their edges line up with the composer. */
+.code-launch-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 8px;
+  width: 100%;
+}
+.code-launch-group .hud-mini-button { flex: 1 1 auto; }
+.code-view-group { flex: 1 1 auto; }
+.code-view-group .hud-mini-button { flex: 1 1 auto; }
 .code-run-primary {
   color: var(--bg-deep);
   background: var(--accent);
@@ -2686,15 +2730,15 @@ body.is-code-resizing { user-select: none; cursor: col-resize; }
 
 .code-host-select {
   margin-left: 8px;
-  min-height: 24px;
-  padding: 1px 6px;
+  height: 26px;
+  padding: 0 8px;
   border: 1px solid var(--border);
   border-radius: 3px;
   color: var(--text-lo);
   background: var(--shade-soft);
   font: inherit;
-  font-size: 12px;
-  letter-spacing: 0.1em;
+  font-size: 14px;
+  letter-spacing: 0.08em;
   vertical-align: middle;
 }
 

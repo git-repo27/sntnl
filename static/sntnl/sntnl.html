@@ -361,6 +361,16 @@
       <select id="code-root" aria-label="Workspace root"></select>
       <span id="code-status" class="term-view-status">IDLE</span>
       <button id="code-voice-settings" class="hud-mini-button" type="button">VOICE</button>
+      <div class="code-settings-wrap">
+        <button id="code-settings-toggle" class="hud-mini-button" type="button"
+          aria-label="Code workspace settings" aria-expanded="false">⚙</button>
+        <div id="code-settings" class="code-settings" hidden>
+          <label class="code-settings-row" for="code-font-select">
+            <span>FONT</span>
+            <select id="code-font-select" aria-label="UI font"></select>
+          </label>
+        </div>
+      </div>
       <button id="code-close" class="hud-mini-button" type="button" aria-label="Close code workspace">CLOSE</button>
     </header>
     <div id="code-worktree-strip" class="code-worktree-strip" hidden>
