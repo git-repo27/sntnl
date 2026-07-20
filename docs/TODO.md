@@ -121,9 +121,15 @@ Reviews: `docs/reviews/2026-07-13-deep-code-review.md` (Codex, 18 P1/14 P2)
 - [x] Arc close 2026-07-19: sntnl.service restarted onto the new build
       (deep-review 1-7 + t3 arc together); API smoke green; operator
       scp'd deploy/stt-4070 server.py onto the 4070.
-- [ ] OWNER: confirm 4070 STT service restarted post-scp (partials fix
-      live only then); interactive smoke after a model is plugged
-      (voice items + CODE cockpit flows).
+- [x] Post-arc fix @ b5ba563 (2026-07-19): diff-card grid squashed ~50+
+      cards into 6px "scanline noise" slivers (grid-auto-rows auto +
+      overflow-hidden 0-minimum; latent since sub-project G, exposed by
+      the vault root's mass deletions) → grid-auto-rows: max-content;
+      harness-verified. Skill picker trigger changed $ → / (operator).
+- [x] 4070 STT redeployed + service restarted 2026-07-19; server verified
+      up through the tunnel (auth-gated health reply).
+- [ ] OWNER: interactive smoke after a model is plugged (voice partials
+      check + CODE cockpit flows).
 - P2 notes from Chunk 1 sweep: only `shell` grants full tool access (a
   hand-edited DB scope "admin" row would be restricted — fail-closed, fine);
   mutating auth routes 500 (not friendly 503) while auth.json is damaged —
