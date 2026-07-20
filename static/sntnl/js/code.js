@@ -33,6 +33,7 @@ const refs = {
   settingsToggle: document.getElementById('code-settings-toggle'),
   settings: document.getElementById('code-settings'),
   fontSelect: document.getElementById('code-font-select'),
+  fontSize: document.getElementById('code-font-size'),
   scan: document.getElementById('code-scan'),
   thisRun: document.getElementById('code-this-run'),
   runs: document.getElementById('code-runs'),
@@ -330,6 +331,21 @@ function applyUiFont(stack, persist) {
   state.editor?.refresh();
 }
 
+const UI_FONT_SIZE_KEY = 'sntnl-code-read-px';
+const READ_SIZES = [14, 15, 16, 17, 18, 20, 22];
+
+function applyReadSize(px, persist) {
+  const value = READ_SIZES.includes(px) ? px : 17;
+  const panel = document.querySelector('.code-panel');
+  if (value === 17) panel?.style.removeProperty('--code-read-px');
+  else panel?.style.setProperty('--code-read-px', `${value}px`);
+  if (persist) {
+    if (value === 17) localStorage.removeItem(UI_FONT_SIZE_KEY);
+    else localStorage.setItem(UI_FONT_SIZE_KEY, String(value));
+  }
+  state.editor?.refresh();
+}
+
 function initUiFontSetting() {
   if (refs.fontSelect) {
     refs.fontSelect.replaceChildren();
@@ -345,6 +361,18 @@ function initUiFontSetting() {
   if (saved) {
     applyUiFont(saved, false);
     if (refs.fontSelect && UI_FONTS.some((f) => f.value === saved)) refs.fontSelect.value = saved;
+  }
+  if (refs.fontSize) {
+    refs.fontSize.replaceChildren();
+    for (const px of READ_SIZES) {
+      const option = document.createElement('option');
+      option.value = String(px);
+      option.textContent = `${px}px${px === 17 ? ' (DEFAULT)' : ''}`;
+      refs.fontSize.appendChild(option);
+    }
+    const savedPx = parseInt(localStorage.getItem(UI_FONT_SIZE_KEY) || '17', 10);
+    refs.fontSize.value = String(READ_SIZES.includes(savedPx) ? savedPx : 17);
+    applyReadSize(savedPx, false);
   }
 }
 
@@ -1673,7 +1701,16 @@ function diffCard(file) {
   chevron.className = 'code-diff-chevron';
   chevron.textContent = '▸';
   const title = document.createElement('span');
-  title.textContent = `${file.path} · ${file.status.toUpperCase()}`;
+  // Status letter rides the path's last segment in a no-break span so a
+  // wrapping title never strands "· M" alone on its own line.
+  const cut = file.path.lastIndexOf('/');
+  const prefix = cut >= 0 ? file.path.slice(0, cut + 1) : '';
+  const last = cut >= 0 ? file.path.slice(cut + 1) : file.path;
+  if (prefix) title.appendChild(document.createTextNode(prefix));
+  const tail = document.createElement('span');
+  tail.style.whiteSpace = 'nowrap';
+  tail.textContent = `${last} · ${file.status.toUpperCase()}`;
+  title.appendChild(tail);
   titleGroup.append(chevron, title);
   if (!state.thisRun && state.lastRun?.touched?.has(file.path)) {
     const badge = document.createElement('span');
@@ -1706,6 +1743,7 @@ function diffCard(file) {
   const toggle = () => {
     pre.hidden = !pre.hidden;
     card.classList.toggle('is-open', !pre.hidden);
+    if (!pre.hidden) fitRailToDiff(pre);
   };
   titleGroup.addEventListener('click', toggle);
   titleGroup.addEventListener('keydown', (event) => {
@@ -1713,6 +1751,25 @@ function diffCard(file) {
   });
   card.append(head, pre);
   return card;
+}
+
+// Grow the rail so an opened diff reads without horizontal scrolling —
+// bounded by what the viewport allows (tree + a usable editor stay intact);
+// beyond that the diff keeps its own scrollbar. Never shrinks a manual size.
+function fitRailToDiff(pre) {
+  const main = document.querySelector('.code-main');
+  if (!main) return;
+  const needed = pre.scrollWidth + 44; // card padding + borders + rail padding
+  const current = parseInt(getComputedStyle(main).getPropertyValue('--code-rail-w'), 10)
+    || PANE_LIMITS.rail.def;
+  if (needed <= current) return;
+  const treeW = parseInt(getComputedStyle(main).getPropertyValue('--code-tree-w'), 10)
+    || PANE_LIMITS.tree.def;
+  const maxAllowed = Math.max(PANE_LIMITS.rail.min, window.innerWidth - treeW - 460);
+  const target = Math.min(needed, maxAllowed);
+  if (target > current) {
+    main.style.setProperty('--code-rail-w', `${Math.round(target)}px`);
+  }
 }
 
 function expandCardFor(path) {
@@ -2221,6 +2278,7 @@ function initCodePanel() {
   refs.hostSelect?.addEventListener('change', () => setCodeHost(refs.hostSelect.value, true));
   refs.settingsToggle?.addEventListener('click', () => toggleSettings());
   refs.fontSelect?.addEventListener('change', () => applyUiFont(refs.fontSelect.value, true));
+  refs.fontSize?.addEventListener('change', () => applyReadSize(parseInt(refs.fontSize.value, 10), true));
   document.addEventListener('pointerdown', (event) => {
     if (
       refs.settings && !refs.settings.hidden

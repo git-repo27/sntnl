@@ -2292,6 +2292,13 @@ body.is-dock-resizing { user-select: none; cursor: ns-resize; }
 #code-status { margin-left: auto; }
 
 .code-settings-wrap { position: relative; }
+.code-settings-gear {
+  min-height: 38px;
+  padding: 3px 14px;
+  font-size: 22px;
+  line-height: 1;
+}
+.code-settings-row + .code-settings-row { margin-top: 8px; }
 .code-settings {
   position: absolute;
   z-index: 5;
@@ -2561,7 +2568,7 @@ body.is-code-resizing { user-select: none; cursor: col-resize; }
   color: var(--text);
   background: transparent;
   font-family: var(--font-mono);
-  font-size: 17px;
+  font-size: var(--code-read-px, 17px);
   line-height: 1.5;
 }
 .code-editor .CodeMirror-gutters {
@@ -2797,7 +2804,7 @@ body.is-code-resizing { user-select: none; cursor: col-resize; }
   max-height: 180px;
   margin-top: 10px;
   overflow: auto;
-  font-size: 15px;
+  font-size: calc(var(--code-read-px, 17px) - 2px);
   color: var(--text-lo);
 }
 .code-log-line { padding: 1px 0; overflow-wrap: anywhere; }
@@ -3084,7 +3091,7 @@ button.code-changed-row:hover { color: var(--accent); background: var(--panel-so
   margin: 0;
   padding: 8px 9px;
   overflow: auto;
-  font-size: 15px;
+  font-size: calc(var(--code-read-px, 17px) - 2px);
   line-height: 1.45;
   color: var(--text-lo);
 }
