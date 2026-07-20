@@ -3863,6 +3863,8 @@ async def stream_agent_loop(
             # standalone ui_control event above so live clients apply them once;
             # replay/history must not re-run side effects from a tool trace.
             tool_output_data = {"tool": block.tool_type, "command": cmd_display, "output": output_text, "exit_code": result.get("exit_code")}
+            if result.get("path"):
+                tool_output_data["path"] = str(result["path"])
             if is_doc_tool and "action" in result:
                 tool_output_data.update({
                     "doc_id": result.get("doc_id"),

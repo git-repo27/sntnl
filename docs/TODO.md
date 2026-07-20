@@ -1,10 +1,25 @@
 # S.N.T.N.L — TODO
 
-Last updated: 2026-07-13 night — remediation chunks 1-7 ALL COMPLETE on
-hud-shell @ 399f603 + QA-swept (P0/P1: none); ALL 19 P1s from both reviews
-fixed; gate 5103/4/0. REMAINING: chunk 8 (hash-pinned requirements, needs
-operator + network), then arc close = service restart + live smoke +
-operator 4070 STT redeploy.
+Last updated: 2026-07-19 — CODE-workspace t3 arc STARTED (plan:
+`docs/superpowers/plans/2026-07-19-code-workspace-t3-arc.md`). Chunk 1
+(turn checkpoints) COMPLETE @ 2b74300, gate 5161/4/0; + standalone PTY
+tail-drain fix @ d8af886. Chunks 2-6 pending (work log, run history,
+skills+modes, worktrees, diff comments).
+
+## CODE-workspace t3 arc (2026-07-19) — IN PROGRESS
+
+- [x] Chunk 1 — turn checkpoints: `services/workspace/checkpoints.py`
+      (refs/sntnl/ckpt/<run>/<seq> via temp index, capture/diff/restore/
+      list/delete), 4 admin-gated routes, HUD before/after capture +
+      THIS RUN diff toggle + RESTORE PRE-RUN. Codex sol xhigh,
+      conductor-reviewed, gate 5161/4/0 @ 2b74300. Polish notes for later
+      chunks: restore leaves pre-existing edits staged (read-tree to ref);
+      editor should reload open file after restore (picked up in chunk 2).
+- [ ] Chunk 2 — work log + files touched (structured tool entries, chips)
+- [ ] Chunk 3 — persistent run history (sntnl_agent_runs, RUNS rail)
+- [ ] Chunk 4 — skill picker ($-mention) + EDIT/PLAN run modes
+- [ ] Chunk 5 — worktree-per-run isolation
+- [ ] Chunk 6 — diff line comments → next instruction
 
 ## Deep-review remediation arc (2026-07-13) — IN PROGRESS
 

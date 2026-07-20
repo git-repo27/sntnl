@@ -25,6 +25,7 @@ const refs = {
   thisRun: document.getElementById('code-this-run'),
   restorePreRun: document.getElementById('code-restore-pre-run'),
   agentLog: document.getElementById('code-agent-log'),
+  touchedRow: document.getElementById('code-touched-row'),
   diffCards: document.getElementById('code-diff-cards'),
   applyBar: document.getElementById('code-apply-bar'),
   commitMsg: document.getElementById('code-commit-msg'),
@@ -41,7 +42,8 @@ const state = {
   running: false,
   diffPaths: [],
   lastRun: null,
-  thisRun: false
+  thisRun: false,
+  openTools: []
 };
 
 const MODE_BY_EXT = {
@@ -247,16 +249,180 @@ async function saveFile() {
 
 // ── agent runs ──
 
+function trimAgentLog() {
+  if (!refs.agentLog || state.openTools.length) return;
+  while (refs.agentLog.childElementCount > MAX_LOG_LINES) {
+    refs.agentLog.firstElementChild.remove();
+  }
+}
+
 function logLine(text, className = '') {
   if (!refs.agentLog) return;
   const line = document.createElement('div');
   line.className = `code-log-line ${className}`.trim();
   line.textContent = text;
   refs.agentLog.appendChild(line);
-  while (refs.agentLog.childElementCount > MAX_LOG_LINES) {
-    refs.agentLog.firstElementChild.remove();
-  }
+  trimAgentLog();
   refs.agentLog.scrollTop = refs.agentLog.scrollHeight;
+}
+
+function toolGlyph(tool) {
+  if (tool === 'bash' || tool === 'python') return '$';
+  if (tool === 'read_file') return 'R';
+  if (tool === 'write_file') return 'W';
+  return '⚙';
+}
+
+function appendWorkEntry(chunk) {
+  if (!refs.agentLog) return null;
+  const tool = String(chunk.tool || chunk.name || 'tool');
+  const command = String(chunk.command || '');
+  const fullCommand = String(chunk.full_command || command);
+  const preview = command.length > 120 ? `${command.slice(0, 117)}…` : command;
+  const entry = document.createElement('div');
+  entry.className = 'code-work-entry';
+  const summary = document.createElement('button');
+  summary.type = 'button';
+  summary.className = 'code-work-summary';
+  summary.disabled = true;
+  summary.setAttribute('aria-expanded', 'false');
+  const glyph = document.createElement('span');
+  glyph.className = 'code-work-glyph';
+  glyph.textContent = toolGlyph(tool);
+  const name = document.createElement('span');
+  name.className = 'code-work-tool';
+  name.textContent = tool;
+  const commandEl = document.createElement('span');
+  commandEl.className = 'code-work-command';
+  commandEl.textContent = preview;
+  commandEl.title = fullCommand;
+  const marker = document.createElement('span');
+  marker.className = 'code-work-marker';
+  marker.textContent = '…';
+  const path = document.createElement('span');
+  path.className = 'code-work-path';
+  path.hidden = true;
+  const progress = document.createElement('span');
+  progress.className = 'code-work-progress';
+  progress.hidden = true;
+  summary.append(glyph, name, commandEl, marker, path, progress);
+  const output = document.createElement('pre');
+  output.className = 'code-work-output';
+  output.hidden = true;
+  entry.append(summary, output);
+  refs.agentLog.appendChild(entry);
+  const work = { entry, summary, marker, path, progress, output };
+  state.openTools.push(work);
+  refs.agentLog.scrollTop = refs.agentLog.scrollHeight;
+  return work;
+}
+
+function updateWorkProgress(chunk) {
+  const work = state.openTools[state.openTools.length - 1];
+  if (!work) return;
+  const parts = [];
+  if (chunk.elapsed_s !== undefined && chunk.elapsed_s !== null) {
+    parts.push(`${chunk.elapsed_s}s`);
+  }
+  const tail = String(chunk.tail || '').replace(/\s+/g, ' ').trim();
+  if (tail) parts.push(tail);
+  work.progress.textContent = parts.join(' · ');
+  work.progress.hidden = !work.progress.textContent;
+  refs.agentLog.scrollTop = refs.agentLog.scrollHeight;
+}
+
+function normalizedTouchedPath(path, rootPath) {
+  const raw = String(path || '').trim();
+  const base = String(rootPath || '').replace(/\/+$/, '');
+  if (base && raw.startsWith(`${base}/`)) {
+    return { path: raw.slice(base.length + 1), clickable: true };
+  }
+  const relative = !raw.startsWith('/') && !raw.split('/').includes('..');
+  return { path: raw.replace(/^\.\//, ''), clickable: relative };
+}
+
+function treeRowForPath(path) {
+  return Array.from(refs.tree.querySelectorAll('.code-tree-row'))
+    .find((row) => row.dataset.path === path) || null;
+}
+
+function renderTouchedFiles() {
+  if (!refs.touchedRow) return;
+  refs.touchedRow.replaceChildren();
+  const touched = state.lastRun?.touched || new Set();
+  const clickable = state.lastRun?.clickableTouched || new Set();
+  for (const path of touched) {
+    const chip = document.createElement(clickable.has(path) ? 'button' : 'span');
+    chip.className = 'code-touched-chip';
+    chip.textContent = path.split('/').filter(Boolean).pop() || path;
+    chip.title = path;
+    if (clickable.has(path)) {
+      chip.type = 'button';
+      chip.addEventListener('click', () => openFile(path, treeRowForPath(path)));
+    }
+    refs.touchedRow.appendChild(chip);
+  }
+  refs.touchedRow.hidden = touched.size === 0;
+}
+
+function recordTouchedPath(path, rootPath, authoritative = false) {
+  if (!state.lastRun || !path) return '';
+  const normalized = normalizedTouchedPath(path, rootPath);
+  if (!normalized.path) return '';
+  state.lastRun.touched.add(normalized.path);
+  if (authoritative || normalized.clickable) {
+    state.lastRun.clickableTouched.add(normalized.path);
+  }
+  renderTouchedFiles();
+  return normalized.path;
+}
+
+function settleWorkEntry(chunk, rootPath) {
+  let work = state.openTools.shift();
+  if (!work) {
+    appendWorkEntry(chunk);
+    work = state.openTools.shift();
+  }
+  if (!work) return;
+  const exitCode = chunk.exit_code;
+  const succeeded = exitCode !== undefined && exitCode !== null && Number(exitCode) === 0;
+  const failed = exitCode !== undefined && exitCode !== null && Number(exitCode) !== 0;
+  work.entry.classList.add('is-settled');
+  work.entry.classList.toggle('is-error', failed);
+  work.marker.textContent = succeeded ? '✓' : (failed ? '✕' : '·');
+  if (chunk.path) {
+    const normalized = normalizedTouchedPath(chunk.path, rootPath);
+    work.path.textContent = normalized.path;
+    work.path.title = String(chunk.path);
+    work.path.hidden = false;
+    if (chunk.tool === 'write_file') recordTouchedPath(chunk.path, rootPath);
+  }
+  work.output.textContent = String(chunk.output || '');
+  work.summary.disabled = false;
+  work.summary.addEventListener('click', () => {
+    work.output.hidden = !work.output.hidden;
+    work.summary.setAttribute('aria-expanded', work.output.hidden ? 'false' : 'true');
+  });
+  trimAgentLog();
+  refs.agentLog.scrollTop = refs.agentLog.scrollHeight;
+}
+
+async function collectCheckpointTouched(run, rootId, rootPath) {
+  if (!run.beforeRef || !run.afterRef) return;
+  const query = new URLSearchParams({
+    from_ref: run.beforeRef,
+    to_ref: run.afterRef
+  });
+  try {
+    const payload = await fetchJson(
+      `/api/sntnl/workspace/${encodeURIComponent(rootId)}/checkpoint-diff?${query}`
+    );
+    for (const file of payload.files || []) {
+      recordTouchedPath(file.path, rootPath, true);
+    }
+  } catch (error) {
+    logLine(`checkpoint diff failed: ${error.message}`, 'is-error');
+  }
 }
 
 function updateCheckpointControls() {
@@ -301,14 +467,22 @@ async function runAgent() {
   refs.run.disabled = true;
   refs.rootSelect.disabled = true;
   refs.agentLog.replaceChildren();
-  state.lastRun = null;
+  state.openTools = [];
+  state.lastRun = {
+    runId,
+    beforeRef: '',
+    afterRef: '',
+    touched: new Set(),
+    clickableTouched: new Set()
+  };
+  renderTouchedFiles();
   state.thisRun = false;
   updateCheckpointControls();
   setStatus('AGENT RUNNING');
   logLine(`▸ ${instruction}`, 'is-instruction');
   const beforeRef = await createCheckpoint(runRootId, runId, 0);
   if (beforeRef) {
-    state.lastRun = { runId, beforeRef, afterRef: '' };
+    state.lastRun.beforeRef = beforeRef;
     updateCheckpointControls();
   }
 
@@ -371,7 +545,11 @@ async function runAgent() {
             if (part.trim()) logLine(part.trim());
           }
         } else if (chunk.type === 'tool_start') {
-          logLine(`⚙ ${chunk.tool || chunk.name || 'tool'}`, 'is-tool');
+          appendWorkEntry(chunk);
+        } else if (chunk.type === 'tool_progress') {
+          updateWorkProgress(chunk);
+        } else if (chunk.type === 'tool_output') {
+          settleWorkEntry(chunk, root.path);
         } else if (chunk.type === 'workspace_rejected') {
           logLine('✕ workspace rejected by server', 'is-error');
         } else if (chunk.type === 'error') {
@@ -387,9 +565,8 @@ async function runAgent() {
     setStatus('AGENT FAILED', true);
   } finally {
     const afterRef = await createCheckpoint(runRootId, runId, 1);
-    if (beforeRef) {
-      state.lastRun = { runId, beforeRef, afterRef };
-    }
+    state.lastRun.afterRef = afterRef;
+    await collectCheckpointTouched(state.lastRun, runRootId, root.path);
     state.running = false;
     refs.run.disabled = false;
     refs.rootSelect.disabled = false;
@@ -409,8 +586,17 @@ function diffCard(file) {
   const card = document.createElement('article');
   card.className = 'code-diff-card';
   const head = document.createElement('header');
+  const titleGroup = document.createElement('span');
+  titleGroup.className = 'code-diff-title';
   const title = document.createElement('span');
   title.textContent = `${file.path} · ${file.status.toUpperCase()}`;
+  titleGroup.appendChild(title);
+  if (!state.thisRun && state.lastRun?.touched?.has(file.path)) {
+    const badge = document.createElement('span');
+    badge.className = 'code-last-run-badge';
+    badge.textContent = 'LAST RUN';
+    titleGroup.appendChild(badge);
+  }
   const actions = document.createElement('span');
   actions.className = 'code-diff-actions';
   const apply = document.createElement('button');
@@ -424,7 +610,7 @@ function diffCard(file) {
   reject.textContent = 'REJECT';
   reject.addEventListener('click', () => rejectPaths([file.path]));
   actions.append(apply, reject);
-  head.append(title, actions);
+  head.append(titleGroup, actions);
   const pre = document.createElement('pre');
   pre.className = 'code-diff-body';
   renderDiffInto(pre, file.diff || '(no diff)');
@@ -491,6 +677,9 @@ async function restorePreRun() {
     updateCheckpointControls();
     await renderTree();
     await scanChanges({ quiet: false });
+    if (state.openPath) {
+      await openFile(state.openPath, treeRowForPath(state.openPath));
+    }
     setStatus('PRE-RUN CHECKPOINT RESTORED');
   } catch (error) {
     setStatus(`RESTORE: ${error.message}`, true);
@@ -543,7 +732,9 @@ function initCodePanel() {
     state.rootId = refs.rootSelect.value;
     state.openPath = '';
     state.lastRun = null;
+    state.openTools = [];
     state.thisRun = false;
+    renderTouchedFiles();
     updateCheckpointControls();
     refs.fileLabel.textContent = 'NO FILE OPEN';
     state.editor?.setValue('');
