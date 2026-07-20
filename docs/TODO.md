@@ -111,13 +111,19 @@ Reviews: `docs/reviews/2026-07-13-deep-code-review.md` (Codex, 18 P1/14 P2)
       none. Verified cross-chunk: scope gates survived route rewrites,
       restricted_token threading, persistence-error events, migration
       ordering, no secrets/debug/out-of-scope files.
-- [ ] Chunk 8 — hash-pinned requirements (local, OWNER-assisted, needs
-      network): pip-compile --generate-hashes in venv, --require-hashes
-      path in docs/setup.md, fresh-venv verify.
-- [ ] OWNER (arc close): restart sntnl.service onto 399f603 + live smoke
-      (phone-token agent block, incognito, Stop-kills-tool, HUD voice
-      providers); redeploy deploy/stt-4070/server.py on the 4070 for the
-      streaming-partials fix.
+- [x] Chunk 8 — hash-pinned requirements DONE 2026-07-19 @ e767ec2:
+      requirements-hashed.txt (101 pkgs, pinned to the gate-verified venv
+      via pip-freeze constraints, 2070 sha256 hashes), fresh-venv
+      --require-hashes install verified clean, regeneration recipe in
+      docs/setup.md. Lesson: NEVER pip-compile the unpinned
+      requirements.txt unconstrained (resolves untested versions,
+      runs unbounded — looked like a hang).
+- [x] Arc close 2026-07-19: sntnl.service restarted onto the new build
+      (deep-review 1-7 + t3 arc together); API smoke green; operator
+      scp'd deploy/stt-4070 server.py onto the 4070.
+- [ ] OWNER: confirm 4070 STT service restarted post-scp (partials fix
+      live only then); interactive smoke after a model is plugged
+      (voice items + CODE cockpit flows).
 - P2 notes from Chunk 1 sweep: only `shell` grants full tool access (a
   hand-edited DB scope "admin" row would be restricted — fail-closed, fine);
   mutating auth routes 500 (not friendly 503) while auth.json is damaged —

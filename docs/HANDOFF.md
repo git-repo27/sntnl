@@ -25,11 +25,16 @@ Last updated: 2026-07-19 (CODE-workspace t3 arc COMPLETE + QA-swept)
 - Operator directives recorded this arc: frontend tasks belong to Claude
   (Codex UI structure gets a mandatory refine-and-elevate pass); luna is
   Sonnet-tier — sol always preferred; Codex spend free-gated.
-- **Single next step:** service restart + live smoke (service still runs
-  the pre-arc build; restart brings deep-review remediation + this arc
-  live together — follow the deep-review arc-close protocol below, then
-  smoke the CODE cockpit: run agent, THIS RUN diff, RUNS rail, PLAN run,
-  isolated run + transfer, a diff comment → SEND TO AGENT).
+- **Arc-close status 2026-07-19 (later same day):** service RESTARTED onto
+  the new build; API smoke green (auth gates on all new routes, sw.js 200,
+  clean journal, sntnl_agent_runs created). Deep-review chunk 8 DONE @
+  e767ec2 (requirements-hashed.txt, fresh-venv --require-hashes verified;
+  regeneration recipe in docs/setup.md — always constrain to pip freeze).
+  Operator scp'd the new deploy/stt-4070 server.py onto the 4070.
+- **Remaining (operator, interactive):** plug a model (ollama or UPLINKS)
+  then smoke the CODE cockpit flows (run agent, THIS RUN, RUNS, PLAN,
+  isolated+transfer, diff comment → SEND TO AGENT) + voice items; confirm
+  the 4070 STT service was restarted after the scp (fix live only then).
 
 ## Deep-review remediation arc (chunk 8 + close remain)
 
