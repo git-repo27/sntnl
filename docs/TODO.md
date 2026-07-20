@@ -18,6 +18,13 @@ Last updated: 2026-07-20 — CONDUCTOR P1-P3 COMPLETE + view-iteration round
       completion+run time, click expands tokens/files/tools/gate/commit;
       effort tag next to model; finish route stamps session token totals
       into run meta). Observational — no verdict controls on cards.
+- [x] Test-flight feedback batch @ 74fa6e3 (gate 5228/4/0): chat runs
+      reuse the chat's session (conversation persistence; chat meta
+      merge route), debounced live rescan on writes, honest "N · showing
+      100" counts, trailing-slash dir row fix, instruction text at body
+      scale, TOUCHED as collapsible stacked column. NOTE: the 207-change
+      scare was real-tree noise — the workspace root is the whole vault;
+      consider a narrower root for day-to-day runs.
 - [ ] NEXT CHUNK — Codex bridge: register external runs (prompt.md + run
       log links), deterministic codex-log parse, LOCAL incremental
       cursor-checkpointed parser (notes below). Then CHANGES-tab
