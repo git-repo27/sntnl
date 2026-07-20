@@ -2984,6 +2984,101 @@ button.code-touched-chip:hover {
 .code-runs-message { padding: 8px; color: var(--text-dim); }
 .code-runs-message.is-error { color: var(--danger); }
 
+/* ── CONDUCTOR (design 6): trust header + needs-you + chapters ── */
+.code-cd-mode {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 5px 9px;
+  margin-bottom: 6px;
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--good);
+  border-radius: 3px;
+  background: var(--panel-soft);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  color: var(--text-lo);
+}
+.code-cd-mode b { color: var(--good); font-weight: 600; }
+.code-cd-pulse {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-dim);
+  flex: 0 0 auto;
+}
+.code-cd-pulse.is-live {
+  background: var(--good);
+  box-shadow: 0 0 8px var(--good);
+  animation: code-live-pulse 2s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) { .code-cd-pulse.is-live { animation: none; } }
+.code-cd-pause { margin-left: auto; color: var(--text-dim); letter-spacing: 0.06em; cursor: default; }
+
+.code-cd-nums { display: flex; gap: 14px; margin: 4px 2px 2px; }
+.code-cd-cell { flex: 1; }
+.code-cd-v { color: var(--text-hi); font-size: 16px; }
+.code-cd-v.diff-add { color: var(--good); }
+.code-cd-v.diff-del { color: var(--danger); }
+.code-cd-l { color: var(--text-dim); font-size: 10px; letter-spacing: 0.14em; }
+.code-cd-spark { display: flex; align-items: flex-end; gap: 2px; height: 22px; margin: 6px 2px 10px; }
+.code-cd-spark div { width: 8px; background: var(--accent-line); }
+.code-cd-spark div.is-hot { background: var(--accent); }
+
+.code-cd-attn {
+  border: 1px solid rgba(230, 207, 101, 0.4);
+  border-left: 2px solid var(--warn);
+  border-radius: 3px;
+  background: rgba(230, 207, 101, 0.05);
+  padding: 4px 8px;
+  margin-bottom: 10px;
+}
+.code-cd-attn-t { color: var(--warn); font-size: 11px; letter-spacing: 0.12em; margin-bottom: 2px; }
+.code-cd-glyph { flex: 0 0 auto; width: 14px; text-align: center; }
+.code-cd-glyph.is-bad { color: var(--danger); }
+
+.code-cd-chapter {
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  margin-bottom: 8px;
+  background: var(--shade-soft);
+  overflow: hidden;
+}
+.code-cd-chapter.is-live { border-color: var(--accent-line); }
+.code-cd-chead {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  width: 100%;
+  padding: 5px 9px;
+  border: 0;
+  color: var(--text-hi);
+  background: transparent;
+  font: inherit;
+  font-size: calc(var(--code-read-px, 17px) - 3px);
+  text-align: left;
+  cursor: pointer;
+}
+.code-cd-chead:hover { background: var(--panel-soft); }
+.code-cd-summary { padding: 0 9px 6px; color: var(--text-lo); font-size: 12px; }
+.code-cd-cbody {
+  position: relative;
+  border-top: 1px solid var(--hairline-strong);
+  padding: 6px 9px 8px 26px;
+}
+.code-cd-cbody::before {
+  content: "";
+  position: absolute;
+  left: 13px;
+  top: 10px;
+  bottom: 10px;
+  width: 1px;
+  background: var(--accent-line);
+}
+.code-cd-cbody .code-tl-turn { margin-bottom: 8px; }
+.code-tl-when.is-fresh { color: var(--accent); }
+.code-tl-hash { flex: 0 0 auto; color: var(--text-dim); font-size: 11px; }
+
 /* ── timeline rail (RUNS view) ── */
 .code-tl-proj {
   display: flex;

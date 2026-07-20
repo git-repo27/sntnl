@@ -1,0 +1,77 @@
+# CONDUCTOR Sidebar — 2026-07-20
+
+## Goal
+
+The CODE panel's right rail becomes one zoomable instrument for long-running
+autonomous work: trust header ("is it healthy") → NEEDS YOU strip ("am I
+needed") → chapters = arcs/chats ("what's the story") → chunks = runs
+("where in the plan") → files ("what exactly changed", full diff in the
+center pane). Same surface in autopilot (observe-only, auto-commit telemetry)
+and review mode (APPLY/REJECT grows on file rows). Operator-chosen design 6
+of the 2026-07-20 iteration series; mockup + rationale:
+`screenshot-refs/changes-conductor.html` (+ the 5-iteration sheets beside it).
+
+## Grounded facts (verified, hud-shell @ 7e536ca+)
+
+- Chats hierarchy exists: `sntnl_workspace_chats` (folder/chat/sub-chat,
+  depth-capped), runs attach via `meta.chat_id`; CRUD routes admin-gated.
+- Run history: `sntnl_agent_runs` rows carry meta.diffstat {add,del,files[]},
+  meta.tools {reads,writes,commands,counts}, meta.{run_mode,isolated,model,
+  skills,comments}; persisted at finish via POST /runs/{id}/meta (32KB cap).
+- Timeline Rail (RUNS view) renders runs w/ strobe nodes, C3-style sections,
+  center-pane file review (`openDiffReviewView`), folder flash. CHANGES view
+  = flat working-tree list; THIS RUN = checkpoint pair diff.
+- Commit hashes: git_apply returns {rev} — NOT yet stored per-run.
+- Gates run OUTSIDE the app (operator/conductor pytest) — no in-app signal.
+- runMessage/countsSpan/diffLineCounts/relTime/rootApi helpers in code.js.
+
+## Phases
+
+### P1: CONDUCTOR frame over existing data (frontend-led)
+- Replace the RUNS view rendering with CONDUCTOR:
+  - Trust header: pulse (any running run), arc label (active chat title or
+    "no arc"), commits (runs with meta.commit_rev — see below — else runs
+    count), aggregate ± from diffstats, per-turn ± sparkline (last 12 runs).
+    PAUSE button placeholder (disabled until P3 autopilot flag).
+  - NEEDS YOU strip (derived, no new store): failed runs (status error) in
+    the visible page + pending working-tree changes count ("N changes
+    awaiting review" → click = CHANGES view). Hidden when empty.
+  - Chapters from chats: top-level = chats (+folders as prefix), sub-chats
+    nested as chunk groups; runs grouped under their chat via meta.chat_id;
+    unfiled runs → "unfiled work" chapter. Live chapter = chat of the most
+    recent running/latest run, expanded by default, template summary
+    ("N runs · M files · gates?" — no LLM).
+  - Chunks = runs (Mission-Log row: glyph/strobe, title, time, hash when
+    known, ±); expand → C3 file rows (existing behavior: click = center
+    review; FOLDERS/TOOLS/LOG sections carried over).
+- Capture commit attribution: APPLY/APPLY ALL/transfer store returned rev
+  into the run's meta (merge route) as meta.commit_rev when a lastRun exists.
+- Gate: full pytest + node checks + harness verification with seeded chats+runs.
+
+### P2: review-mode duality (fold CHANGES in)
+- File rows in the live chapter grow review-state dots + APPLY/REJECT
+  (hover/engage, QUEUE TREE semantics: progress per chunk, queue bar in
+  header when reviewing); center header gains ‹ › / n of N / APPLY / REJECT.
+- CHANGES segment becomes a filter of CONDUCTOR (pending only) or is
+  retired; THIS RUN likewise (decide during build; keep endpoints).
+
+### P3: autopilot plumbing
+- Autopilot flag per chat (chats table column or meta) + PAUSE wiring;
+  granting = one toggle recorded with timestamp.
+- Needs-you queue table (failed gates, decisions, blocked runs) + API;
+  amber strip reads it; decisions postable from agent runs.
+- Gate events: in-app runs post gate results if/when a gate command runs
+  through the panel; external (conductor terminal) gates via a tiny CLI
+  hook (`sntnl gate-report`) — deferred until wanted.
+- Auto-summaries: template first; optional LLM polish via converse endpoint.
+
+## Decisions (locked)
+1. CONDUCTOR replaces the RUNS view in P1; CHANGES/THIS RUN untouched until P2.
+2. Summaries are template-composed (no model dependency).
+3. Commit attribution best-effort from apply flows only; manual git commits
+   outside the panel stay unattributed (honest "unfiled/manual").
+4. Gate telemetry is opt-in future work (P3) — never faked from test counts.
+
+## Deferred
+- LLM-written chapter summaries; drag-reorder of queued arcs; cross-root
+  (multi-project) conductor overview; mobile/TUI surfaces.

@@ -1771,6 +1771,7 @@ function runRow(run) {
   const meta = run.meta && typeof run.meta === 'object' ? run.meta : {};
   const turn = document.createElement('article');
   turn.className = `code-tl-turn is-${run.status}`;
+  turn.dataset.runId = run.id;
 
   const summary = document.createElement('button');
   summary.type = 'button';
@@ -1798,6 +1799,12 @@ function runRow(run) {
     badge.className = 'code-tl-badge';
     badge.textContent = 'ISO';
     summary.appendChild(badge);
+  }
+  if (meta.commit_rev) {
+    const hash = document.createElement('span');
+    hash.className = 'code-tl-hash';
+    hash.textContent = `◆ ${String(meta.commit_rev).slice(0, 7)}`;
+    summary.appendChild(hash);
   }
   const stat = meta.diffstat;
   summary.appendChild(countsSpan(stat?.add || 0, stat?.del || 0));
@@ -1905,6 +1912,142 @@ function runRow(run) {
   return turn;
 }
 
+// ── CONDUCTOR (design 6, plan 2026-07-20-conductor-sidebar.md P1) ──
+
+function conductorHeader(runs) {
+  const head = document.createElement('div');
+  head.className = 'code-cd-mode';
+  const pulse = document.createElement('span');
+  const anyRunning = runs.some((r) => r.status === 'running');
+  pulse.className = `code-cd-pulse${anyRunning ? ' is-live' : ''}`;
+  const label = document.createElement('b');
+  label.textContent = anyRunning ? 'RUNNING' : 'IDLE';
+  const info = document.createElement('span');
+  const commits = runs.filter((r) => r.meta?.commit_rev).length;
+  info.textContent = `${runs.length} runs · ${commits} commits`;
+  const pause = document.createElement('span');
+  pause.className = 'code-cd-pause';
+  pause.textContent = '⏸ AUTOPILOT';
+  pause.title = 'Autopilot mode arrives in a later phase';
+  head.append(pulse, label, info, pause);
+  return head;
+}
+
+function conductorStats(runs) {
+  const withStats = runs.filter((r) => r.meta?.diffstat);
+  const add = withStats.reduce((n, r) => n + (r.meta.diffstat.add || 0), 0);
+  const del = withStats.reduce((n, r) => n + (r.meta.diffstat.del || 0), 0);
+  const files = new Set(withStats.flatMap((r) => r.meta.diffstat.files.map((f) => f.path)));
+  const wrap = document.createElement('div');
+  const nums = document.createElement('div');
+  nums.className = 'code-cd-nums';
+  const cell = (v, l, cls) => {
+    const c = document.createElement('div');
+    c.className = 'code-cd-cell';
+    const val = document.createElement('div');
+    val.className = `code-cd-v${cls ? ` ${cls}` : ''}`;
+    val.textContent = v;
+    const lab = document.createElement('div');
+    lab.className = 'code-cd-l';
+    lab.textContent = l;
+    c.append(val, lab);
+    return c;
+  };
+  nums.append(
+    cell(String(runs.length), 'RUNS'),
+    cell(String(files.size), 'FILES'),
+    cell(`+${add}`, 'IN', 'diff-add'),
+    cell(`-${del}`, 'OUT', 'diff-del')
+  );
+  const spark = document.createElement('div');
+  spark.className = 'code-cd-spark';
+  const recent = runs.slice(0, 12).reverse();
+  const max = Math.max(1, ...recent.map((r) => (r.meta?.diffstat?.add || 0) + (r.meta?.diffstat?.del || 0)));
+  for (const r of recent) {
+    const total = (r.meta?.diffstat?.add || 0) + (r.meta?.diffstat?.del || 0);
+    const bar = document.createElement('div');
+    bar.style.height = `${Math.max(8, Math.round((total / max) * 100))}%`;
+    if (r.status === 'running') bar.classList.add('is-hot');
+    bar.title = `${runPreview(r.instruction)} · +${r.meta?.diffstat?.add || 0}/-${r.meta?.diffstat?.del || 0}`;
+    spark.appendChild(bar);
+  }
+  wrap.append(nums, spark);
+  return wrap;
+}
+
+function conductorNeedsYou(runs) {
+  const items = [];
+  for (const r of runs.filter((x) => x.status === 'error').slice(0, 3)) {
+    items.push({ glyph: '✕', cls: 'is-bad', text: `run failed: ${runPreview(r.instruction)}`, run: r });
+  }
+  if (state.diffPaths.length && !state.runsOpen) { /* unreachable guard */ }
+  if (!items.length) return null;
+  const box = document.createElement('div');
+  box.className = 'code-cd-attn';
+  const t = document.createElement('div');
+  t.className = 'code-cd-attn-t';
+  t.textContent = `⚠ NEEDS YOU (${items.length})`;
+  box.appendChild(t);
+  for (const item of items) {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'code-tl-row';
+    const g = document.createElement('span');
+    g.className = `code-cd-glyph ${item.cls}`;
+    g.textContent = item.glyph;
+    const name = document.createElement('span');
+    name.className = 'code-tl-rowname';
+    name.textContent = item.text;
+    row.append(g, name);
+    row.addEventListener('click', () => {
+      state.pendingExpandRun = item.run.id;
+      loadRuns();
+    });
+    box.appendChild(row);
+  }
+  return box;
+}
+
+function conductorChapter(title, chapterRuns, opts = {}) {
+  const box = document.createElement('div');
+  box.className = `code-cd-chapter${opts.live ? ' is-live' : ''}`;
+  const head = document.createElement('button');
+  head.type = 'button';
+  head.className = 'code-cd-chead';
+  const chev = document.createElement('span');
+  chev.className = 'code-project-caret';
+  chev.textContent = opts.live ? '▾' : '▸';
+  const name = document.createElement('span');
+  name.className = 'code-tl-rowname';
+  name.textContent = title;
+  const when = document.createElement('span');
+  when.className = 'code-tl-when';
+  when.textContent = opts.live ? 'live' : (chapterRuns[0] ? relTime(chapterRuns[0].started_at) : '—');
+  if (opts.live) when.classList.add('is-fresh');
+  const withStats = chapterRuns.filter((r) => r.meta?.diffstat);
+  head.append(chev, name, when, countsSpan(
+    withStats.reduce((n, r) => n + (r.meta.diffstat.add || 0), 0),
+    withStats.reduce((n, r) => n + (r.meta.diffstat.del || 0), 0)
+  ));
+  const summary = document.createElement('div');
+  summary.className = 'code-cd-summary';
+  const files = new Set(withStats.flatMap((r) => r.meta.diffstat.files.map((f) => f.path)));
+  const failed = chapterRuns.filter((r) => r.status === 'error').length;
+  summary.textContent = `${chapterRuns.length} run${chapterRuns.length === 1 ? '' : 's'} · ${files.size} files`
+    + (failed ? ` · ${failed} failed` : '')
+    + (chapterRuns.some((r) => r.status === 'running') ? ' · one in flight' : '');
+  const body = document.createElement('div');
+  body.className = 'code-cd-cbody';
+  body.hidden = !opts.live;
+  for (const run of chapterRuns) body.appendChild(runRow(run));
+  head.addEventListener('click', () => {
+    body.hidden = !body.hidden;
+    chev.textContent = body.hidden ? '▸' : '▾';
+  });
+  box.append(head, summary, body);
+  return box;
+}
+
 async function loadRuns() {
   if (!state.rootId || !state.runsOpen) return;
   const rootId = state.rootId;
@@ -1913,39 +2056,73 @@ async function loadRuns() {
   state.diffPaths = [];
   refs.diffCards.replaceChildren(runMessage('LOADING RUNS…'));
   try {
-    const payload = await fetchJson(
-      `/api/sntnl/workspace/${encodeURIComponent(rootId)}/runs?limit=20&offset=0`
-    );
+    const [payload, chats] = await Promise.all([
+      fetchJson(`/api/sntnl/workspace/${encodeURIComponent(rootId)}/runs?limit=20&offset=0`),
+      projectChatsFor(rootId).catch(() => [])
+    ]);
     if (!state.runsOpen || state.rootId !== rootId) return;
     refs.diffCards.replaceChildren();
     const runs = Array.isArray(payload.runs) ? payload.runs : [];
-    // Project-as-a-whole strip: run count + aggregate ± across listed runs.
-    const strip = document.createElement('div');
-    strip.className = 'code-tl-proj';
-    const rootName = document.createElement('b');
-    rootName.textContent = (currentRoot()?.label || rootId).toUpperCase();
-    const tally = document.createElement('span');
-    const withStats = runs.filter((r) => r.meta?.diffstat);
-    const files = new Set(withStats.flatMap((r) => r.meta.diffstat.files.map((f) => f.path)));
-    tally.textContent = `${payload.total ?? runs.length} runs · ${files.size} files`;
-    strip.append(rootName, tally, countsSpan(
-      withStats.reduce((n, r) => n + (r.meta.diffstat.add || 0), 0),
-      withStats.reduce((n, r) => n + (r.meta.diffstat.del || 0), 0)
-    ));
-    refs.diffCards.appendChild(strip);
-    const lane = document.createElement('div');
-    lane.className = 'code-tl-lane';
-    refs.diffCards.appendChild(lane);
+
+    refs.diffCards.appendChild(conductorHeader(runs));
+    refs.diffCards.appendChild(conductorStats(runs));
+    const attn = conductorNeedsYou(runs);
+    if (attn) refs.diffCards.appendChild(attn);
+
+    // Chapters: top-level chats (folder-prefixed), sub-chat runs roll up to
+    // their parent chapter; chat-less runs form "unfiled work".
+    const byId = new Map(chats.map((c) => [c.id, c]));
+    const topOf = (chatId) => {
+      let node = byId.get(chatId);
+      while (node && node.parent_id && byId.get(node.parent_id)?.kind === 'chat') {
+        node = byId.get(node.parent_id);
+      }
+      return node || null;
+    };
+    const chapters = new Map();
+    const unfiled = [];
     for (const run of runs) {
-      const row = runRow(run);
-      lane.appendChild(row);
-      if (state.pendingExpandRun && run.id === state.pendingExpandRun) {
-        row.querySelector('.code-run-summary')?.click();
-        row.scrollIntoView({ block: 'nearest' });
+      const top = run.meta?.chat_id ? topOf(run.meta.chat_id) : null;
+      if (!top) { unfiled.push(run); continue; }
+      if (!chapters.has(top.id)) chapters.set(top.id, { chat: top, runs: [] });
+      chapters.get(top.id).runs.push(run);
+    }
+    const liveSource = runs.find((r) => r.status === 'running' && r.meta?.chat_id)
+      || runs.find((r) => r.meta?.chat_id);
+    const liveTop = liveSource ? topOf(liveSource.meta.chat_id) : null;
+    const titled = (chat) => {
+      const parent = chat.parent_id ? byId.get(chat.parent_id) : null;
+      return parent && parent.kind === 'folder' ? `${parent.title} / ${chat.title}` : chat.title;
+    };
+    for (const { chat, runs: chapterRuns } of chapters.values()) {
+      refs.diffCards.appendChild(
+        conductorChapter(titled(chat), chapterRuns, { live: liveTop?.id === chat.id })
+      );
+    }
+    if (unfiled.length) {
+      refs.diffCards.appendChild(
+        conductorChapter('unfiled work', unfiled, { live: !liveTop && chapters.size === 0 })
+      );
+    }
+    if (!runs.length) refs.diffCards.appendChild(runMessage('NO SAVED RUNS'));
+
+    if (state.pendingExpandRun) {
+      const target = state.pendingExpandRun;
+      state.pendingExpandRun = null;
+      // expand the chapter containing the target run, then the run itself
+      for (const chapter of refs.diffCards.querySelectorAll('.code-cd-chapter')) {
+        const body = chapter.querySelector('.code-cd-cbody');
+        const match = Array.from(body.querySelectorAll('.code-tl-turn')).find(
+          (t) => t.dataset.runId === target
+        );
+        if (match) {
+          if (body.hidden) chapter.querySelector('.code-cd-chead')?.click();
+          match.querySelector('.code-run-summary')?.click();
+          match.scrollIntoView({ block: 'nearest' });
+          break;
+        }
       }
     }
-    state.pendingExpandRun = null;
-    if (!runs.length) refs.diffCards.appendChild(runMessage('NO SAVED RUNS'));
   } catch (error) {
     if (!state.runsOpen || state.rootId !== rootId) return;
     refs.diffCards.replaceChildren(runMessage(`RUNS: ${error.message}`, true));
@@ -2440,6 +2617,7 @@ async function transferWorktreePaths(paths) {
     state.diffPaths = state.diffPaths.filter((path) => !applied.includes(path));
     refs.applyBar.hidden = state.diffPaths.length === 0;
     refs.commitMsg.value = '';
+    recordCommitRev(result.rev);
     flashStatus(`TRANSFERRED ${result.rev || ''}`.trim());
     if (state.openPath && applied.includes(state.openPath)) {
       await openFile(state.openPath, treeRowForPath(state.openPath));
@@ -2494,6 +2672,18 @@ async function restorePreRun() {
   }
 }
 
+// Best-effort commit attribution: an apply that follows a run records the
+// rev on that run's history row (CONDUCTOR shows ◆ hash per chunk).
+function recordCommitRev(rev) {
+  const runId = state.lastRun?.runId;
+  if (!rev || !runId) return;
+  fetchJson(`/api/sntnl/workspace/runs/${encodeURIComponent(runId)}/meta`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ merge: { commit_rev: rev } })
+  }).catch(() => { /* attribution is best-effort */ });
+}
+
 async function applyPaths(paths) {
   try {
     const result = await fetchJson(api('/apply'), {
@@ -2502,6 +2692,7 @@ async function applyPaths(paths) {
       body: JSON.stringify({ paths, message: refs.commitMsg.value })
     });
     setStatus(`COMMITTED ${result.rev || ''}`.trim());
+    recordCommitRev(result.rev);
     refs.commitMsg.value = '';
     await scanChanges({ quiet: true });
   } catch (error) {
