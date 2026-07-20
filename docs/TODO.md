@@ -128,8 +128,16 @@ Reviews: `docs/reviews/2026-07-13-deep-code-review.md` (Codex, 18 P1/14 P2)
       harness-verified. Skill picker trigger changed $ → / (operator).
 - [x] 4070 STT redeployed + service restarted 2026-07-19; server verified
       up through the tunnel (auth-gated health reply).
+- [x] Cockpit UX batch @ 4aa4714 (2026-07-19, Claude-built per frontend
+      rule): resizable sidebars (drag, persist, dbl-click reset),
+      FILES|PROJECTS tabs (projects → runs w/ status+time, click-through),
+      post-run CHANGED FILES +A/-D folder tree in run console,
+      collapsed-by-default diff cards w/ chevron + stacked APPLY/REJECT,
+      Cursor-style git tint in explorer (M/U + dirty dirs). All
+      harness-verified except the post-run tree block (fires only on a
+      live agent run — verify when a model is plugged).
 - [ ] OWNER: interactive smoke after a model is plugged (voice partials
-      check + CODE cockpit flows).
+      check + CODE cockpit flows incl. the post-run CHANGED FILES tree).
 - P2 notes from Chunk 1 sweep: only `shell` grants full tool access (a
   hand-edited DB scope "admin" row would be restricted — fail-closed, fine);
   mutating auth routes 500 (not friendly 503) while auth.json is damaged —
