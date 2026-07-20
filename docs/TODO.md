@@ -1,11 +1,37 @@
 # S.N.T.N.L — TODO
 
-Last updated: 2026-07-19 — CODE-workspace t3 arc: chunks 1-4 + 5a COMPLETE
-(plan: `docs/superpowers/plans/2026-07-19-code-workspace-t3-arc.md`);
-hud-shell @ d4c1846, gate 5198/4/0. Chunk 5b (isolated-runs frontend) IN
-FLIGHT on Codex; chunk 6 (diff comments) then arc-close QA sweep remain.
+Last updated: 2026-07-20 — CONDUCTOR sidebar P2 COMPLETE (plan:
+`docs/superpowers/plans/2026-07-20-conductor-sidebar.md`); hud-shell ==
+main @ c32ae40, gate 5215/4/0. P3 (autopilot plumbing) awaits operator go.
 
-## CODE-workspace t3 arc (2026-07-19) — IN PROGRESS
+## CONDUCTOR sidebar (2026-07-20) — P1 + P2 COMPLETE
+
+- [x] P1 — CONDUCTOR frame @ dd51c49 (gate 5206/4/0): trust header w/
+      pulse + sparkline, NEEDS YOU strip, chapters = chats → chunks = runs
+      → C3 files, commit attribution via apply flows (meta.commit_rev).
+- [x] P2a — review queue folded into the live chapter @ b23e27a (gate
+      5212/4/0): working-tree diff merges into a queue on every RUNS open;
+      QUEUE TREE review-state dots (pending → viewed → applied/rejected),
+      per-chunk reviewed tallies, PENDING REVIEW group for unattributed
+      files, queue bar + reviewed count in trust header, NEEDS YOU
+      pending-changes item; row APPLY/REJECT (single-path commit/revert,
+      run attribution); queue reviews open commentable working-tree diffs
+      in the center pane. Settled files stay on the board for the session.
+- [x] P2b — center review pane walks the queue @ c32ae40 (gate 5215/4/0):
+      ‹ › / "n of N" / APPLY / REJECT in the review-pane head, sidebar
+      order, verdicts advance to the next unsettled file (wrap-back),
+      worktree REJECT ban carried over. Contract pins in
+      tests/test_sntnl_code_review_queue.py.
+- [x] DECISION recorded in plan: CHANGES + THIS RUN segments retained as
+      focused sub-views (bulk surface / checkpoint lens); no filter mode.
+- [ ] P3 — autopilot plumbing (autopilot flag + PAUSE, needs-you queue
+      table + API, gate events, template auto-summaries) — on operator go.
+- P2 polish notes: untracked directories surface as a single bare row
+  (`deeply/` +0/-0 — server reports the dir, not its files); queue apply
+  uses the default commit message (no per-row message input; the CHANGES
+  view keeps the commit-message box for bulk applies).
+
+## CODE-workspace t3 arc (2026-07-19) — COMPLETE
 
 - [x] Chunk 1 — turn checkpoints @ 2b74300 (gate 5161/4/0):
       `services/workspace/checkpoints.py` (refs/sntnl/ckpt/<run>/<seq> via

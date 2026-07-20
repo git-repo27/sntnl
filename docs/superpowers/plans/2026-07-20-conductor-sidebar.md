@@ -27,7 +27,7 @@ of the 2026-07-20 iteration series; mockup + rationale:
 
 ## Phases
 
-### P1: CONDUCTOR frame over existing data (frontend-led)
+### P1: CONDUCTOR frame over existing data (frontend-led) — SHIPPED @ dd51c49
 - Replace the RUNS view rendering with CONDUCTOR:
   - Trust header: pulse (any running run), arc label (active chat title or
     "no arc"), commits (runs with meta.commit_rev — see below — else runs
@@ -48,12 +48,26 @@ of the 2026-07-20 iteration series; mockup + rationale:
   into the run's meta (merge route) as meta.commit_rev when a lastRun exists.
 - Gate: full pytest + node checks + harness verification with seeded chats+runs.
 
-### P2: review-mode duality (fold CHANGES in)
+### P2: review-mode duality (fold CHANGES in) — SHIPPED @ b23e27a + c32ae40
 - File rows in the live chapter grow review-state dots + APPLY/REJECT
   (hover/engage, QUEUE TREE semantics: progress per chunk, queue bar in
   header when reviewing); center header gains ‹ › / n of N / APPLY / REJECT.
+  DONE: queue model merges the working-tree diff on every RUNS open (settled
+  files stay on the board for honest session progress); unattributed pending
+  files form a PENDING REVIEW group in the live chapter; NEEDS YOU gained the
+  pending-changes item; center walk advances past verdicts and attributes
+  commit revs to the claiming run. Gates 5212 → 5215, harness-verified
+  end-to-end (real commits + reverts on the fixture repo).
 - CHANGES segment becomes a filter of CONDUCTOR (pending only) or is
   retired; THIS RUN likewise (decide during build; keep endpoints).
+  DECIDED (2026-07-20, during build): both segments are RETAINED as focused
+  sub-views, no filter mode added. Rationale: the flat CHANGES list is the
+  densest bulk surface (inline expandable diffs, line comments across many
+  files, commit-message input, APPLY ALL / REJECT ALL) and THIS RUN is a
+  different lens entirely (checkpoint pair / isolated-worktree transfer);
+  CONDUCTOR now subsumes per-file review + navigation, so a filter would
+  duplicate the PENDING REVIEW group it already renders. Endpoints untouched.
+  Re-evaluate retiring CHANGES only after real operator mileage on the queue.
 
 ### P3: autopilot plumbing
 - Autopilot flag per chat (chats table column or meta) + PAUSE wiring;

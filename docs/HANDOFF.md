@@ -1,14 +1,23 @@
 # S.N.T.N.L — HANDOFF
 
-Last updated: 2026-07-20 late (CONDUCTOR P1 shipped; P2/P3 next)
+Last updated: 2026-07-20 late (CONDUCTOR P1 + P2 shipped; P3 on operator go)
 
 ## CODE cockpit — CONDUCTOR sidebar (CURRENT WORK)
 
-- State: hud-shell == main @ dd51c49+docs, gate 5206/4/0 (pipefail), service
-  live at the 2026-07-20 morning build (static changes since serve from
-  disk — reload only; a service RESTART logs the operator out, avoid unless
-  needed).
-- Shipped 2026-07-20 after the t3 arc: Timeline Rail → CONDUCTOR P1
+- State: hud-shell == main @ c32ae40 (P2 review-mode duality complete),
+  gate 5215/4/0 (pipefail), service live at the 2026-07-20 morning build
+  (static changes since serve from disk — reload only; a service RESTART
+  logs the operator out, avoid unless needed).
+- Shipped 2026-07-20 (P2, two commits): b23e27a review queue folded into
+  the live chapter — QUEUE TREE dots (pending → viewed → applied/rejected),
+  per-chunk reviewed tallies, PENDING REVIEW group, header queue bar +
+  reviewed count, NEEDS YOU pending-changes item, row APPLY/REJECT with
+  run attribution; c32ae40 center pane walks the queue — ‹ › / "n of N" /
+  APPLY / REJECT in the review-pane head, sidebar order, verdicts advance
+  to the next unsettled file. Contract pins:
+  tests/test_sntnl_code_review_queue.py. DECISION recorded in the plan:
+  CHANGES + THIS RUN stay as focused sub-views (no CONDUCTOR filter mode).
+- Shipped 2026-07-20 earlier (t3 arc close): Timeline Rail → CONDUCTOR P1
   (design 6: trust header/sparkline/NEEDS YOU/chapters=chats→chunks=runs→
   files→center diff review), chats+sub-chats hierarchy, model+host
   selectors, gear settings (font/size/buttons), flat diff list, mass
@@ -16,9 +25,14 @@ Last updated: 2026-07-20 late (CONDUCTOR P1 shipped; P2/P3 next)
   session logout → 401 redirect; PTY read-loop output theft; PTY pgid
   test race — all with repro evidence in commit messages).
 - **Entry point for the next sidebar session:**
-  `docs/superpowers/plans/2026-07-20-conductor-sidebar.md` (P2/P3 scope,
-  grounded facts, locked decisions) + the paste-ready cold-start prompt at
-  `~/ai-workspace/handoffs/conductor-p2-coldstart-prompt.md`.
+  `docs/superpowers/plans/2026-07-20-conductor-sidebar.md` — P3 scope
+  (autopilot flag + PAUSE wiring, needs-you queue table + API, gate
+  events, template auto-summaries) is planned there and starts on
+  operator go. P2 seams a cold session should know: review-queue module
+  in static/sntnl/js/code.js (mergeReviewQueue / queueApply / queueReject /
+  openQueueReview / queueNav*), queue state at state.reviewQueue
+  {byPath, order, runByPath} rebuilt on every RUNS open, updaters in
+  queueUiUpdaters re-render dots/tallies/bar in place.
 - Mockup lineage (operator-approved design 6 "CONDUCTOR"; QUEUE TREE
   semantics approved for review mode): screenshot-refs/changes-*.html,
   sidebar-*.html.
@@ -28,7 +42,10 @@ Last updated: 2026-07-20 late (CONDUCTOR P1 shipped; P2/P3 next)
   --js runs BEFORE --click; returns discarded — log via window.__consoleLog).
   Seeded fixtures: stripe-repo in scratchpad (recreate if absent), chats+runs
   seeded directly in ~/workspace/sntnl-test-data/app.db. KILL rig+ALL Xvfb
-  before gating (load flakes; pgrep patterns must bracket-escape).
+  before gating (load flakes; pgrep patterns must bracket-escape — that
+  includes the app itself: `pkill -f "python app.py"` kills the wrapping
+  shell whose cmdline contains the text; use `pkill -f "[p]ython app.py"`,
+  and the app sometimes needs kill -9 by pid).
 
 ## CODE-workspace t3 arc (CURRENT — COMPLETE 2026-07-19)
 
