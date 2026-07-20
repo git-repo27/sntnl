@@ -155,12 +155,13 @@ FUNCTION_TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "write_file",
-            "description": "Write/save a file to disk",
+            "description": "Write/save a NEW file to disk. Replacing an existing non-empty file is refused unless you pass overwrite=true — read the file first and prefer edit_file for changes. If a read_file came back 'not found', do NOT assume the file is absent: locate it with glob/ls (the error suggests same-name matches) before creating anything.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "path": {"type": "string", "description": "File path to write to"},
-                    "content": {"type": "string", "description": "File content to write"}
+                    "content": {"type": "string", "description": "File content to write"},
+                    "overwrite": {"type": "boolean", "description": "Set true ONLY to deliberately replace an existing file you have already read. Default false."}
                 },
                 "required": ["path", "content"]
             }

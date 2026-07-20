@@ -130,6 +130,34 @@ class EditFileTool:
             result["diff"] = diff
         return result
 
+def _missing_file_hint(path: str) -> str:
+    """Bounded did-you-mean for a missing file: same basename elsewhere under
+    the confinement root. A wrong guess otherwise reads as absence — and the
+    model's next move is to write_file a duplicate somewhere wrong."""
+    try:
+        from src.tool_execution import get_active_workspace, _tool_path_roots
+        root = get_active_workspace() or (_tool_path_roots() or [None])[0]
+        if not root:
+            return " — use glob or ls to locate the file first"
+        target = os.path.basename(path)
+        matches: list = []
+        scanned = 0
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [d for d in dirnames if d not in (".git", "node_modules", ".venv", "__pycache__")]
+            scanned += len(filenames)
+            if target in filenames:
+                matches.append(os.path.relpath(os.path.join(dirpath, target), root))
+                if len(matches) >= 5:
+                    break
+            if scanned > 20000:
+                break
+        if matches:
+            return f" — same filename exists at: {', '.join(matches)}"
+        return " — no file with this name under the workspace; use glob or ls before writing"
+    except Exception:
+        return ""
+
+
 class ReadFileTool:
     async def execute(self, content: str, ctx: dict) -> dict:
         from src.tool_execution import _resolve_tool_path, _resolve_search_root, _truncate
@@ -169,7 +197,8 @@ class ReadFileTool:
                     return f.read(MAX_READ_CHARS + 1)
             data = await asyncio.to_thread(_read)
         except FileNotFoundError:
-            return {"error": f"read_file: {path}: not found", "exit_code": 1}
+            hint = _missing_file_hint(path)
+            return {"error": f"read_file: {path}: not found{hint}", "exit_code": 1}
         except PermissionError:
             return {"error": f"read_file: {path}: permission denied", "exit_code": 1}
         except IsADirectoryError:
@@ -193,18 +222,38 @@ class WriteFileTool:
         # path: there is no filesystem MCP server, so write_file always runs
         # here via _direct_fallback, not through _build_mcp_args.
         _stripped = content.strip()
+        overwrite = False
         if _stripped.startswith("{"):
             try:
                 _a = json.loads(_stripped)
                 if isinstance(_a, dict) and "path" in _a:
                     raw_path = str(_a.get("path", "")).strip()
                     body = str(_a.get("content", ""))
+                    overwrite = bool(_a.get("overwrite"))
             except (json.JSONDecodeError, TypeError, ValueError):
                 pass
         try:
             path = _resolve_tool_path(raw_path)
         except ValueError as e:
             return {"error": f"write_file: {e}", "exit_code": 1}
+        # Overwrite guard: replacing an existing non-empty file must be a
+        # deliberate act. The observed failure mode is a missed read_file
+        # ("not found") followed by a blind write_file that clobbers real
+        # content — force the model to read first, edit, or say overwrite.
+        if not overwrite and os.path.isfile(path):
+            try:
+                existing_size = os.path.getsize(path)
+            except OSError:
+                existing_size = 0
+            if existing_size > 0:
+                return {
+                    "error": (
+                        f"write_file: {path} already exists ({existing_size} bytes). "
+                        "Read it first and use edit_file for changes, or pass "
+                        '{"overwrite": true} to deliberately replace the whole file.'
+                    ),
+                    "exit_code": 1,
+                }
         try:
             def _write():
                 old = ""
