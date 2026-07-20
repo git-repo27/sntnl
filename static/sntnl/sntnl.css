@@ -2738,7 +2738,8 @@ body.is-code-resizing { user-select: none; cursor: col-resize; }
   text-transform: none;
 }
 .code-model-select:not([data-auto="true"]) { color: var(--accent); border-color: var(--border-strong); }
-.code-pane-head .code-model-select { margin-right: auto; }
+.code-pane-head .code-model-select { margin-right: auto; max-width: 46%; }
+.code-agent-pane .code-pane-head > span { white-space: nowrap; }
 
 .code-host-select {
   margin-left: 8px;
@@ -2993,27 +2994,51 @@ button.code-touched-chip:hover {
      so with many cards Firefox squashes auto rows into slivers ("scanline
      noise") instead of letting the container scroll. */
   grid-auto-rows: max-content;
-  gap: 10px;
   align-content: start;
+  border-top: 1px solid var(--hairline-strong);
 }
 
+/* Flat review list (t3code-style): rows separated by hairlines, quiet until
+   engaged — counts always visible, actions revealed on hover/focus/open. */
 .code-diff-card {
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--shade-soft);
+  border: 0;
+  border-bottom: 1px solid var(--hairline-strong);
+  border-left: 2px solid transparent;
+  background: transparent;
   overflow: hidden;
+  transition: background 0.12s ease, border-left-color 0.12s ease;
 }
+.code-diff-card:hover { background: var(--panel-soft); }
+.code-diff-card.is-open {
+  border-left-color: var(--accent);
+  background: var(--shade-soft);
+}
+@media (prefers-reduced-motion: reduce) { .code-diff-card { transition: none; } }
 
 .code-diff-card header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 9px;
+  min-height: 34px;
+  padding: 4px 8px;
   color: var(--text-hi);
   font-size: calc(var(--code-read-px, 17px) - 2px);
-  border-bottom: 1px solid var(--hairline-strong);
 }
+
+.code-diff-counts {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding-left: 10px;
+  color: var(--text-dim);
+  font-size: calc(var(--code-read-px, 17px) - 4px);
+  letter-spacing: 0.04em;
+}
+
+.code-diff-card .code-diff-actions { display: none; }
+.code-diff-card:hover .code-diff-actions,
+.code-diff-card:focus-within .code-diff-actions,
+.code-diff-card.is-open .code-diff-actions { display: flex; }
 
 .code-diff-title { display: flex; align-items: center; gap: 6px; min-width: 0; cursor: pointer; }
 .code-diff-chevron { flex: 0 0 auto; color: var(--text-dim); font-size: 12px; transition: transform 0.15s ease; }
@@ -3069,15 +3094,15 @@ button.code-changed-row:hover { color: var(--accent); background: var(--panel-so
   letter-spacing: 0.08em;
 }
 
-/* Stacked action column (operator 2026-07-19): filename keeps the width,
-   wraps beside the buttons, never underneath them. */
-.code-diff-actions { display: flex; flex-direction: column; gap: 3px; flex: 0 0 auto; }
+/* Actions appear on engagement only, so the inline pair no longer taxes
+   the title's width (stacked-column era retired with the flat list). */
+.code-diff-actions { flex-direction: row; gap: 4px; flex: 0 0 auto; }
 .code-diff-actions .hud-mini-button {
   min-height: 22px;
   padding: 1px 8px;
   letter-spacing: 0.06em;
 }
-.code-diff-card header { flex-wrap: nowrap; align-items: flex-start; }
+.code-diff-card header { flex-wrap: nowrap; }
 .code-diff-title { flex: 1 1 auto; }
 .code-diff-title > span:not(.code-diff-chevron) {
   white-space: normal;
@@ -3091,10 +3116,11 @@ button.code-changed-row:hover { color: var(--accent); background: var(--panel-so
 }
 
 .code-diff-body {
-  max-height: 220px;
+  max-height: 260px;
   margin: 0;
-  padding: 8px 9px;
+  padding: 8px 10px 10px;
   overflow: auto;
+  border-top: 1px solid var(--hairline-strong);
   font-size: calc(var(--code-read-px, 17px) - 2px);
   line-height: 1.45;
   color: var(--text-lo);

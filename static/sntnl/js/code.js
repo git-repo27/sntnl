@@ -1755,6 +1755,11 @@ function diffCard(file) {
   tail.textContent = `${lastTail} · ${file.status.toUpperCase()}`;
   title.appendChild(tail);
   titleGroup.append(chevron, title);
+  // Per-file +adds/−dels ride every row (t3code-style): the calm signal is
+  // always visible, the action buttons only on engagement.
+  const stats = diffLineCounts(file.diff);
+  const counts = countsSpan(stats.add, stats.del);
+  counts.classList.add('code-diff-counts');
   if (!state.thisRun && state.lastRun?.touched?.has(file.path)) {
     const badge = document.createElement('span');
     badge.className = 'code-last-run-badge';
@@ -1778,7 +1783,7 @@ function diffCard(file) {
   reject.addEventListener('click', () => rejectPaths([file.path]));
   actions.appendChild(apply);
   if (state.diffSource !== 'worktree') actions.appendChild(reject);
-  head.append(titleGroup, actions);
+  head.append(titleGroup, counts, actions);
   const pre = document.createElement('pre');
   pre.className = 'code-diff-body';
   renderDiffInto(pre, file.diff || '(no diff)', file.path);
@@ -2302,7 +2307,7 @@ function initCodePanel() {
     setRunsOpen(false);
     renderTouchedFiles();
     updateCheckpointControls();
-    refs.fileLabel.textContent = 'NO FILE OPEN';
+    refs.fileLabel.textContent = 'NO FILE OPEN — pick a file, or RUN AGENT and review the diffs';
     state.editor?.setValue('');
     await renderTree();
     await scanChanges({ quiet: true });
