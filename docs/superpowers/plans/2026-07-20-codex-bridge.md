@@ -26,6 +26,19 @@ in the conductor's terminal.
   meta.gate — the bridge only needs to POPULATE the same fields.
 - Effort tag: meta.effort (`ultra` etc.) — supplied at registration.
 
+## Verified log format (briefing-c1-codex-run.log, codex v0.142.5)
+
+- Header between `--------` lines: `workdir:`, `model:`, `provider:`,
+  `reasoning effort:`, `session id:` — registration can autofill
+  model/effort from the log header.
+- Events are bare marker lines: `exec` (next line = `<command> in <cwd>`,
+  then ` succeeded in Nms:` / ` failed …` + output snippet), `codex`
+  (assistant message), `user` (prompt echo). Commands are
+  `/bin/bash -lc "…"`; writes appear as apply_patch/heredoc commands.
+- No per-event timestamps in this version → calls get ts=null; the
+  deterministic pass alone should reach high coverage (exec markers are
+  unambiguous), local-model fill mostly for odd output-mangled spans.
+
 ## Chunks
 
 ### Chunk 1: registration + doc links
