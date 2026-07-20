@@ -64,7 +64,11 @@ Last updated: 2026-07-20 late (CONDUCTOR P1 + P2 + P3 ALL shipped)
   before gating (load flakes; pgrep patterns must bracket-escape — that
   includes the app itself: `pkill -f "python app.py"` kills the wrapping
   shell whose cmdline contains the text; use `pkill -f "[p]ython app.py"`,
-  and the app sometimes needs kill -9 by pid).
+  and the app sometimes needs kill -9 by pid). CRITICAL: the PRODUCTION
+  sntnl.service shares the exact cmdline "python app.py" — a pattern kill
+  takes the live service down too (systemd restarts it = operator logout;
+  happened 2026-07-20). Kill the TEST app by PID only: find it with
+  `fuser 7322/tcp` or record the launch PID, never by cmdline pattern.
 
 ## CODE-workspace t3 arc (CURRENT — COMPLETE 2026-07-19)
 
