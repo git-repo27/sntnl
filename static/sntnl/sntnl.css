@@ -3079,6 +3079,48 @@ button.code-touched-chip:hover {
 .code-tl-when.is-fresh { color: var(--accent); }
 .code-tl-hash { flex: 0 0 auto; color: var(--text-dim); font-size: 11px; }
 
+/* ── review queue (P2: CHANGES folded into CONDUCTOR) ── */
+.code-cd-qbar {
+  height: 3px;
+  border-radius: 2px;
+  background: var(--hairline-strong);
+  margin: 0 2px 8px;
+  overflow: hidden;
+}
+.code-cd-qbar > div { height: 100%; background: var(--accent); transition: width 0.3s ease; }
+.code-cd-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  align-self: center;
+  border: 1px solid var(--text-dim);
+  background: transparent;
+}
+.code-cd-dot.is-viewed { border-color: var(--accent); background: var(--accent-soft); }
+.code-cd-dot.is-applied { border-color: var(--good); background: var(--good); }
+.code-cd-dot.is-rejected { border-color: var(--danger); background: var(--danger); }
+.code-cd-prog { flex: 0 0 auto; color: var(--text-dim); font-size: 11px; }
+.code-cd-prog.is-done { color: var(--good); }
+.code-cd-fstat { flex: 0 0 auto; font-size: 11px; }
+.code-cd-fstat.is-m { color: var(--warn); }
+.code-cd-fstat.is-a { color: var(--good); }
+.code-cd-fstat.is-d { color: var(--danger); }
+.code-cd-qactions { display: none; gap: 4px; flex: 0 0 auto; margin-left: 6px; align-self: center; }
+.code-tl-row:hover .code-cd-qactions:not([hidden]),
+.code-tl-row:focus-within .code-cd-qactions:not([hidden]) { display: inline-flex; }
+.code-cd-qgroup { border-top: 1px solid var(--hairline-strong); margin-top: 6px; padding-top: 5px; }
+.code-cd-qghead {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 1px 2px 3px;
+  color: var(--text-dim);
+  font-size: 11px;
+  letter-spacing: 0.12em;
+}
+.code-cd-glyph.is-warn { color: var(--warn); }
+
 /* ── timeline rail (RUNS view) ── */
 .code-tl-proj {
   display: flex;
@@ -3183,6 +3225,7 @@ button.code-touched-chip:hover {
 .code-tl-row {
   display: flex;
   align-items: baseline;
+  gap: 6px;
   width: 100%;
   padding: 1px 2px;
   border: 0;

@@ -82,6 +82,7 @@ const state = {
   runMode: 'edit',
   isolated: false,
   diffSource: 'tree',
+  reviewQueue: null,
   staleWorktrees: [],
   worktreeStripDismissed: false,
   reviewComments: [],
@@ -1649,14 +1650,16 @@ function closeDiffReviewView() {
   state.editor?.refresh();
 }
 
-function openDiffReviewView(title, diffText) {
+function openDiffReviewView(title, diffText, path = '') {
   const view = document.getElementById('code-review-view');
   const body = document.getElementById('code-review-body');
   const label = document.getElementById('code-review-title');
   if (!view || !body || !label) return;
   label.textContent = title;
   body.replaceChildren();
-  renderDiffInto(body, diffText || '(no diff)');
+  // A path makes the diff lines commentable (working-tree queue review);
+  // historical checkpoint diffs stay observation-only.
+  renderDiffInto(body, diffText || '(no diff)', path);
   if (refs.editorMount) refs.editorMount.hidden = true;
   view.hidden = false;
 }
@@ -1687,15 +1690,32 @@ async function openTurnFileReview(run, path) {
 function tlFileRows(run, files) {
   const body = document.createElement('div');
   for (const f of files) {
-    const row = document.createElement('button');
-    row.type = 'button';
+    const row = document.createElement('div');
     row.className = 'code-tl-row';
+    row.setAttribute('role', 'button');
+    row.tabIndex = 0;
+    row.dataset.path = f.path;
+    // Review-state dot: live queue state wins; otherwise a committed run's
+    // files read as applied. Historical uncommitted runs keep the bare row.
+    if (queueEntry(f.path)) row.appendChild(queueDotFor(f.path));
+    else if (run.meta?.commit_rev) row.appendChild(staticDot('applied'));
     const name = document.createElement('span');
     name.className = 'code-tl-rowname';
     name.textContent = f.path;
     name.title = f.path;
     row.append(name, countsSpan(f.add || 0, f.del || 0));
-    row.addEventListener('click', () => openTurnFileReview(run, f.path));
+    if (queueEntry(f.path)) row.appendChild(queueRowActions(f.path, run.id));
+    // Pending files open the reviewable working-tree diff; settled or
+    // untracked ones open the run's historical checkpoint diff.
+    const open = () => {
+      const e = queueEntry(f.path);
+      if (e && e.status !== 'applied' && e.status !== 'rejected') openQueueReview(f.path);
+      else openTurnFileReview(run, f.path);
+    };
+    row.addEventListener('click', open);
+    row.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); }
+    });
     body.appendChild(row);
   }
   return body;
@@ -1807,6 +1827,10 @@ function runRow(run) {
     summary.appendChild(hash);
   }
   const stat = meta.diffstat;
+  const trackedPaths = (Array.isArray(stat?.files) ? stat.files : [])
+    .map((f) => f.path)
+    .filter((p) => queueEntry(p));
+  if (trackedPaths.length) summary.appendChild(queueProgSpan(trackedPaths));
   summary.appendChild(countsSpan(stat?.add || 0, stat?.del || 0));
 
   const detail = document.createElement('div');
@@ -1912,6 +1936,238 @@ function runRow(run) {
   return turn;
 }
 
+// ── review queue (P2: working-tree CHANGES folded into CONDUCTOR) ──
+// QUEUE TREE semantics: every pending working-tree file carries a review-state
+// dot (pending → viewed → applied/rejected); chunks show reviewed tallies; the
+// trust header carries one progress bar for the whole queue.
+
+let queueUiUpdaters = [];
+
+function refreshQueueUi() {
+  for (const fn of queueUiUpdaters) fn();
+}
+
+function mergeReviewQueue(files) {
+  const prev = state.reviewQueue?.byPath || {};
+  const byPath = {};
+  for (const f of files) {
+    const counts = diffLineCounts(f.diff);
+    const kept = prev[f.path];
+    byPath[f.path] = {
+      status: kept?.status === 'viewed' ? 'viewed' : 'pending',
+      gitStatus: f.status,
+      diff: f.diff,
+      add: counts.add,
+      del: counts.del
+    };
+  }
+  // Applied/rejected files leave the working tree but stay on the board, so
+  // the session's progress (dots, tallies, queue bar) reads honestly.
+  for (const [path, entry] of Object.entries(prev)) {
+    if (!byPath[path] && (entry.status === 'applied' || entry.status === 'rejected')) {
+      byPath[path] = entry;
+    }
+  }
+  state.reviewQueue = { byPath, order: [] };
+}
+
+function queueEntry(path) {
+  return state.reviewQueue?.byPath?.[path] || null;
+}
+
+function queueCounts() {
+  const entries = Object.values(state.reviewQueue?.byPath || {});
+  const total = entries.length;
+  const reviewed = entries.filter((e) => e.status !== 'pending').length;
+  return { total, reviewed, pending: total - reviewed };
+}
+
+const QUEUE_DOT_TITLES = {
+  pending: 'awaiting review',
+  viewed: 'viewed',
+  applied: 'applied',
+  rejected: 'rejected'
+};
+
+function queueDotFor(path) {
+  const dot = document.createElement('span');
+  const update = () => {
+    const e = queueEntry(path);
+    dot.className = `code-cd-dot is-${e ? e.status : 'pending'}`;
+    dot.title = e ? QUEUE_DOT_TITLES[e.status] || e.status : '';
+  };
+  update();
+  queueUiUpdaters.push(update);
+  return dot;
+}
+
+function staticDot(status) {
+  const dot = document.createElement('span');
+  dot.className = `code-cd-dot is-${status}`;
+  dot.title = QUEUE_DOT_TITLES[status] || status;
+  return dot;
+}
+
+function queueProgSpan(paths) {
+  const span = document.createElement('span');
+  span.className = 'code-cd-prog';
+  const update = () => {
+    const done = paths.filter((p) => {
+      const e = queueEntry(p);
+      return e && e.status !== 'pending';
+    }).length;
+    span.textContent = `${done}/${paths.length}`;
+    span.classList.toggle('is-done', done === paths.length);
+  };
+  update();
+  queueUiUpdaters.push(update);
+  return span;
+}
+
+function queueRowActions(path, runId = null) {
+  const actions = document.createElement('span');
+  actions.className = 'code-cd-qactions';
+  const apply = document.createElement('button');
+  apply.type = 'button';
+  apply.className = 'hud-mini-button';
+  apply.textContent = 'APPLY';
+  apply.addEventListener('click', (event) => {
+    event.stopPropagation();
+    queueApply(path, runId);
+  });
+  actions.appendChild(apply);
+  const reject = document.createElement('button');
+  reject.type = 'button';
+  reject.className = 'hud-mini-button is-danger';
+  reject.textContent = 'REJECT';
+  reject.addEventListener('click', (event) => {
+    event.stopPropagation();
+    queueReject(path);
+  });
+  if (state.diffSource !== 'worktree') actions.appendChild(reject);
+  const update = () => {
+    const e = queueEntry(path);
+    actions.hidden = !e || e.status === 'applied' || e.status === 'rejected';
+  };
+  update();
+  queueUiUpdaters.push(update);
+  return actions;
+}
+
+function queueStatusLetter(gitStatus) {
+  const s = String(gitStatus || '');
+  return s === 'untracked' ? 'A' : (s.trim()[0] || 'M').toUpperCase();
+}
+
+function queueFileRow(path) {
+  const entry = queueEntry(path);
+  const row = document.createElement('div');
+  row.className = 'code-tl-row';
+  row.setAttribute('role', 'button');
+  row.tabIndex = 0;
+  row.dataset.qpath = path;
+  row.appendChild(queueDotFor(path));
+  const name = document.createElement('span');
+  name.className = 'code-tl-rowname';
+  name.textContent = path;
+  name.title = path;
+  const letter = queueStatusLetter(entry?.gitStatus);
+  const stat = document.createElement('span');
+  stat.className = `code-cd-fstat is-${letter.toLowerCase()}`;
+  stat.textContent = letter;
+  row.append(name, stat, countsSpan(entry?.add || 0, entry?.del || 0));
+  row.appendChild(queueRowActions(path));
+  const open = () => openQueueReview(path);
+  row.addEventListener('click', open);
+  row.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); }
+  });
+  return row;
+}
+
+function queueExtrasGroup(paths) {
+  const box = document.createElement('div');
+  box.className = 'code-cd-qgroup';
+  const head = document.createElement('div');
+  head.className = 'code-cd-qghead';
+  const label = document.createElement('span');
+  label.textContent = 'PENDING REVIEW';
+  head.append(label, queueProgSpan(paths), countsSpan(
+    paths.reduce((n, p) => n + (queueEntry(p)?.add || 0), 0),
+    paths.reduce((n, p) => n + (queueEntry(p)?.del || 0), 0)
+  ));
+  box.appendChild(head);
+  for (const path of paths) box.appendChild(queueFileRow(path));
+  return box;
+}
+
+async function queueApply(path, runId = null) {
+  const entry = queueEntry(path);
+  if (!entry || entry.status === 'applied' || entry.status === 'rejected') return;
+  try {
+    const result = await fetchJson(api('/apply'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ paths: [path], message: '' })
+    });
+    recordCommitRev(result.rev, runId || state.lastRun?.runId);
+    entry.status = 'applied';
+    if (state.changedByPath) { delete state.changedByPath[path]; decorateTreeGitStatus(); }
+    refreshQueueUi();
+    flashStatus(`APPLIED ${result.rev || ''}`.trim());
+  } catch (error) {
+    flashStatus(`APPLY: ${error.message}`, true);
+  }
+}
+
+async function queueReject(path) {
+  const entry = queueEntry(path);
+  if (!entry || entry.status === 'applied' || entry.status === 'rejected') return;
+  try {
+    await fetchJson(api('/revert'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ paths: [path] })
+    });
+    entry.status = 'rejected';
+    if (state.changedByPath) { delete state.changedByPath[path]; decorateTreeGitStatus(); }
+    refreshQueueUi();
+    flashStatus('REVERTED');
+    if (state.openPath === path) {
+      await openFile(state.openPath, treeRowForPath(state.openPath));
+    }
+  } catch (error) {
+    flashStatus(`REVERT: ${error.message}`, true);
+  }
+}
+
+function openQueueReview(path) {
+  const entry = queueEntry(path);
+  if (!entry) return;
+  if (entry.status === 'pending') {
+    entry.status = 'viewed';
+    refreshQueueUi();
+  }
+  const settled = entry.status === 'applied' || entry.status === 'rejected';
+  const suffix = settled ? entry.status.toUpperCase() : 'WORKING TREE';
+  openDiffReviewView(`${path} · ${suffix}`, entry.diff || '(no diff)', path);
+}
+
+function conductorQueueBar() {
+  const bar = document.createElement('div');
+  bar.className = 'code-cd-qbar';
+  const fill = document.createElement('div');
+  bar.appendChild(fill);
+  const update = () => {
+    const qc = queueCounts();
+    bar.hidden = qc.total === 0;
+    fill.style.width = qc.total ? `${Math.round((qc.reviewed / qc.total) * 100)}%` : '0%';
+  };
+  update();
+  queueUiUpdaters.push(update);
+  return bar;
+}
+
 // ── CONDUCTOR (design 6, plan 2026-07-20-conductor-sidebar.md P1) ──
 
 function conductorHeader(runs) {
@@ -1924,7 +2180,13 @@ function conductorHeader(runs) {
   label.textContent = anyRunning ? 'RUNNING' : 'IDLE';
   const info = document.createElement('span');
   const commits = runs.filter((r) => r.meta?.commit_rev).length;
-  info.textContent = `${runs.length} runs · ${commits} commits`;
+  const updateInfo = () => {
+    const qc = queueCounts();
+    info.textContent = `${runs.length} runs · ${commits} commits`
+      + (qc.total ? ` · ${qc.reviewed}/${qc.total} reviewed` : '');
+  };
+  updateInfo();
+  queueUiUpdaters.push(updateInfo);
   const pause = document.createElement('span');
   pause.className = 'code-cd-pause';
   pause.textContent = '⏸ AUTOPILOT';
@@ -1980,13 +2242,17 @@ function conductorNeedsYou(runs) {
   for (const r of runs.filter((x) => x.status === 'error').slice(0, 3)) {
     items.push({ glyph: '✕', cls: 'is-bad', text: `run failed: ${runPreview(r.instruction)}`, run: r });
   }
-  if (state.diffPaths.length && !state.runsOpen) { /* unreachable guard */ }
+  if (queueCounts().pending) items.push({ glyph: '◉', cls: 'is-warn', queue: true });
   if (!items.length) return null;
   const box = document.createElement('div');
   box.className = 'code-cd-attn';
   const t = document.createElement('div');
   t.className = 'code-cd-attn-t';
-  t.textContent = `⚠ NEEDS YOU (${items.length})`;
+  const updateTitle = () => {
+    const n = box.querySelectorAll('.code-tl-row').length;
+    t.textContent = `⚠ NEEDS YOU (${n})`;
+    box.hidden = n === 0;
+  };
   box.appendChild(t);
   for (const item of items) {
     const row = document.createElement('button');
@@ -1997,14 +2263,29 @@ function conductorNeedsYou(runs) {
     g.textContent = item.glyph;
     const name = document.createElement('span');
     name.className = 'code-tl-rowname';
-    name.textContent = item.text;
     row.append(g, name);
-    row.addEventListener('click', () => {
-      state.pendingExpandRun = item.run.id;
-      loadRuns();
-    });
+    if (item.queue) {
+      const update = () => {
+        const p = queueCounts().pending;
+        if (!p) { row.remove(); updateTitle(); return; }
+        name.textContent = `${p} change${p === 1 ? '' : 's'} awaiting review`;
+      };
+      update();
+      queueUiUpdaters.push(update);
+      row.addEventListener('click', () => {
+        const first = state.reviewQueue?.order.find((p) => queueEntry(p)?.status === 'pending');
+        if (first) openQueueReview(first);
+      });
+    } else {
+      name.textContent = item.text;
+      row.addEventListener('click', () => {
+        state.pendingExpandRun = item.run.id;
+        loadRuns();
+      });
+    }
     box.appendChild(row);
   }
+  updateTitle();
   return box;
 }
 
@@ -2040,6 +2321,7 @@ function conductorChapter(title, chapterRuns, opts = {}) {
   body.className = 'code-cd-cbody';
   body.hidden = !opts.live;
   for (const run of chapterRuns) body.appendChild(runRow(run));
+  if (opts.queueExtras?.length) body.appendChild(queueExtrasGroup(opts.queueExtras));
   head.addEventListener('click', () => {
     body.hidden = !body.hidden;
     chev.textContent = body.hidden ? '▸' : '▾';
@@ -2056,18 +2338,25 @@ async function loadRuns() {
   state.diffPaths = [];
   refs.diffCards.replaceChildren(runMessage('LOADING RUNS…'));
   try {
-    const [payload, chats] = await Promise.all([
+    const [payload, chats, diffPayload] = await Promise.all([
       fetchJson(`/api/sntnl/workspace/${encodeURIComponent(rootId)}/runs?limit=20&offset=0`),
-      projectChatsFor(rootId).catch(() => [])
+      projectChatsFor(rootId).catch(() => []),
+      fetchJson(`/api/sntnl/workspace/${encodeURIComponent(rootId)}/diff`).catch(() => null)
     ]);
     if (!state.runsOpen || state.rootId !== rootId) return;
     refs.diffCards.replaceChildren();
     const runs = Array.isArray(payload.runs) ? payload.runs : [];
 
-    refs.diffCards.appendChild(conductorHeader(runs));
-    refs.diffCards.appendChild(conductorStats(runs));
-    const attn = conductorNeedsYou(runs);
-    if (attn) refs.diffCards.appendChild(attn);
+    queueUiUpdaters = [];
+    if (diffPayload) {
+      const diffFiles = diffPayload.git ? diffPayload.files || [] : [];
+      mergeReviewQueue(diffFiles);
+      state.changedByPath = {};
+      for (const file of diffFiles) state.changedByPath[file.path] = file.status;
+      decorateTreeGitStatus();
+    } else if (!state.reviewQueue) {
+      state.reviewQueue = { byPath: {}, order: [] };
+    }
 
     // Chapters: top-level chats (folder-prefixed), sub-chat runs roll up to
     // their parent chapter; chat-less runs form "unfiled work".
@@ -2090,18 +2379,55 @@ async function loadRuns() {
     const liveSource = runs.find((r) => r.status === 'running' && r.meta?.chat_id)
       || runs.find((r) => r.meta?.chat_id);
     const liveTop = liveSource ? topOf(liveSource.meta.chat_id) : null;
+    const unfiledLive = !liveTop && chapters.size === 0;
+
+    // Sidebar walking order: live-chapter runs claim their queue-tracked
+    // files first (newest run wins a contested path); everything left is the
+    // live chapter's PENDING REVIEW group.
+    const q = state.reviewQueue;
+    const liveRuns = liveTop
+      ? chapters.get(liveTop.id)?.runs || []
+      : (unfiledLive ? unfiled : []);
+    const claimed = new Set();
+    for (const run of liveRuns) {
+      for (const f of run.meta?.diffstat?.files || []) {
+        if (q.byPath[f.path] && !claimed.has(f.path)) {
+          claimed.add(f.path);
+          q.order.push(f.path);
+        }
+      }
+    }
+    const queueExtras = Object.keys(q.byPath).filter((p) => !claimed.has(p));
+    q.order.push(...queueExtras);
+
+    refs.diffCards.appendChild(conductorHeader(runs));
+    refs.diffCards.appendChild(conductorQueueBar());
+    refs.diffCards.appendChild(conductorStats(runs));
+    const attn = conductorNeedsYou(runs);
+    if (attn) refs.diffCards.appendChild(attn);
+
     const titled = (chat) => {
       const parent = chat.parent_id ? byId.get(chat.parent_id) : null;
       return parent && parent.kind === 'folder' ? `${parent.title} / ${chat.title}` : chat.title;
     };
     for (const { chat, runs: chapterRuns } of chapters.values()) {
+      const live = liveTop?.id === chat.id;
       refs.diffCards.appendChild(
-        conductorChapter(titled(chat), chapterRuns, { live: liveTop?.id === chat.id })
+        conductorChapter(titled(chat), chapterRuns, {
+          live, queueExtras: live ? queueExtras : []
+        })
       );
     }
     if (unfiled.length) {
       refs.diffCards.appendChild(
-        conductorChapter('unfiled work', unfiled, { live: !liveTop && chapters.size === 0 })
+        conductorChapter('unfiled work', unfiled, {
+          live: unfiledLive, queueExtras: unfiledLive ? queueExtras : []
+        })
+      );
+    }
+    if (!runs.length && queueExtras.length) {
+      refs.diffCards.appendChild(
+        conductorChapter('working tree', [], { live: true, queueExtras })
       );
     }
     if (!runs.length) refs.diffCards.appendChild(runMessage('NO SAVED RUNS'));
@@ -2673,9 +2999,9 @@ async function restorePreRun() {
 }
 
 // Best-effort commit attribution: an apply that follows a run records the
-// rev on that run's history row (CONDUCTOR shows ◆ hash per chunk).
-function recordCommitRev(rev) {
-  const runId = state.lastRun?.runId;
+// rev on that run's history row (CONDUCTOR shows ◆ hash per chunk). Queue
+// applies launched from a run's own file rows name that run explicitly.
+function recordCommitRev(rev, runId = state.lastRun?.runId) {
   if (!rev || !runId) return;
   fetchJson(`/api/sntnl/workspace/runs/${encodeURIComponent(runId)}/meta`, {
     method: 'POST',
@@ -2734,6 +3060,7 @@ function initCodePanel() {
     state.openTools = [];
     state.thisRun = false;
     state.reviewComments = [];
+    state.reviewQueue = null;
     state.activeChat = null;
     renderChatPill();
     renderReviewStrip();
