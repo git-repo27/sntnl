@@ -990,6 +990,7 @@ function ensureEditor() {
 }
 
 async function openFile(path, row) {
+  closeDiffReviewView();
   ensureEditor();
   if (!state.editor) {
     setStatus('EDITOR FAILED TO LOAD', true);
@@ -1176,6 +1177,14 @@ function settleWorkEntry(chunk, rootPath) {
   const failed = exitCode !== undefined && exitCode !== null && Number(exitCode) !== 0;
   work.entry.classList.add('is-settled');
   work.entry.classList.toggle('is-error', failed);
+  if (state.lastRun && (state.lastRun.toolCalls ||= []).length < 100) {
+    state.lastRun.toolCalls.push({
+      tool: String(chunk.tool || 'tool'),
+      command: String(chunk.command || '').slice(0, 160),
+      path: chunk.path ? String(chunk.path) : '',
+      ok: !failed
+    });
+  }
   work.marker.textContent = succeeded ? '✓' : (failed ? '✕' : '·');
   if (chunk.path) {
     const normalized = normalizedTouchedPath(chunk.path, rootPath);
@@ -1299,6 +1308,33 @@ async function persistRunStart(rootId, payload) {
   } catch (error) {
     logLine(`run history start failed: ${error.message}`, 'is-error');
   }
+}
+
+// Persist the turn's glanceable summary — per-file ± stats and a tools
+// digest — onto the run row so the timeline can render history cold.
+function persistTurnSummary(runId, files) {
+  const stats = (files || []).map((f) => ({ path: f.path, ...diffLineCounts(f.diff) }));
+  const diffstat = {
+    add: stats.reduce((n, s) => n + s.add, 0),
+    del: stats.reduce((n, s) => n + s.del, 0),
+    files: stats.slice(0, 100)
+  };
+  const calls = state.lastRun?.toolCalls || [];
+  const uniq = (arr) => Array.from(new Set(arr)).slice(0, 50);
+  const tools = {
+    reads: uniq(calls.filter((c) => c.tool === 'read_file' && c.path).map((c) => c.path)),
+    writes: uniq(calls.filter((c) => c.tool === 'write_file' && c.path).map((c) => c.path)),
+    commands: calls
+      .filter((c) => c.tool === 'bash' || c.tool === 'python')
+      .slice(0, 30)
+      .map((c) => ({ cmd: c.command, ok: c.ok })),
+    counts: calls.reduce((m, c) => { m[c.tool] = (m[c.tool] || 0) + 1; return m; }, {})
+  };
+  fetchJson(`/api/sntnl/workspace/runs/${encodeURIComponent(runId)}/meta`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ merge: { diffstat, tools } })
+  }).catch(() => { /* summary is best-effort */ });
 }
 
 async function persistRunFinish(runId, payload) {
@@ -1490,14 +1526,16 @@ async function runAgent() {
     refs.rootSelect.disabled = false;
     refs.isolated.disabled = false;
     updateCheckpointControls();
+    let finalFiles = [];
     if (state.runsOpen) await loadRuns();
     else if (runIsolated) {
-      const wtFiles = await renderWorktreeChanges();
-      appendChangedFilesEntry(wtFiles || []);
+      finalFiles = (await renderWorktreeChanges()) || [];
+      appendChangedFilesEntry(finalFiles);
     } else {
-      const scanned = await scanChanges({ quiet: false });
-      appendChangedFilesEntry(scanned || []);
+      finalFiles = (await scanChanges({ quiet: false })) || [];
+      appendChangedFilesEntry(finalFiles);
     }
+    persistTurnSummary(runId, finalFiles);
     if (state.openPath && !runIsolated) {
       // refresh the open file — the agent may have edited it
       const active = refs.tree.querySelector('.code-tree-row.is-active');
@@ -1569,45 +1607,243 @@ async function showRunDiff(run) {
   }
 }
 
+// ── timeline rail (operator-chosen style, 2026-07-20) ──
+
+function tlSection(label, countText, body, startOpen = true) {
+  const wrap = document.createElement('div');
+  wrap.className = 'code-tl-sec';
+  const head = document.createElement('button');
+  head.type = 'button';
+  head.className = 'code-tl-sechead';
+  const chev = document.createElement('span');
+  chev.className = 'code-project-caret';
+  chev.textContent = startOpen ? '▾' : '▸';
+  head.append(chev, `${label}${countText ? ` (${countText})` : ''}`);
+  body.classList.add('code-tl-secbody');
+  body.hidden = !startOpen;
+  head.addEventListener('click', () => {
+    body.hidden = !body.hidden;
+    chev.textContent = body.hidden ? '▸' : '▾';
+  });
+  wrap.append(head, body);
+  return wrap;
+}
+
+// Clicking a FOLDERS row flashes that folder in the explorer (hover look).
+function flashTreeFolder(folder) {
+  setSideTab('files');
+  const path = String(folder || '').replace(/\/+$/, '');
+  const row = Array.from(refs.tree.querySelectorAll('.code-tree-row.is-dir'))
+    .find((r) => r.dataset.path === path);
+  if (!row) { flashStatus(`${path}/ NOT VISIBLE IN TREE`); return; }
+  row.scrollIntoView({ block: 'nearest' });
+  row.classList.add('is-flash');
+  window.setTimeout(() => row.classList.remove('is-flash'), 1800);
+}
+
+// Middle-screen diff review: replaces the editor until closed.
+function closeDiffReviewView() {
+  const view = document.getElementById('code-review-view');
+  if (view) view.hidden = true;
+  if (refs.editorMount) refs.editorMount.hidden = false;
+  state.editor?.refresh();
+}
+
+function openDiffReviewView(title, diffText) {
+  const view = document.getElementById('code-review-view');
+  const body = document.getElementById('code-review-body');
+  const label = document.getElementById('code-review-title');
+  if (!view || !body || !label) return;
+  label.textContent = title;
+  body.replaceChildren();
+  renderDiffInto(body, diffText || '(no diff)');
+  if (refs.editorMount) refs.editorMount.hidden = true;
+  view.hidden = false;
+}
+
+async function openTurnFileReview(run, path) {
+  try {
+    let files = null;
+    if (run.ckpt_before && run.ckpt_after) {
+      const query = new URLSearchParams({ from_ref: run.ckpt_before, to_ref: run.ckpt_after });
+      const payload = await fetchJson(
+        `/api/sntnl/workspace/${encodeURIComponent(run.root_id)}/checkpoint-diff?${query}`
+      );
+      files = payload.files || [];
+    } else if (run.meta?.isolated && state.lastRun?.runId === run.id && !state.lastRun.worktreeDiscarded) {
+      const payload = await fetchJson(
+        rootApi(run.root_id, `/worktree/${encodeURIComponent(run.id)}/changes`)
+      );
+      files = payload.files || [];
+    }
+    const file = files?.find((f) => f.path === path);
+    if (!file) { flashStatus('DIFF UNAVAILABLE (CHECKPOINTS PRUNED)', true); return; }
+    openDiffReviewView(`${path} · ${runPreview(run.instruction)}`, file.diff);
+  } catch (error) {
+    flashStatus(`REVIEW: ${error.message}`, true);
+  }
+}
+
+function tlFileRows(run, files) {
+  const body = document.createElement('div');
+  for (const f of files) {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'code-tl-row';
+    const name = document.createElement('span');
+    name.className = 'code-tl-rowname';
+    name.textContent = f.path;
+    name.title = f.path;
+    row.append(name, countsSpan(f.add || 0, f.del || 0));
+    row.addEventListener('click', () => openTurnFileReview(run, f.path));
+    body.appendChild(row);
+  }
+  return body;
+}
+
+function tlFolderRows(files) {
+  const groups = new Map();
+  for (const f of files) {
+    const idx = f.path.lastIndexOf('/');
+    const folder = idx > 0 ? f.path.slice(0, idx + 1) : './';
+    const g = groups.get(folder) || { add: 0, del: 0 };
+    g.add += f.add || 0; g.del += f.del || 0;
+    groups.set(folder, g);
+  }
+  const body = document.createElement('div');
+  for (const [folder, g] of Array.from(groups.entries()).sort()) {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'code-tl-row is-folder';
+    const name = document.createElement('span');
+    name.className = 'code-tl-rowname';
+    name.textContent = folder;
+    row.append(name, countsSpan(g.add, g.del));
+    if (folder !== './') row.addEventListener('click', () => flashTreeFolder(folder));
+    body.appendChild(row);
+  }
+  return { body, count: groups.size };
+}
+
+function tlToolsBody(tools) {
+  const body = document.createElement('div');
+  const summary = document.createElement('div');
+  summary.className = 'code-tl-toolsum';
+  const counts = tools.counts || {};
+  const names = Object.keys(counts);
+  summary.textContent = names.length
+    ? names.map((n) => `${n} ×${counts[n]}`).join(' · ')
+    : '— none recorded —';
+  body.appendChild(summary);
+  const detail = document.createElement('div');
+  detail.className = 'code-tl-tooldetail';
+  detail.hidden = true;
+  const block = (label, items, prefix = '') => {
+    if (!items?.length) return;
+    const h = document.createElement('div');
+    h.className = 'code-tl-toollabel';
+    h.textContent = label;
+    detail.appendChild(h);
+    for (const item of items) {
+      const line = document.createElement('div');
+      line.className = 'code-tl-toolline';
+      if (typeof item === 'string') line.textContent = prefix + item;
+      else {
+        line.textContent = `$ ${item.cmd}`;
+        if (item.ok === false) line.classList.add('is-error');
+      }
+      detail.appendChild(line);
+    }
+  };
+  block('READ', tools.reads);
+  block('WROTE', tools.writes);
+  block('COMMANDS', tools.commands);
+  if (detail.childElementCount) {
+    summary.classList.add('is-expandable');
+    summary.title = 'Click for files read/wrote and commands';
+    summary.addEventListener('click', () => { detail.hidden = !detail.hidden; });
+    body.appendChild(detail);
+  }
+  return body;
+}
+
 function runRow(run) {
-  const row = document.createElement('article');
-  row.className = `code-run-row is-${run.status}`;
+  const meta = run.meta && typeof run.meta === 'object' ? run.meta : {};
+  const turn = document.createElement('article');
+  turn.className = `code-tl-turn is-${run.status}`;
+
   const summary = document.createElement('button');
   summary.type = 'button';
-  summary.className = 'code-run-summary';
+  summary.className = 'code-run-summary code-tl-head';
   summary.setAttribute('aria-expanded', 'false');
-  const glyph = document.createElement('span');
-  glyph.className = 'code-run-glyph';
-  glyph.textContent = runStatusGlyph(run.status);
-  const time = document.createElement('span');
-  time.className = 'code-run-time';
-  time.textContent = runTime(run.started_at);
+  const chev = document.createElement('span');
+  chev.className = 'code-project-caret';
+  chev.textContent = '▸';
   const preview = document.createElement('span');
-  preview.className = 'code-run-preview';
+  preview.className = 'code-tl-title';
   preview.textContent = runPreview(run.instruction);
-  summary.append(glyph, time, preview);
+  preview.title = run.instruction || '';
+  const when = document.createElement('span');
+  when.className = 'code-tl-when';
+  when.textContent = runTime(run.started_at) + (run.status === 'error' ? ' ✕' : '');
+  summary.append(chev, preview, when);
+  if (meta.run_mode === 'plan') {
+    const badge = document.createElement('span');
+    badge.className = 'code-tl-badge is-plan';
+    badge.textContent = 'PLAN';
+    summary.appendChild(badge);
+  }
+  if (meta.isolated) {
+    const badge = document.createElement('span');
+    badge.className = 'code-tl-badge';
+    badge.textContent = 'ISO';
+    summary.appendChild(badge);
+  }
+  const stat = meta.diffstat;
+  summary.appendChild(countsSpan(stat?.add || 0, stat?.del || 0));
 
   const detail = document.createElement('div');
-  detail.className = 'code-run-detail';
+  detail.className = 'code-tl-body';
   detail.hidden = true;
+
   const instruction = document.createElement('div');
   instruction.className = 'code-run-instruction';
   instruction.textContent = run.instruction || '';
   detail.appendChild(instruction);
 
-  const meta = run.meta && typeof run.meta === 'object' ? run.meta : {};
   const metaParts = [];
   if (meta.run_mode) metaParts.push(`mode: ${meta.run_mode}`);
-  if (meta.isolated) metaParts.push('isolated');
   if (meta.model) metaParts.push(`model: ${String(meta.model).split('/').pop()}`);
-  if (Array.isArray(meta.skills) && meta.skills.length) {
-    metaParts.push(`skills: ${meta.skills.join(', ')}`);
-  }
+  if (Array.isArray(meta.skills) && meta.skills.length) metaParts.push(`skills: ${meta.skills.join(', ')}`);
   if (metaParts.length) {
     const metaLine = document.createElement('div');
     metaLine.className = 'code-run-meta';
     metaLine.textContent = metaParts.join(' · ');
     detail.appendChild(metaLine);
+  }
+
+  if (run.status === 'running') {
+    const live = document.createElement('div');
+    live.className = 'code-run-meta';
+    live.textContent = 'in progress…';
+    detail.appendChild(live);
+  }
+
+  const statFiles = Array.isArray(stat?.files) ? stat.files : null;
+  if (statFiles) {
+    detail.appendChild(tlSection('CHANGES', String(statFiles.length), tlFileRows(run, statFiles)));
+    const folders = tlFolderRows(statFiles);
+    detail.appendChild(tlSection('FOLDERS', String(folders.count), folders.body));
+  } else if (Array.isArray(run.files_touched) && run.files_touched.length) {
+    // pre-summary runs: touched paths without per-file counts
+    detail.appendChild(tlSection(
+      'CHANGES', String(run.files_touched.length),
+      tlFileRows(run, run.files_touched.map((p) => ({ path: p })))
+    ));
+  }
+  if (meta.tools) {
+    const total = Object.values(meta.tools.counts || {}).reduce((n, x) => n + x, 0);
+    detail.appendChild(tlSection('TOOLS', String(total), tlToolsBody(meta.tools)));
   }
 
   const comments = Array.isArray(meta.comments) ? meta.comments : [];
@@ -1627,31 +1863,18 @@ function runRow(run) {
     detail.appendChild(list);
   }
 
-  const files = Array.isArray(run.files_touched) ? run.files_touched : [];
-  if (files.length) {
-    const chips = document.createElement('div');
-    chips.className = 'code-run-files';
-    for (const path of files) {
-      const chip = document.createElement('span');
-      chip.className = 'code-touched-chip';
-      chip.textContent = path.split('/').filter(Boolean).pop() || path;
-      chip.title = path;
-      chips.appendChild(chip);
-    }
-    detail.appendChild(chips);
-  }
-
   const log = document.createElement('pre');
   log.className = 'code-run-log';
   log.textContent = run.log_tail || '(no log captured)';
-  detail.appendChild(log);
+  detail.appendChild(tlSection('LOG', '', (() => { const b = document.createElement('div'); b.appendChild(log); return b; })(), false));
+
   const actions = document.createElement('div');
   actions.className = 'code-run-actions';
   if (run.ckpt_before && run.ckpt_after) {
     const showDiff = document.createElement('button');
     showDiff.type = 'button';
     showDiff.className = 'hud-mini-button';
-    showDiff.textContent = 'SHOW DIFF';
+    showDiff.textContent = 'FULL DIFF';
     showDiff.addEventListener('click', () => showRunDiff(run));
     actions.appendChild(showDiff);
   }
@@ -1672,12 +1895,14 @@ function runRow(run) {
   });
   actions.appendChild(remove);
   detail.appendChild(actions);
+
   summary.addEventListener('click', () => {
     detail.hidden = !detail.hidden;
+    turn.classList.toggle('is-open', !detail.hidden);
     summary.setAttribute('aria-expanded', detail.hidden ? 'false' : 'true');
   });
-  row.append(summary, detail);
-  return row;
+  turn.append(summary, detail);
+  return turn;
 }
 
 async function loadRuns() {
@@ -1694,9 +1919,26 @@ async function loadRuns() {
     if (!state.runsOpen || state.rootId !== rootId) return;
     refs.diffCards.replaceChildren();
     const runs = Array.isArray(payload.runs) ? payload.runs : [];
+    // Project-as-a-whole strip: run count + aggregate ± across listed runs.
+    const strip = document.createElement('div');
+    strip.className = 'code-tl-proj';
+    const rootName = document.createElement('b');
+    rootName.textContent = (currentRoot()?.label || rootId).toUpperCase();
+    const tally = document.createElement('span');
+    const withStats = runs.filter((r) => r.meta?.diffstat);
+    const files = new Set(withStats.flatMap((r) => r.meta.diffstat.files.map((f) => f.path)));
+    tally.textContent = `${payload.total ?? runs.length} runs · ${files.size} files`;
+    strip.append(rootName, tally, countsSpan(
+      withStats.reduce((n, r) => n + (r.meta.diffstat.add || 0), 0),
+      withStats.reduce((n, r) => n + (r.meta.diffstat.del || 0), 0)
+    ));
+    refs.diffCards.appendChild(strip);
+    const lane = document.createElement('div');
+    lane.className = 'code-tl-lane';
+    refs.diffCards.appendChild(lane);
     for (const run of runs) {
       const row = runRow(run);
-      refs.diffCards.appendChild(row);
+      lane.appendChild(row);
       if (state.pendingExpandRun && run.id === state.pendingExpandRun) {
         row.querySelector('.code-run-summary')?.click();
         row.scrollIntoView({ block: 'nearest' });
@@ -2324,6 +2566,7 @@ function initCodePanel() {
     refs.modelSelect.dataset.auto = refs.modelSelect.value === '' ? 'true' : 'false';
   });
   refs.hostSelect?.addEventListener('change', () => setCodeHost(refs.hostSelect.value, true));
+  document.getElementById('code-review-close')?.addEventListener('click', closeDiffReviewView);
   refs.settingsToggle?.addEventListener('click', () => toggleSettings());
   refs.fontSelect?.addEventListener('change', () => applyUiFont(refs.fontSelect.value, true));
   refs.fontSize?.addEventListener('change', () => applyReadSize(parseInt(refs.fontSize.value, 10), true));
