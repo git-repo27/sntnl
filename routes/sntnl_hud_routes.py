@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import time
+import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, Optional
 
@@ -21,6 +22,7 @@ from core.database import (
     ScheduledTask,
     SessionLocal,
     WorkspaceAgentRun,
+    WorkspaceChat,
     utcnow_naive,
 )
 from core.database import Session as ChatSession
@@ -946,6 +948,112 @@ def setup_sntnl_hud_routes(task_scheduler=None) -> APIRouter:
             if swept:
                 db.commit()
             return {"runs": [_workspace_run_payload(run) for run in runs], "total": total}
+        finally:
+            db.close()
+
+    def _chat_payload(chat: WorkspaceChat) -> Dict[str, Any]:
+        return {
+            "id": chat.id,
+            "root_id": chat.root_id,
+            "kind": chat.kind,
+            "parent_id": chat.parent_id,
+            "title": chat.title,
+            "created_at": _to_iso(chat.created_at),
+        }
+
+    @router.post("/api/sntnl/workspace/{root_id}/chats")
+    async def workspace_chat_create(request: Request, root_id: str):
+        """Create a folder, chat, or sub-chat node (depth: folder→chat→sub-chat)."""
+        _workspace_guards(request)
+        _workspace_root(root_id)
+        body = await request.json()
+        title = str(body.get("title") or "").strip()
+        kind = str(body.get("kind") or "chat").strip()
+        parent_id = body.get("parent_id")
+        if not 1 <= len(title) <= 120:
+            raise HTTPException(400, "title required (1-120 chars)")
+        if kind not in ("folder", "chat"):
+            raise HTTPException(400, "invalid kind")
+        if parent_id is not None and not isinstance(parent_id, str):
+            raise HTTPException(400, "invalid parent_id")
+
+        db = SessionLocal()
+        try:
+            parent = None
+            if parent_id:
+                parent = (
+                    db.query(WorkspaceChat)
+                    .filter(WorkspaceChat.id == parent_id, WorkspaceChat.root_id == root_id)
+                    .first()
+                )
+                if parent is None:
+                    raise HTTPException(404, "parent not found")
+                if kind == "folder":
+                    raise HTTPException(400, "folders cannot be nested")
+                if parent.kind == "chat" and parent.parent_id:
+                    grand = (
+                        db.query(WorkspaceChat)
+                        .filter(WorkspaceChat.id == parent.parent_id)
+                        .first()
+                    )
+                    if grand is not None and grand.kind == "chat":
+                        raise HTTPException(400, "sub-chats cannot have sub-chats")
+            chat = WorkspaceChat(
+                id=f"wc{uuid.uuid4().hex[:12]}",
+                root_id=root_id,
+                kind=kind,
+                parent_id=parent.id if parent else None,
+                title=title,
+            )
+            db.add(chat)
+            db.commit()
+            db.refresh(chat)
+            return _chat_payload(chat)
+        finally:
+            db.close()
+
+    @router.get("/api/sntnl/workspace/{root_id}/chats")
+    async def workspace_chats(request: Request, root_id: str):
+        _workspace_guards(request)
+        _workspace_root(root_id)
+        db = SessionLocal()
+        try:
+            rows = (
+                db.query(WorkspaceChat)
+                .filter(WorkspaceChat.root_id == root_id)
+                .order_by(WorkspaceChat.created_at.asc())
+                .all()
+            )
+            return {"chats": [_chat_payload(row) for row in rows]}
+        finally:
+            db.close()
+
+    @router.delete("/api/sntnl/workspace/chats/{chat_id}")
+    async def workspace_chat_delete(request: Request, chat_id: str):
+        """Delete a node and its descendants; runs are left unfiled, untouched."""
+        _workspace_guards(request)
+        if not isinstance(chat_id, str) or WORKSPACE_RUN_ID_RE.fullmatch(chat_id) is None:
+            raise HTTPException(400, "invalid chat id")
+        db = SessionLocal()
+        try:
+            chat = db.query(WorkspaceChat).filter(WorkspaceChat.id == chat_id).first()
+            if chat is None:
+                raise HTTPException(404, "Chat not found")
+            doomed = [chat.id]
+            children = db.query(WorkspaceChat).filter(WorkspaceChat.parent_id == chat.id).all()
+            doomed.extend(c.id for c in children)
+            grandchildren = (
+                db.query(WorkspaceChat)
+                .filter(WorkspaceChat.parent_id.in_([c.id for c in children]))
+                .all()
+                if children else []
+            )
+            doomed.extend(g.id for g in grandchildren)
+            db.query(WorkspaceChat).filter(WorkspaceChat.id.in_(doomed)).delete(
+                synchronize_session=False
+            )
+            db.commit()
+            return {"deleted": doomed}
         finally:
             db.close()
 

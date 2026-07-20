@@ -80,6 +80,9 @@ const state = {
   reviewComments: [],
   sideTab: 'files',
   projectRuns: {},
+  projectChats: {},
+  projectsOpen: new Set(),
+  activeChat: null,
   statusTimer: null
 };
 
@@ -388,6 +391,183 @@ async function openProjectRun(rootId, runId) {
   else await loadRuns();
 }
 
+async function projectChatsFor(rootId, force = false) {
+  const cached = state.projectChats[rootId];
+  if (!force && cached && Date.now() - cached.at < 30000) return cached.chats;
+  const payload = await fetchJson(rootApi(rootId, '/chats'));
+  const chats = Array.isArray(payload.chats) ? payload.chats : [];
+  state.projectChats[rootId] = { at: Date.now(), chats };
+  return chats;
+}
+
+function renderChatPill() {
+  const pill = document.getElementById('code-chat-pill');
+  if (!pill) return;
+  pill.replaceChildren();
+  if (!state.activeChat) { pill.hidden = true; return; }
+  const label = document.createElement('span');
+  label.textContent = `CHAT: ${state.activeChat.title}`;
+  const clear = document.createElement('button');
+  clear.type = 'button';
+  clear.textContent = '×';
+  clear.setAttribute('aria-label', 'Detach from chat');
+  clear.addEventListener('click', () => { state.activeChat = null; renderChatPill(); });
+  pill.append(label, clear);
+  pill.hidden = false;
+}
+
+function setActiveChat(chat) {
+  state.activeChat = chat ? { id: chat.id, title: chat.title } : null;
+  renderChatPill();
+  if (chat) flashStatus(`RUNS ATTACH TO: ${chat.title}`);
+}
+
+let chatCreateBusy = false;
+
+async function createChatNode(rootId, kind, parentId, promptText) {
+  if (chatCreateBusy) return null;
+  chatCreateBusy = true;
+  try {
+    const title = (window.prompt(promptText) || '').trim();
+    if (!title) return null;
+    const node = await fetchJson(rootApi(rootId, '/chats'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title, kind, parent_id: parentId || null })
+    });
+    await projectChatsFor(rootId, true);
+    renderProjects();
+    return node;
+  } catch (error) {
+    flashStatus(`CREATE: ${error.message}`, true);
+    return null;
+  } finally {
+    chatCreateBusy = false;
+  }
+}
+
+async function deleteChatNode(rootId, node) {
+  if (!window.confirm(`Delete "${node.title}"? Runs stay, they just become unfiled.`)) return;
+  try {
+    await fetchJson(`/api/sntnl/workspace/chats/${encodeURIComponent(node.id)}`, { method: 'DELETE' });
+    if (state.activeChat && state.activeChat.id === node.id) setActiveChat(null);
+    await projectChatsFor(rootId, true);
+    renderProjects();
+  } catch (error) {
+    flashStatus(`DELETE: ${error.message}`, true);
+  }
+}
+
+function projectRunItem(rootId, run) {
+  const item = document.createElement('button');
+  item.type = 'button';
+  item.className = 'code-project-run';
+  const glyph = document.createElement('span');
+  glyph.className = 'code-run-glyph';
+  glyph.textContent = runStatusGlyph(run.status);
+  const text = document.createElement('span');
+  text.className = 'code-project-run-text';
+  text.textContent = runPreview(run.instruction);
+  text.title = run.instruction || '';
+  const when = document.createElement('span');
+  when.className = 'code-project-run-when';
+  when.textContent = relTime(run.started_at);
+  item.append(glyph, text, when);
+  item.addEventListener('click', () => openProjectRun(rootId, run.id));
+  return item;
+}
+
+function chatNodeRow(rootId, node, depth, kids) {
+  const wrap = document.createElement('div');
+  const row = document.createElement('div');
+  row.className = `code-project-node is-${node.kind}${node.parent_kind === 'chat' ? ' is-subchat' : ''}`;
+  row.style.paddingLeft = `${10 + depth * 14}px`;
+  const caret = document.createElement('span');
+  caret.className = 'code-project-caret';
+  caret.textContent = kids.childElementCount ? '▸' : '·';
+  const name = document.createElement('button');
+  name.type = 'button';
+  name.className = 'code-project-node-name';
+  name.textContent = node.title;
+  name.title = node.kind === 'folder'
+    ? 'Folder'
+    : 'Click: attach new runs to this chat';
+  const tools = document.createElement('span');
+  tools.className = 'code-project-node-tools';
+  if (node.kind === 'chat' && node.parent_kind !== 'chat') {
+    const addSub = document.createElement('button');
+    addSub.type = 'button';
+    addSub.textContent = '+SUB';
+    addSub.title = 'New sub-chat (an execution of this plan)';
+    addSub.addEventListener('click', () => createChatNode(rootId, 'chat', node.id, `Sub-chat of "${node.title}":`));
+    tools.appendChild(addSub);
+  }
+  if (node.kind === 'folder') {
+    const addChat = document.createElement('button');
+    addChat.type = 'button';
+    addChat.textContent = '+CHAT';
+    addChat.title = 'New chat in this folder';
+    addChat.addEventListener('click', () => createChatNode(rootId, 'chat', node.id, `Chat in "${node.title}":`));
+    tools.appendChild(addChat);
+  }
+  const del = document.createElement('button');
+  del.type = 'button';
+  del.textContent = '×';
+  del.title = 'Delete';
+  del.addEventListener('click', () => deleteChatNode(rootId, node));
+  tools.appendChild(del);
+  const toggleKids = () => {
+    if (!kids.childElementCount) return;
+    kids.hidden = !kids.hidden;
+    caret.textContent = kids.hidden ? '▸' : '▾';
+  };
+  caret.addEventListener('click', toggleKids);
+  name.addEventListener('click', () => {
+    if (node.kind === 'folder') toggleKids();
+    else { setActiveChat(node); toggleKids(); }
+  });
+  row.append(caret, name, tools);
+  kids.hidden = false;
+  if (kids.childElementCount) caret.textContent = '▾';
+  wrap.append(row, kids);
+  return wrap;
+}
+
+function buildChatTree(rootId, chats, runs, depthBase) {
+  const byParent = new Map();
+  for (const chat of chats) {
+    const key = chat.parent_id || '';
+    if (!byParent.has(key)) byParent.set(key, []);
+    byParent.get(key).push(chat);
+  }
+  const byId = new Map(chats.map((c) => [c.id, c]));
+  const runsByChat = new Map();
+  const unfiled = [];
+  for (const run of runs) {
+    const cid = run.meta && run.meta.chat_id;
+    if (cid && byId.has(cid)) {
+      if (!runsByChat.has(cid)) runsByChat.set(cid, []);
+      runsByChat.get(cid).push(run);
+    } else unfiled.push(run);
+  }
+  const renderNode = (node, depth) => {
+    node.parent_kind = node.parent_id ? (byId.get(node.parent_id) || {}).kind : null;
+    const kids = document.createElement('div');
+    for (const child of byParent.get(node.id) || []) {
+      kids.appendChild(renderNode(child, depth + 1));
+    }
+    for (const run of runsByChat.get(node.id) || []) {
+      const item = projectRunItem(rootId, run);
+      item.style.paddingLeft = `${24 + (depth + 1) * 14}px`;
+      kids.appendChild(item);
+    }
+    return chatNodeRow(rootId, node, depth, kids);
+  };
+  const frag = document.createDocumentFragment();
+  for (const top of byParent.get('') || []) frag.appendChild(renderNode(top, depthBase));
+  return { tree: frag, unfiled };
+}
+
 function renderProjects() {
   if (!refs.projects) return;
   refs.projects.replaceChildren();
@@ -403,54 +583,72 @@ function renderProjects() {
     name.textContent = root.label || root.id;
     name.title = root.path;
     row.append(caret, name);
-    const runsBox = document.createElement('div');
-    runsBox.className = 'code-project-runs';
-    runsBox.hidden = true;
-    row.addEventListener('click', async () => {
-      runsBox.hidden = !runsBox.hidden;
-      caret.textContent = runsBox.hidden ? '▸' : '▾';
-      if (runsBox.hidden || runsBox.childElementCount) return;
-      runsBox.replaceChildren();
+    const box = document.createElement('div');
+    box.className = 'code-project-runs';
+    box.hidden = true;
+    let loaded = false;
+    const load = async () => {
+      box.replaceChildren();
       const loading = document.createElement('div');
       loading.className = 'code-project-empty';
       loading.textContent = 'loading…';
-      runsBox.appendChild(loading);
+      box.appendChild(loading);
       try {
-        const runs = await projectRunsFor(root.id);
-        runsBox.replaceChildren();
-        if (!runs.length) {
+        const [chats, runs] = await Promise.all([
+          projectChatsFor(root.id),
+          projectRunsFor(root.id)
+        ]);
+        box.replaceChildren();
+        const toolbar = document.createElement('div');
+        toolbar.className = 'code-project-toolbar';
+        const addFolder = document.createElement('button');
+        addFolder.type = 'button';
+        addFolder.className = 'hud-mini-button';
+        addFolder.textContent = '+ FOLDER';
+        addFolder.addEventListener('click', () => createChatNode(root.id, 'folder', null, 'Folder name:'));
+        const addChat = document.createElement('button');
+        addChat.type = 'button';
+        addChat.className = 'hud-mini-button';
+        addChat.textContent = '+ CHAT';
+        addChat.title = 'New chat (e.g. a planning session)';
+        addChat.addEventListener('click', () => createChatNode(root.id, 'chat', null, 'Chat name:'));
+        toolbar.append(addFolder, addChat);
+        box.appendChild(toolbar);
+        const { tree, unfiled } = buildChatTree(root.id, chats, runs, 1);
+        box.appendChild(tree);
+        for (const run of unfiled) {
+          box.appendChild(projectRunItem(root.id, run));
+        }
+        if (!chats.length && !runs.length) {
           const empty = document.createElement('div');
           empty.className = 'code-project-empty';
-          empty.textContent = 'no runs yet';
-          runsBox.appendChild(empty);
+          empty.textContent = 'no chats or runs yet';
+          box.appendChild(empty);
         }
-        for (const run of runs) {
-          const item = document.createElement('button');
-          item.type = 'button';
-          item.className = 'code-project-run';
-          const glyph = document.createElement('span');
-          glyph.className = 'code-run-glyph';
-          glyph.textContent = runStatusGlyph(run.status);
-          const text = document.createElement('span');
-          text.className = 'code-project-run-text';
-          text.textContent = runPreview(run.instruction);
-          text.title = run.instruction || '';
-          const when = document.createElement('span');
-          when.className = 'code-project-run-when';
-          when.textContent = relTime(run.started_at);
-          item.append(glyph, text, when);
-          item.addEventListener('click', () => openProjectRun(root.id, run.id));
-          runsBox.appendChild(item);
-        }
+        loaded = true;
       } catch (error) {
-        runsBox.replaceChildren();
+        box.replaceChildren();
         const failed = document.createElement('div');
         failed.className = 'code-project-empty';
-        failed.textContent = `runs: ${error.message}`;
-        runsBox.appendChild(failed);
+        failed.textContent = `load: ${error.message}`;
+        box.appendChild(failed);
+      }
+    };
+    row.addEventListener('click', async () => {
+      box.hidden = !box.hidden;
+      caret.textContent = box.hidden ? '▸' : '▾';
+      if (box.hidden) state.projectsOpen.delete(root.id);
+      else {
+        state.projectsOpen.add(root.id);
+        if (!loaded) await load();
       }
     });
-    refs.projects.append(row, runsBox);
+    refs.projects.append(row, box);
+    if (state.projectsOpen.has(root.id)) {
+      box.hidden = false;
+      caret.textContent = '▾';
+      load();
+    }
   }
   if (!state.roots.length) {
     const empty = document.createElement('div');
@@ -1009,7 +1207,12 @@ async function runAgent() {
       instruction,
       session_id: sessionId,
       ckpt_before: beforeRef || null,
-      meta: { skills: runSkills, run_mode: runMode, isolated: runIsolated }
+      meta: {
+        skills: runSkills,
+        run_mode: runMode,
+        isolated: runIsolated,
+        chat_id: state.activeChat?.id || null
+      }
     });
 
     const form = new FormData();
@@ -1863,6 +2066,8 @@ function initCodePanel() {
     state.openTools = [];
     state.thisRun = false;
     state.reviewComments = [];
+    state.activeChat = null;
+    renderChatPill();
     renderReviewStrip();
     setRunsOpen(false);
     renderTouchedFiles();

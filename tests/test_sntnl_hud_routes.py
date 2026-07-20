@@ -1372,6 +1372,67 @@ def test_workspace_run_meta_merge_roundtrip_and_validation(
     )
 
 
+def test_workspace_chat_hierarchy_create_constraints_and_delete_cascade(
+    monkeypatch, authenticated_client, workspace_run_db, tmp_path
+):
+    """folder → chat → sub-chat, depth capped; delete cascades nodes only."""
+    monkeypatch.setattr(
+        hud_routes,
+        "list_roots",
+        lambda: {"r1": {"id": "r1", "label": "R1", "path": str(tmp_path)}},
+    )
+    post = lambda body: authenticated_client.post(  # noqa: E731
+        "/api/sntnl/workspace/r1/chats", json=body
+    )
+    folder = post({"title": "Arc plans", "kind": "folder"})
+    assert folder.status_code == 200 and folder.json()["kind"] == "folder"
+    chat = post({"title": "Voice v2 plan", "parent_id": folder.json()["id"]})
+    assert chat.status_code == 200
+    sub = post({"title": "Execution 1", "parent_id": chat.json()["id"]})
+    assert sub.status_code == 200
+
+    # constraints
+    assert post({"title": "x", "kind": "folder", "parent_id": folder.json()["id"]}).status_code == 400
+    assert post({"title": "too deep", "parent_id": sub.json()["id"]}).status_code == 400
+    assert post({"title": "", "kind": "chat"}).status_code == 400
+    assert post({"title": "orphan", "parent_id": "wcmissing00000"}).status_code == 404
+
+    listed = authenticated_client.get("/api/sntnl/workspace/r1/chats").json()["chats"]
+    assert {c["title"] for c in listed} == {"Arc plans", "Voice v2 plan", "Execution 1"}
+
+    deleted = authenticated_client.delete(
+        f"/api/sntnl/workspace/chats/{folder.json()['id']}"
+    )
+    assert deleted.status_code == 200
+    assert len(deleted.json()["deleted"]) == 3  # folder + chat + sub-chat
+    assert authenticated_client.get("/api/sntnl/workspace/r1/chats").json()["chats"] == []
+
+
+def test_workspace_chat_routes_require_admin(monkeypatch):
+    if not app_module.AUTH_ENABLED:
+        pytest.skip("auth middleware was disabled when app.py was imported")
+
+    monkeypatch.setattr(
+        app_module.auth_manager,
+        "_config",
+        {"users": {"bob": {"password_hash": "hash", "is_admin": False}}},
+    )
+    monkeypatch.setattr(
+        app_module.auth_manager,
+        "_sessions",
+        {_TOKEN: {"username": "bob", "expiry": time.time() + 3600}},
+    )
+    client = TestClient(app_module.app, follow_redirects=False)
+    assert client.post(
+        "/api/sntnl/workspace/r1/chats",
+        cookies={SESSION_COOKIE: _TOKEN},
+        json={"title": "x"},
+    ).status_code == 403
+    assert client.delete(
+        "/api/sntnl/workspace/chats/wcabc123", cookies={SESSION_COOKIE: _TOKEN}
+    ).status_code == 403
+
+
 def test_brain_search_merges_kinds_and_keeps_labels_short(monkeypatch):
     """Second-brain search (B1): notes + memories + documents by text match,
     same short-label + deep-link row shape as the trail."""

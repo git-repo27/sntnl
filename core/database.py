@@ -704,6 +704,23 @@ class WorkspaceAgentRun(Base):
     )
 
 
+class WorkspaceChat(Base):
+    """Folder/chat/sub-chat hierarchy organizing CODE workspace agent runs.
+
+    kind 'folder' groups chats; a chat whose parent is another chat is a
+    sub-chat (plan → executions). Runs reference chats via meta.chat_id —
+    deleting a chat leaves its runs unfiled, never deletes them.
+    """
+    __tablename__ = "sntnl_workspace_chats"
+
+    id         = Column(String, primary_key=True)
+    root_id    = Column(String, nullable=False, index=True)
+    kind       = Column(String, nullable=False, default="chat")  # folder|chat
+    parent_id  = Column(String, nullable=True, index=True)
+    title      = Column(String, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=utcnow_naive)
+
+
 class Memory(Base):
     """
     SQLAlchemy model for Memory table.

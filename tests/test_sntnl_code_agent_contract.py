@@ -46,7 +46,12 @@ def test_agent_run_sends_skills_mode_and_history_meta():
     src = _src()
     assert "form.append('skills', JSON.stringify(runSkills))" in src
     assert "form.append('run_mode', runMode)" in src
-    assert "meta: { skills: runSkills, run_mode: runMode, isolated: runIsolated }" in src
+    # Run-history meta must carry the run's configuration (field-level pins —
+    # the literal's formatting is free to change).
+    assert "skills: runSkills" in src
+    assert "run_mode: runMode" in src
+    assert "isolated: runIsolated" in src
+    assert "chat_id: state.activeChat?.id || null" in src
 
 
 def test_skill_picker_and_mode_controls_are_keyboard_wired():
