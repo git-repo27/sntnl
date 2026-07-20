@@ -136,6 +136,11 @@ Reviews: `docs/reviews/2026-07-13-deep-code-review.md` (Codex, 18 P1/14 P2)
       Cursor-style git tint in explorer (M/U + dirty dirs). All
       harness-verified except the post-run tree block (fires only on a
       live agent run — verify when a model is plugged).
+- [x] Chats batch @ 53d6b8b (2026-07-19, Claude-built): PROJECTS folders →
+      chats → sub-chats (sntnl_workspace_chats, depth-capped CRUD, runs
+      attach via meta.chat_id + composer pill; plan → executions model);
+      wrap-safe diff headers at any width; APPLY/REJECT +2pt, danger-hover
+      fixed; creation double-submit guard.
 - [ ] OWNER: interactive smoke after a model is plugged (voice partials
       check + CODE cockpit flows incl. the post-run CHANGED FILES tree).
 - P2 notes from Chunk 1 sweep: only `shell` grants full tool access (a
