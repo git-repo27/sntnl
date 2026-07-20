@@ -1203,7 +1203,8 @@ function settleWorkEntry(chunk, rootPath) {
       ok: !failed,
       // Gate telemetry must never guess: only commands whose exit code
       // actually arrived can count as a real pass/fail.
-      exitKnown: succeeded || failed
+      exitKnown: succeeded || failed,
+      ts: Date.now()
     });
   }
   work.marker.textContent = succeeded ? '✓' : (failed ? '✕' : '·');
@@ -1356,6 +1357,11 @@ function persistTurnSummary(runId, files) {
     counts: calls.reduce((m, c) => { m[c.tool] = (m[c.tool] || 0) + 1; return m; }, {})
   };
   const merge = { diffstat, tools };
+  // Ordered call trail for the THIS RUN replay — grouped `tools` lists lose
+  // interleaving, so persist the sequence too (small keys, capped).
+  merge.calls = calls.slice(0, 60).map((c) => ({
+    t: c.tool, n: c.path || c.command || '', ok: c.ok, ts: c.ts || null
+  }));
   const gates = calls.filter(
     (c) => c.tool === 'bash' && c.exitKnown && GATE_COMMAND_RE.test(String(c.command || ''))
   );
@@ -2726,10 +2732,11 @@ async function renderThisRunView() {
   refs.diffCards.replaceChildren(runMessage('LOADING THIS RUN…'));
   try {
     const query = new URLSearchParams({ from_ref: lr.beforeRef, to_ref: lr.afterRef });
-    const [run, diffPayload, treePayload] = await Promise.all([
+    const [run, diffPayload, treePayload, runsPayload] = await Promise.all([
       fetchJson(`/api/sntnl/workspace/runs/${encodeURIComponent(lr.runId)}`).catch(() => null),
       fetchJson(`/api/sntnl/workspace/${encodeURIComponent(rootId)}/checkpoint-diff?${query}`),
-      fetchJson(`/api/sntnl/workspace/${encodeURIComponent(rootId)}/diff`).catch(() => null)
+      fetchJson(`/api/sntnl/workspace/${encodeURIComponent(rootId)}/diff`).catch(() => null),
+      fetchJson(`/api/sntnl/workspace/${encodeURIComponent(rootId)}/runs?limit=6&offset=0`).catch(() => null)
     ]);
     if (!state.thisRun || state.rootId !== rootId) return;
     queueUiUpdaters = [];
@@ -2749,17 +2756,25 @@ async function renderThisRunView() {
 
     refs.diffCards.replaceChildren();
     refs.diffCards.appendChild(thisRunHeader(runObj, files));
-    if (files.length) {
-      refs.diffCards.appendChild(tlSection('CHANGES', String(files.length), tlFileRows(runObj, files)));
-      const folders = tlFolderRows(files);
-      refs.diffCards.appendChild(tlSection('FOLDERS', String(folders.count), folders.body));
+    const calls = Array.isArray(runObj.meta?.calls) ? runObj.meta.calls : null;
+    if (calls?.length) {
+      // Winner design (2a-i / i1-b): the run replayed as ordered moments.
+      refs.diffCards.appendChild(thisRunReplay(runObj, calls, files));
+      refs.diffCards.appendChild(thisRunOutcome(runObj, files));
     } else {
-      refs.diffCards.appendChild(runMessage('NO CHANGES THIS RUN'));
-    }
-    const tools = runObj.meta?.tools;
-    if (tools) {
-      const total = Object.values(tools.counts || {}).reduce((n, x) => n + x, 0);
-      refs.diffCards.appendChild(tlSection('TOOLS', String(total), tlToolsBody(tools)));
+      // Pre-trail runs (no ordered calls persisted): keep the section rail.
+      if (files.length) {
+        refs.diffCards.appendChild(tlSection('CHANGES', String(files.length), tlFileRows(runObj, files)));
+        const folders = tlFolderRows(files);
+        refs.diffCards.appendChild(tlSection('FOLDERS', String(folders.count), folders.body));
+      } else {
+        refs.diffCards.appendChild(runMessage('NO CHANGES THIS RUN'));
+      }
+      const tools = runObj.meta?.tools;
+      if (tools) {
+        const total = Object.values(tools.counts || {}).reduce((n, x) => n + x, 0);
+        refs.diffCards.appendChild(tlSection('TOOLS', String(total), tlToolsBody(tools)));
+      }
     }
     if (runObj.log_tail) {
       const log = document.createElement('pre');
@@ -2769,11 +2784,245 @@ async function renderThisRunView() {
       box.appendChild(log);
       refs.diffCards.appendChild(tlSection('LOG', '', box, false));
     }
+    refs.diffCards.appendChild(agentsMonitor(
+      Array.isArray(runsPayload?.runs) ? runsPayload.runs : []
+    ));
   } catch (error) {
     if (!state.thisRun || state.rootId !== rootId) return;
     const text = error.status === 400 ? 'checkpoints pruned' : `THIS RUN: ${error.message}`;
     refs.diffCards.replaceChildren(runMessage(text, true));
   }
+}
+
+// Template-derived phases (no LLM): reads before any write = EXPLORE, writes
+// = BUILD (REPAIR after a red gate), gate commands = VERIFY, other commands
+// after a red gate = DEBUG. Hover swaps the row's timestamp for its phase.
+function derivePhases(calls) {
+  let wrote = false;
+  let redGate = false;
+  return calls.map((c) => {
+    const text = String(c.n || '');
+    if ((c.t === 'bash' || c.t === 'python') && GATE_COMMAND_RE.test(text)) {
+      redGate = c.ok === false;
+      return 'VERIFY';
+    }
+    if (c.t === 'write_file' || c.t === 'edit_file') {
+      wrote = true;
+      return redGate ? 'REPAIR' : 'BUILD';
+    }
+    if (c.t === 'bash' || c.t === 'python') return redGate ? 'DEBUG' : (wrote ? 'BUILD' : 'EXPLORE');
+    return redGate ? 'DEBUG' : (wrote ? 'BUILD' : 'EXPLORE');
+  });
+}
+
+const REPLAY_GLYPHS = { read_file: '⌕', grep: '⌕', glob: '⌕', ls: '⌕', write_file: '✎', edit_file: '✎', bash: '$', python: '$' };
+
+function thisRunReplay(run, calls, files) {
+  const byPath = new Map(files.map((f) => [f.path, f]));
+  const phases = derivePhases(calls);
+  const lane = document.createElement('div');
+  lane.className = 'code-sb-lane';
+  calls.forEach((c, i) => {
+    const mo = document.createElement('div');
+    const isWrite = c.t === 'write_file' || c.t === 'edit_file';
+    mo.className = `code-sb-mo${isWrite ? ' is-write' : ''}${c.ok === false ? ' is-fail' : ''}`;
+    const row = document.createElement('div');
+    row.className = 'code-tl-row';
+    row.setAttribute('role', 'button');
+    row.tabIndex = 0;
+    const g = document.createElement('span');
+    g.className = 'code-sb-glyph';
+    g.textContent = REPLAY_GLYPHS[c.t] || '·';
+    const name = document.createElement('span');
+    name.className = 'code-tl-rowname';
+    const verb = { read_file: 'read', write_file: 'wrote', edit_file: 'edited', grep: 'grep', glob: 'glob', ls: 'ls' }[c.t];
+    name.textContent = verb ? `${verb} ${c.n}` : (c.n || c.t);
+    name.title = c.n || c.t;
+    row.append(g, name);
+    if (c.ts) {
+      const when = document.createElement('span');
+      when.className = 'code-tl-when code-sb-when';
+      when.textContent = runTime(c.ts);
+      row.appendChild(when);
+    }
+    const phase = document.createElement('span');
+    phase.className = 'code-sb-phase';
+    phase.textContent = phases[i];
+    row.appendChild(phase);
+    if (c.ok === false) {
+      const bad = document.createElement('span');
+      bad.className = 'code-cd-fstat is-d';
+      bad.textContent = '✕';
+      row.appendChild(bad);
+    }
+    const file = isWrite ? byPath.get(c.n) : null;
+    if (file) row.appendChild(countsSpan(file.add || 0, file.del || 0));
+    if (isWrite && c.n) {
+      const open = () => {
+        const e = queueEntry(c.n);
+        if (e && e.status !== 'applied' && e.status !== 'rejected') openQueueReview(c.n);
+        else openTurnFileReview(run, c.n);
+      };
+      row.addEventListener('click', open);
+      row.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); }
+      });
+    }
+    mo.appendChild(row);
+    lane.appendChild(mo);
+  });
+  return lane;
+}
+
+function thisRunOutcome(run, files) {
+  const box = document.createElement('div');
+  box.className = `code-sb-outcome${run.status === 'done' && run.meta?.gate?.ok !== false ? ' is-ok' : ''}`;
+  const bits = [];
+  bits.push(run.status === 'done' ? '✓ run complete' : `✕ run ${run.status}`);
+  if (run.meta?.gate) bits.push(run.meta.gate.ok ? 'gate ✓' : 'red gate');
+  if (run.meta?.commit_rev) bits.push(`◆ ${String(run.meta.commit_rev).slice(0, 7)}`);
+  const pending = files.filter((f) => {
+    const e = queueEntry(f.path);
+    return e && e.status !== 'applied' && e.status !== 'rejected';
+  });
+  if (pending.length) bits.push(`${pending.length} pending`);
+  box.appendChild(document.createTextNode(`${bits.join(' · ')} — `));
+  if (pending.length) {
+    const first = document.createElement('span');
+    first.className = 'code-sb-lk';
+    first.textContent = 'open first diff ›';
+    first.setAttribute('role', 'button');
+    first.tabIndex = 0;
+    first.addEventListener('click', () => openQueueReview(pending[0].path));
+    box.appendChild(first);
+  } else {
+    box.appendChild(document.createTextNode('nothing awaiting review'));
+  }
+  return box;
+}
+
+// ── AGENTS monitor (i1-b LIVE TAIL): observational, no gates past launch ──
+
+function fmtDuration(ms) {
+  if (!Number.isFinite(ms) || ms < 0) return '—';
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  return m < 60 ? `${m}m ${s % 60}s` : `${Math.floor(m / 60)}h ${m % 60}m`;
+}
+
+function agentEngineTag(meta) {
+  const model = meta?.model ? String(meta.model).split('/').pop() : 'in-app';
+  const effort = meta?.effort ? ` · ${meta.effort}` : '';
+  const mode = meta?.run_mode === 'plan' ? ' · plan' : '';
+  return `${model}${effort}${mode}`;
+}
+
+function agentCard(run) {
+  const meta = run.meta && typeof run.meta === 'object' ? run.meta : {};
+  const running = run.status === 'running';
+  const card = document.createElement('div');
+  card.className = `code-am-card is-${run.status}`;
+  const row1 = document.createElement('div');
+  row1.className = 'code-am-row1';
+  const pulse = document.createElement('span');
+  pulse.className = `code-am-pulse is-${run.status}`;
+  const title = document.createElement('span');
+  title.className = 'code-tl-rowname';
+  title.textContent = runPreview(run.instruction) || run.id;
+  title.title = run.instruction || '';
+  const engine = document.createElement('span');
+  engine.className = 'code-am-engine';
+  engine.textContent = agentEngineTag(meta);
+  row1.append(pulse, title, engine);
+  const stat = meta.diffstat;
+  if (stat) row1.appendChild(countsSpan(stat.add || 0, stat.del || 0));
+  card.appendChild(row1);
+
+  if (running) {
+    // Live tail: the run's own last three moments, faint, inside the card.
+    const tailCalls = (state.lastRun?.runId === run.id ? state.lastRun.toolCalls : meta.calls) || [];
+    const last3 = tailCalls.slice(-3).map((c) => ({
+      t: c.t || c.tool, n: c.n ?? (c.path || c.command || ''), ok: c.ok, ts: c.ts
+    }));
+    if (last3.length) {
+      const tail = document.createElement('div');
+      tail.className = 'code-am-tail';
+      for (const c of last3) {
+        const line = document.createElement('div');
+        line.className = 'code-tl-row';
+        const g = document.createElement('span');
+        g.className = 'code-sb-glyph';
+        g.textContent = REPLAY_GLYPHS[c.t] || '·';
+        const name = document.createElement('span');
+        name.className = 'code-tl-rowname';
+        name.textContent = c.n || c.t;
+        line.append(g, name);
+        if (c.ok === false) line.classList.add('is-error');
+        tail.appendChild(line);
+      }
+      card.appendChild(tail);
+    }
+    return card;
+  }
+
+  // Settled: collapsed = completion time + run time only; click expands metrics.
+  const row2 = document.createElement('div');
+  row2.className = 'code-am-row2';
+  const bar = document.createElement('span');
+  bar.className = `code-am-bar is-${run.status}`;
+  bar.appendChild(document.createElement('i'));
+  const started = run.started_at ? new Date(run.started_at).getTime() : NaN;
+  const finished = run.finished_at ? new Date(run.finished_at).getTime() : NaN;
+  const times = document.createElement('span');
+  times.className = 'code-am-times';
+  times.textContent = `${run.finished_at ? runTime(run.finished_at) : '—'} · ran ${fmtDuration(finished - started)}`;
+  const more = document.createElement('span');
+  more.className = 'code-sb-lk';
+  more.textContent = 'replay ›';
+  more.setAttribute('role', 'button');
+  more.tabIndex = 0;
+  more.addEventListener('click', (event) => {
+    event.stopPropagation();
+    state.pendingExpandRun = run.id;
+    state.thisRun = false;
+    updateCheckpointControls();
+    setRunsOpen(true);
+    loadRuns();
+  });
+  row2.append(bar, times, more);
+  card.appendChild(row2);
+
+  const detail = document.createElement('div');
+  detail.className = 'code-am-detail';
+  detail.hidden = true;
+  const parts = [];
+  if (meta.tokens) parts.push(`tokens ${meta.tokens.in ?? 0} in / ${meta.tokens.out ?? 0} out`);
+  if (stat) parts.push(`${(stat.files || []).length} files`);
+  const toolTotal = Object.values(meta.tools?.counts || {}).reduce((n, x) => n + x, 0);
+  if (toolTotal) parts.push(`${toolTotal} tool calls`);
+  if (meta.gate) parts.push(meta.gate.ok ? 'gate ✓' : 'gate ✕');
+  if (meta.commit_rev) parts.push(`◆ ${String(meta.commit_rev).slice(0, 7)}`);
+  if (run.started_at) parts.push(`started ${runTime(run.started_at)}`);
+  detail.textContent = parts.length ? parts.join(' · ') : 'no metrics recorded';
+  card.appendChild(detail);
+  card.addEventListener('click', () => { detail.hidden = !detail.hidden; });
+  return card;
+}
+
+function agentsMonitor(runs) {
+  const box = document.createElement('div');
+  const label = document.createElement('div');
+  label.className = 'code-am-label';
+  label.textContent = 'AGENTS';
+  box.appendChild(label);
+  const shown = runs.slice(0, 5);
+  if (!shown.length) {
+    box.appendChild(runMessage('NO AGENT RUNS YET'));
+    return box;
+  }
+  for (const run of shown) box.appendChild(agentCard(run));
+  return box;
 }
 
 function thisRunHeader(run, files) {

@@ -916,6 +916,23 @@ def setup_sntnl_hud_routes(task_scheduler=None) -> APIRouter:
             run.ckpt_after = ckpt_after
             run.files_touched = json.dumps(files_touched[:200])
             run.log_tail = log_tail[-32768:]
+            # Each CODE run owns a fresh session, so the session's cumulative
+            # token totals ARE this run's spend — stamp them into run meta
+            # for the agent monitor's metrics (honest numbers, no estimates).
+            if run.session_id:
+                sess = db.query(ChatSession).filter(ChatSession.id == run.session_id).first()
+                if sess is not None:
+                    try:
+                        meta = json.loads(run.meta) if run.meta else {}
+                    except (TypeError, ValueError):
+                        meta = {}
+                    if not isinstance(meta, dict):
+                        meta = {}
+                    meta["tokens"] = {
+                        "in": int(sess.total_input_tokens or 0),
+                        "out": int(sess.total_output_tokens or 0),
+                    }
+                    run.meta = json.dumps(meta)
             db.commit()
             db.refresh(run)
             return _workspace_run_payload(run)

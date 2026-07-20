@@ -3153,6 +3153,88 @@ button.code-touched-chip:hover {
 .code-tr-head.is-error .code-tr-glyph { color: var(--danger); }
 .code-tr-head.is-aborted .code-tr-glyph { color: var(--text-dim); }
 
+/* ── THIS RUN replay lane (winner 2a-i) + AGENTS monitor (i1-b) ── */
+.code-sb-lane { position: relative; padding-left: 20px; margin-bottom: 4px; }
+.code-sb-lane::before {
+  content: "";
+  position: absolute;
+  left: 7px;
+  top: 6px;
+  bottom: 6px;
+  width: 1px;
+  background: var(--accent-line);
+}
+.code-sb-mo { position: relative; margin-bottom: 4px; }
+.code-sb-mo::before {
+  content: "";
+  position: absolute;
+  left: -17px;
+  top: 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--bg);
+  border: 1px solid var(--accent-line);
+}
+.code-sb-mo.is-write::before { background: var(--accent); }
+.code-sb-mo.is-fail::before { background: var(--danger); border-color: var(--danger); }
+.code-sb-glyph { flex: 0 0 auto; width: 14px; text-align: center; color: var(--text-dim); }
+.code-sb-phase {
+  display: none;
+  flex: 0 0 auto;
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  font-weight: 600;
+  color: var(--accent);
+}
+/* Hovering a moment swaps its timestamp for the phase, in place. */
+.code-sb-mo:hover .code-sb-when, .code-sb-mo:focus-within .code-sb-when { display: none; }
+.code-sb-mo:hover .code-sb-phase, .code-sb-mo:focus-within .code-sb-phase { display: inline; }
+.code-sb-outcome {
+  border: 1px solid rgba(255, 116, 95, 0.4);
+  border-left: 2px solid var(--danger);
+  border-radius: 3px;
+  background: rgba(255, 116, 95, 0.05);
+  padding: 5px 9px;
+  margin-top: 8px;
+  color: var(--text-lo);
+  font-size: 12.5px;
+}
+.code-sb-outcome.is-ok { border-color: var(--border); border-left-color: var(--good); background: var(--panel-soft); }
+.code-sb-lk { color: var(--accent); cursor: pointer; }
+.code-sb-lk:hover { text-decoration: underline; }
+.code-am-label { color: var(--text-dim); font-size: 10.5px; letter-spacing: 0.18em; margin: 14px 0 6px; }
+.code-am-card {
+  border: 1px solid var(--hairline-strong);
+  border-left: 2px solid var(--accent-line);
+  border-radius: 3px;
+  background: var(--shade-soft);
+  padding: 6px 9px;
+  margin-bottom: 7px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.code-am-card.is-running { border-left-color: var(--accent); cursor: default; }
+.code-am-card.is-done { border-left-color: var(--good); }
+.code-am-card.is-error, .code-am-card.is-aborted { border-left-color: var(--danger); }
+.code-am-row1 { display: flex; gap: 8px; align-items: baseline; color: var(--text-hi); }
+.code-am-pulse { width: 7px; height: 7px; border-radius: 50%; flex: 0 0 auto; align-self: center; }
+.code-am-pulse.is-running { background: var(--accent); box-shadow: 0 0 6px var(--accent-line); }
+.code-am-pulse.is-done { background: var(--good); }
+.code-am-pulse.is-error, .code-am-pulse.is-aborted { background: var(--danger); }
+.code-am-engine { color: var(--text-dim); font-size: 11px; flex: 0 0 auto; }
+.code-am-tail { margin: 5px 0 0 4px; border-left: 1px solid var(--hairline-strong); padding-left: 10px; }
+.code-am-tail .code-tl-row { font-size: 11.5px; color: var(--text-dim); cursor: default; }
+.code-am-tail .code-tl-row.is-error { color: var(--danger); }
+.code-am-row2 { display: flex; align-items: center; gap: 8px; margin-top: 5px; }
+.code-am-bar { flex: 1; height: 3px; border-radius: 2px; background: var(--hairline-strong); overflow: hidden; }
+.code-am-bar i { display: block; height: 100%; width: 100%; background: var(--accent); }
+.code-am-bar.is-done i { background: var(--good); }
+.code-am-bar.is-error i, .code-am-bar.is-aborted i { background: var(--danger); width: 45%; }
+.code-am-times { flex: 0 0 auto; color: var(--text-dim); font-size: 11px; white-space: nowrap; }
+.code-am-row2 .code-sb-lk { flex: 0 0 auto; font-size: 11px; }
+.code-am-detail { margin-top: 4px; color: var(--text-lo); font-size: 11.5px; }
+
 .code-cd-gate { color: var(--good); }
 .code-cd-gate.is-bad { color: var(--danger); }
 .code-tl-gate { flex: 0 0 auto; color: var(--good); font-size: 11px; }

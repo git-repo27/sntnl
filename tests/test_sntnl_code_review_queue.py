@@ -28,6 +28,22 @@ def test_this_run_rail_uses_checkpoint_pair_and_shares_the_queue():
     assert "if (state.thisRun) await renderThisRunView();" in src
 
 
+def test_this_run_replay_and_agent_monitor_seams():
+    src = _src()
+    # Ordered call trail persisted for the replay (grouped lists lose order).
+    assert "merge.calls = calls.slice(0, 60).map((c) => ({" in src
+    # Hover swaps timestamp for template-derived phase — never an LLM.
+    assert "function derivePhases(calls)" in src
+    assert "code-sb-phase" in src
+    # Monitor cards: collapsed settled view = completion time + run time only.
+    assert "`${run.finished_at ? runTime(run.finished_at) : '—'} · ran ${fmtDuration(finished - started)}`" in src
+    # Effort tag rides the model tag when known.
+    assert "const effort = meta?.effort ? ` · ${meta.effort}` : ''" in src
+    # Finish route stamps the run session's real token totals (no estimates).
+    routes = (_REPO / "routes" / "sntnl_hud_routes.py").read_text(encoding="utf-8")
+    assert '"in": int(sess.total_input_tokens or 0)' in routes
+
+
 def test_conductor_fetches_working_tree_diff_with_runs():
     src = _src()
     load = src[src.index("async function loadRuns()") : src.index("async function toggleRuns()")]
