@@ -529,6 +529,15 @@ function initPaneResizer(divider, which) {
     applyPaneWidth(which, cfg.def);
     localStorage.removeItem(cfg.key);
   });
+  // Scroll on a divider resizes its pane — no drag precision needed.
+  divider.addEventListener('wheel', (event) => {
+    event.preventDefault();
+    const main = document.querySelector('.code-main');
+    const current = parseInt(getComputedStyle(main).getPropertyValue(cfg.cssVar), 10) || cfg.def;
+    const step = event.deltaY > 0 ? -32 : 32;
+    const applied = applyPaneWidth(which, current + step);
+    localStorage.setItem(cfg.key, String(applied));
+  }, { passive: false });
 }
 
 // ── sidebar tabs + projects view ──
@@ -1643,7 +1652,18 @@ async function runAgent() {
       finalFiles = (await scanChanges({ quiet: false })) || [];
       appendChangedFilesEntry(finalFiles);
     }
-    if (!summarized) persistTurnSummary(runId, finalFiles);
+    if (!summarized) {
+      // Summarize the run's OWN diff (checkpoint pair) — the working tree
+      // includes every pre-existing change, which triple-counted ± totals
+      // and painted pending reviews onto every run.
+      let sumFiles = finalFiles;
+      if (!runIsolated && state.lastRun.beforeRef && afterRef) {
+        const sumQuery = new URLSearchParams({ from_ref: state.lastRun.beforeRef, to_ref: afterRef });
+        const sumPayload = await fetchJson(api(`/checkpoint-diff?${sumQuery}`)).catch(() => null);
+        if (Array.isArray(sumPayload?.files)) sumFiles = sumPayload.files;
+      }
+      persistTurnSummary(runId, sumFiles);
+    }
     if (state.openPath && !runIsolated) {
       // refresh the open file — the agent may have edited it
       const active = refs.tree.querySelector('.code-tree-row.is-active');
@@ -2516,7 +2536,7 @@ function conductorNeedsYou(runs, persistent = []) {
       persistent: p
     });
   }
-  for (const r of runs.filter((x) => x.status === 'error').slice(0, 3)) {
+  for (const r of runs.filter((x) => x.status === 'error' && !x.meta?.attn_dismissed).slice(0, 3)) {
     items.push({ glyph: '✕', cls: 'is-bad', text: `run failed: ${runPreview(r.instruction)}`, run: r });
   }
   if (queueCounts().pending) items.push({ glyph: '◉', cls: 'is-warn', queue: true });
@@ -2584,6 +2604,22 @@ function conductorNeedsYou(runs, persistent = []) {
       }
     } else {
       name.textContent = item.text;
+      const dismiss = document.createElement('button');
+      dismiss.type = 'button';
+      dismiss.className = 'hud-mini-button code-cd-resolve';
+      dismiss.textContent = '✓';
+      dismiss.title = 'Dismiss — stops flagging this failed run';
+      dismiss.addEventListener('click', (event) => {
+        event.stopPropagation();
+        fetchJson(`/api/sntnl/workspace/runs/${encodeURIComponent(item.run.id)}/meta`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ merge: { attn_dismissed: true } })
+        }).catch(() => { /* best-effort; row is gone for this render */ });
+        row.remove();
+        updateTitle();
+      });
+      row.appendChild(dismiss);
       row.addEventListener('click', () => {
         state.pendingExpandRun = item.run.id;
         loadRuns();
@@ -3295,8 +3331,11 @@ function appendChangedFilesEntry(files) {
   // Group by folder, folders sorted, root-level files last under "·".
   const groups = new Map();
   for (const s of stats) {
-    const idx = s.file.path.lastIndexOf('/');
-    const folder = idx > 0 ? s.file.path.slice(0, idx) : '';
+    // Untracked dirs end with '/': anchor the split before the trailing
+    // slash so they group as a named entry, not a phantom empty row.
+    const p = s.file.path;
+    const idx = p.lastIndexOf('/', p.endsWith('/') ? p.length - 2 : p.length - 1);
+    const folder = idx > 0 ? p.slice(0, idx) : '';
     if (!groups.has(folder)) groups.set(folder, []);
     groups.get(folder).push(s);
   }
