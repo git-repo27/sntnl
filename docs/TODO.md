@@ -143,6 +143,11 @@ Reviews: `docs/reviews/2026-07-13-deep-code-review.md` (Codex, 18 P1/14 P2)
       fixed; creation double-submit guard.
 - [ ] OWNER: interactive smoke after a model is plugged (voice partials
       check + CODE cockpit flows incl. the post-run CHANGED FILES tree).
+- [ ] P2: auth sessions are in-memory — every service restart logs the
+      operator out mid-flight (root cause of the 2026-07-20 "roots
+      vanished / size dead" report; client now redirects on 401 @
+      7292da3). Candidate fix: persist sessions across restarts (the
+      remember-me seam) — small dedicated chunk, touch auth carefully.
 - P2 notes from Chunk 1 sweep: only `shell` grants full tool access (a
   hand-edited DB scope "admin" row would be restricted — fail-closed, fine);
   mutating auth routes 500 (not friendly 503) while auth.json is damaged —
