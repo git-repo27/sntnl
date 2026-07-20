@@ -11,17 +11,23 @@ Last updated: 2026-07-20 — CONDUCTOR P1-P3 COMPLETE + view-iteration round
       run header (glyph/title/time/◆hash/gate/±) + C3 CHANGES/FOLDERS +
       TOOLS + LOG; rows share review-queue dots; ‹ › walk scoped to the
       run's files. window.sntnlCode.debug harness seam added.
-- [ ] THIS RUN — 5-up candidate sheet AWAITING PICK
-      (`screenshot-refs/thisrun-iterations.html` + preview PNG):
-      1 = TIMELINE RAIL (live now), 2 = STORYBOARD (operator-flagged
-      strong contender: tool calls replayed in order, failed commands on
-      the lane, outcome strip), 3 = MICRO-DIFF STACK (code-forward: first
-      hunk of every file inline, "+n more" opens center review),
-      4 = BLAST RADIUS (spatial: touched paths in the real tree, writes
-      heat-lit by churn, reads ghosted as the evidence trail),
-      5 = COMMIT DRAFT (the run as an editable draft commit: template
-      message, git-style stat, APPLY AS COMMIT, SPLIT… subset).
-      DROPPED by operator: DELTA LEDGER, DEBRIEF.
+- [ ] THIS RUN — FINALIST VARIATION ROUND, AWAITING PICK. Operator named
+      1 (TIMELINE RAIL, live), 2 (STORYBOARD), 4 (BLAST RADIUS) the
+      contenders; each now has a 3-variant sheet in screenshot-refs/
+      (+preview PNGs):
+      · thisrun-1-rail-iterations.html — 1a AS LIVE, 1b GROUPED RAIL
+        (folder groups + tallies, tools digest line), 1c VERDICT RAIL
+        (outcome strip: gate/pending/decisions with jump links).
+      · thisrun-2-storyboard-iterations.html — 2a FLAT REPLAY, 2b PHASED
+        REPLAY (EXPLORE/BUILD/VERIFY/REPAIR from tool patterns, read
+        bursts batched), 2c REPLAY + CODE PEEK (write moments expand
+        their first hunk inline).
+      · thisrun-4-blast-iterations.html — 4a GHOST TREE, 4b TWO ZONES
+        (WROTE tree + evidence chips), 4c PROPORTION MAP (churn treemap,
+        falls back to tree on big runs).
+      Earlier 5-up overview sheet: thisrun-iterations.html.
+      DROPPED by operator: DELTA LEDGER, DEBRIEF, MICRO-DIFF STACK,
+      COMMIT DRAFT (as standalone; 2c carries the inline-hunk idea).
 - [ ] CHANGES tab iteration — next round (QUEUE TREE semantics already
       operator-approved for review mode; awaiting its own candidates or a
       direct go to implement QUEUE TREE for the tab).

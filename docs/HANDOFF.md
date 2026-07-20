@@ -1,10 +1,11 @@
 # S.N.T.N.L — HANDOFF
 
 Last updated: 2026-07-20 late (CONDUCTOR P1-P3 shipped + view-iteration
-round: coloured ±, THIS RUN = Timeline Rail live; 5-up candidate sheet on
-screenshot-refs/thisrun-iterations.html AWAITING PICK — 1 rail/live,
-2 storyboard/contender, 3 micro-diff stack, 4 blast radius, 5 commit
-draft; ledger + debrief dropped; CHANGES-tab iteration queued next)
+round: coloured ±, THIS RUN = Timeline Rail live. FINALIST round AWAITING
+PICK: contenders 1 rail / 2 storyboard / 4 blast radius each have a
+3-variant sheet — screenshot-refs/thisrun-{1-rail,2-storyboard,4-blast}-
+iterations.html (+previews); variants 1a/1b/1c, 2a/2b/2c, 4a/4b/4c per
+docs/TODO.md. CHANGES-tab iteration queued next)
 
 ## CODE cockpit — CONDUCTOR sidebar (CURRENT WORK)
 
