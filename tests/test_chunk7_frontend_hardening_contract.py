@@ -40,12 +40,17 @@ def test_service_worker_has_root_scope_and_lifetime_owned_cache_writes():
     auth_exempt = _between(app, "AUTH_EXEMPT_EXACT = {", "}")
     assert '"/sw.js",' in auth_exempt
 
-    # All writes go through one awaited primitive. The two stale/cache-first
-    # background refreshes are separately attached to the FetchEvent lifetime;
-    # network-first JS/CSS awaits the same primitive in respondWith's promise.
+    # All writes go through one awaited primitive. The cache-first asset
+    # background refresh is attached to the FetchEvent lifetime; navigation
+    # and JS/CSS are network-first and await the same primitive inside
+    # respondWith's promise (2026-07-20: navigation switched from
+    # stale-while-revalidate — it served one-build-old HTML under fresh JS).
     assert worker.count("cache.put(") == 1
     assert "await cache.put(key, response.clone())" in worker
-    assert worker.count("e.waitUntil(refreshPromise.catch(() => undefined));") == 2
+    assert worker.count("e.waitUntil(refreshPromise.catch(() => undefined));") == 1
+    nav_branch = _between(worker, "mode === 'navigate'", "// JS/CSS")
+    assert "stale" not in nav_branch.lower()
+    assert "fetch(e.request)" in nav_branch
     network_first = _between(
         worker,
         "// JS/CSS: network-first",

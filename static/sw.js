@@ -1,13 +1,13 @@
 // static/sw.js — Odysseus PWA Service Worker
 // Strategy:
-//   - HTML (navigation): stale-while-revalidate. Instant open from cache,
-//     background refresh so the next open has latest HTML.
+//   - HTML (navigation): network-first, cache fallback for offline
+//     (shell must never lag the network-first JS/CSS it loads).
 //   - JS/CSS (/static/*.js|.css): network-first, cache fallback for offline.
 //     (So code/style edits show up on a normal reload, no manual cache clear.)
 //   - Other static assets (images/fonts/libs): cache-first with bg refresh.
 //   - API / non-GET: never cached.
 // Bump CACHE_NAME whenever the precache list or SW logic changes.
-const CACHE_NAME = 'odysseus-v338';
+const CACHE_NAME = 'odysseus-v339';
 
 // Core shell precached on install so repeat opens are instant without any
 // network wait. Keep this list in sync with both app shells and their module,
@@ -150,23 +150,21 @@ self.addEventListener('fetch', (e) => {
   // Never touch API calls or non-GET.
   if (url.pathname.startsWith('/api/') || e.request.method !== 'GET') return;
 
-  // HTML navigation: stale-while-revalidate the app shell — but ONLY for the
-  // SPA root. Other navigations (e.g. a deep-linked /static/*.html page) must
-  // go to the network/static handlers below; otherwise every navigation was
-  // served the app index, replacing the page the user actually asked for.
+  // HTML navigation: network-first for the SPA root, cache only as an
+  // offline fallback. Stale-while-revalidate served the PREVIOUS build's
+  // markup on every open — with network-first JS that meant fresh code
+  // driving one-build-old HTML (missing elements, "features not working")
+  // after every deploy. Matching JS/CSS policy keeps shell+code in step.
+  // Other navigations (e.g. a deep-linked /static/*.html page) still go to
+  // the network/static handlers below.
   if (e.request.mode === 'navigate' && url.pathname === '/') {
-    const cachePromise = caches.open(CACHE_NAME);
-    const refreshPromise = cachePromise.then(cache =>
-      fetch(e.request).then(res => _cacheOk(cache, '/', res))
+    e.respondWith(
+      caches.open(CACHE_NAME).then(cache =>
+        fetch(e.request)
+          .then(res => _cacheOk(cache, '/', res))
+          .catch(() => cache.match('/').then(cached => cached || Response.error()))
+      )
     );
-    // A cached response returns immediately, so explicitly extend the event
-    // until its background refresh (including cache.put) has completed.
-    e.waitUntil(refreshPromise.catch(() => undefined));
-    e.respondWith(cachePromise.then(cache => cache.match('/')).then(async cached => {
-      if (cached) return cached;
-      try { return await refreshPromise; }
-      catch (_) { return Response.error(); }
-    }));
     return;
   }
 
