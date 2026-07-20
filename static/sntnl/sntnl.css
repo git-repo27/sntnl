@@ -3254,6 +3254,10 @@ button.code-touched-chip:hover {
 /* middle-screen diff review */
 .code-review-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .code-review-view[hidden] { display: none; }
+.code-review-view #code-review-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.code-review-nav { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; flex: 0 0 auto; }
+.code-review-nav[hidden] { display: none; }
+.code-review-pos { font-size: 11px; color: var(--text-dim); letter-spacing: 0.08em; white-space: nowrap; }
 .code-review-body {
   flex: 1;
   min-height: 0;

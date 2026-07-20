@@ -53,6 +53,36 @@ def test_settled_queue_entries_stay_on_the_board():
 
 def test_opening_a_queue_file_marks_it_viewed():
     src = _src()
-    opened = src[src.index("function openQueueReview(") : src.index("function conductorQueueBar(")]
+    opened = src[src.index("function openQueueReview(") : src.index("function queueNavRefs(")]
     assert "entry.status = 'viewed'" in opened
     assert "refreshQueueUi()" in opened
+
+
+def test_center_nav_walks_sidebar_order_and_respects_worktree_ban():
+    src = _src()
+    html = (_REPO / "static" / "sntnl" / "sntnl.html").read_text(encoding="utf-8")
+    for element in ("code-review-nav", "code-review-prev", "code-review-next",
+                    "code-review-pos", "code-review-apply", "code-review-reject"):
+        assert f'id="{element}"' in html
+    nav = src[src.index("function queueNavUpdate(") : src.index("function queueNavStep(")]
+    # Position + bounds come from the queue's sidebar order.
+    assert "order.indexOf(path)" in nav
+    assert "idx === 0" in nav and "idx === order.length - 1" in nav
+    # Worktree sources never grow a REJECT (same pin as the diff cards).
+    assert "nav.reject.hidden = state.diffSource === 'worktree'" in nav
+
+
+def test_center_verdicts_advance_to_the_next_unsettled_file():
+    src = _src()
+    advance = src[src.index("function queueNavAdvance(") : src.index("async function queueNavApply(")]
+    assert "order.slice(idx + 1).find(unsettled)" in advance
+    assert "order.slice(0, idx).find(unsettled)" in advance
+    # A verdict only advances when the server call actually settled the file.
+    assert "if (queueEntry(path)?.status === 'applied') queueNavAdvance()" in src
+    assert "if (queueEntry(path)?.status === 'rejected') queueNavAdvance()" in src
+
+
+def test_center_apply_attributes_the_claiming_run():
+    src = _src()
+    assert "queueApply(path, state.reviewQueue?.runByPath?.[path])" in src
+    assert "q.runByPath[f.path] = run.id" in src

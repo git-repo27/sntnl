@@ -83,6 +83,7 @@ const state = {
   isolated: false,
   diffSource: 'tree',
   reviewQueue: null,
+  reviewNavPath: null,
   staleWorktrees: [],
   worktreeStripDismissed: false,
   reviewComments: [],
@@ -1647,6 +1648,8 @@ function closeDiffReviewView() {
   const view = document.getElementById('code-review-view');
   if (view) view.hidden = true;
   if (refs.editorMount) refs.editorMount.hidden = false;
+  state.reviewNavPath = null;
+  queueNavUpdate();
   state.editor?.refresh();
 }
 
@@ -1662,6 +1665,10 @@ function openDiffReviewView(title, diffText, path = '') {
   renderDiffInto(body, diffText || '(no diff)', path);
   if (refs.editorMount) refs.editorMount.hidden = true;
   view.hidden = false;
+  // Non-queue openers (checkpoint diffs) leave the walk; openQueueReview
+  // re-arms it right after.
+  state.reviewNavPath = null;
+  queueNavUpdate();
 }
 
 async function openTurnFileReview(run, path) {
@@ -1945,6 +1952,7 @@ let queueUiUpdaters = [];
 
 function refreshQueueUi() {
   for (const fn of queueUiUpdaters) fn();
+  queueNavUpdate();
 }
 
 function mergeReviewQueue(files) {
@@ -2151,6 +2159,78 @@ function openQueueReview(path) {
   const settled = entry.status === 'applied' || entry.status === 'rejected';
   const suffix = settled ? entry.status.toUpperCase() : 'WORKING TREE';
   openDiffReviewView(`${path} · ${suffix}`, entry.diff || '(no diff)', path);
+  state.reviewNavPath = path;
+  queueNavUpdate();
+}
+
+// ── center-pane queue navigation (‹ › walks files in sidebar order) ──
+
+function queueNavRefs() {
+  return {
+    nav: document.getElementById('code-review-nav'),
+    prev: document.getElementById('code-review-prev'),
+    next: document.getElementById('code-review-next'),
+    pos: document.getElementById('code-review-pos'),
+    apply: document.getElementById('code-review-apply'),
+    reject: document.getElementById('code-review-reject')
+  };
+}
+
+function queueNavUpdate() {
+  const nav = queueNavRefs();
+  if (!nav.nav) return;
+  const order = state.reviewQueue?.order || [];
+  const path = state.reviewNavPath;
+  const idx = path ? order.indexOf(path) : -1;
+  if (idx === -1) {
+    nav.nav.hidden = true;
+    return;
+  }
+  nav.nav.hidden = false;
+  nav.pos.textContent = `${idx + 1} of ${order.length}`;
+  nav.prev.disabled = idx === 0;
+  nav.next.disabled = idx === order.length - 1;
+  const entry = queueEntry(path);
+  const settled = !entry || entry.status === 'applied' || entry.status === 'rejected';
+  nav.apply.disabled = settled;
+  nav.reject.disabled = settled;
+  // Same pin as the diff cards: worktree sources never grow a REJECT.
+  nav.reject.hidden = state.diffSource === 'worktree';
+}
+
+function queueNavStep(delta) {
+  const order = state.reviewQueue?.order || [];
+  const idx = order.indexOf(state.reviewNavPath);
+  const target = order[idx + delta];
+  if (target) openQueueReview(target);
+}
+
+// After a verdict, walk forward to the next unsettled file (wrapping back
+// to earlier skipped ones); stay put when the queue is done.
+function queueNavAdvance() {
+  const order = state.reviewQueue?.order || [];
+  const idx = order.indexOf(state.reviewNavPath);
+  const unsettled = (p) => {
+    const e = queueEntry(p);
+    return e && e.status !== 'applied' && e.status !== 'rejected';
+  };
+  const next = order.slice(idx + 1).find(unsettled) || order.slice(0, idx).find(unsettled);
+  if (next) openQueueReview(next);
+  else queueNavUpdate();
+}
+
+async function queueNavApply() {
+  const path = state.reviewNavPath;
+  if (!path) return;
+  await queueApply(path, state.reviewQueue?.runByPath?.[path]);
+  if (queueEntry(path)?.status === 'applied') queueNavAdvance();
+}
+
+async function queueNavReject() {
+  const path = state.reviewNavPath;
+  if (!path) return;
+  await queueReject(path);
+  if (queueEntry(path)?.status === 'rejected') queueNavAdvance();
 }
 
 function conductorQueueBar() {
@@ -2389,11 +2469,13 @@ async function loadRuns() {
       ? chapters.get(liveTop.id)?.runs || []
       : (unfiledLive ? unfiled : []);
     const claimed = new Set();
+    q.runByPath = {};
     for (const run of liveRuns) {
       for (const f of run.meta?.diffstat?.files || []) {
         if (q.byPath[f.path] && !claimed.has(f.path)) {
           claimed.add(f.path);
           q.order.push(f.path);
+          q.runByPath[f.path] = run.id;
         }
       }
     }
@@ -3061,6 +3143,7 @@ function initCodePanel() {
     state.thisRun = false;
     state.reviewComments = [];
     state.reviewQueue = null;
+    state.reviewNavPath = null;
     state.activeChat = null;
     renderChatPill();
     renderReviewStrip();
@@ -3085,6 +3168,10 @@ function initCodePanel() {
   });
   refs.hostSelect?.addEventListener('change', () => setCodeHost(refs.hostSelect.value, true));
   document.getElementById('code-review-close')?.addEventListener('click', closeDiffReviewView);
+  document.getElementById('code-review-prev')?.addEventListener('click', () => queueNavStep(-1));
+  document.getElementById('code-review-next')?.addEventListener('click', () => queueNavStep(1));
+  document.getElementById('code-review-apply')?.addEventListener('click', queueNavApply);
+  document.getElementById('code-review-reject')?.addEventListener('click', queueNavReject);
   refs.settingsToggle?.addEventListener('click', () => toggleSettings());
   refs.fontSelect?.addEventListener('change', () => applyUiFont(refs.fontSelect.value, true));
   refs.fontSize?.addEventListener('change', () => applyReadSize(parseInt(refs.fontSize.value, 10), true));
