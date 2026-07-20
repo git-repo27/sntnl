@@ -585,6 +585,22 @@ async function projectChatsFor(rootId, force = false) {
   return chats;
 }
 
+function chatAutopilotFor(chat) {
+  if (!chat) return false;
+  if (chat.meta?.autopilot?.on) return true;
+  const chats = state.projectChats[state.rootId]?.chats || [];
+  let node = chat;
+  const seen = new Set();
+  while (node?.parent_id && !seen.has(node.parent_id)) {
+    seen.add(node.parent_id);
+    const parent = chats.find((c) => c.id === node.parent_id);
+    if (!parent || parent.kind !== 'chat') break;
+    if (parent.meta?.autopilot?.on) return true;
+    node = parent;
+  }
+  return false;
+}
+
 function renderChatPill() {
   const pill = document.getElementById('code-chat-pill');
   if (!pill) return;
@@ -1184,7 +1200,10 @@ function settleWorkEntry(chunk, rootPath) {
       tool: String(chunk.tool || 'tool'),
       command: String(chunk.command || '').slice(0, 160),
       path: chunk.path ? String(chunk.path) : '',
-      ok: !failed
+      ok: !failed,
+      // Gate telemetry must never guess: only commands whose exit code
+      // actually arrived can count as a real pass/fail.
+      exitKnown: succeeded || failed
     });
   }
   work.marker.textContent = succeeded ? '✓' : (failed ? '✕' : '·');
@@ -1314,6 +1333,10 @@ async function persistRunStart(rootId, payload) {
 
 // Persist the turn's glanceable summary — per-file ± stats and a tools
 // digest — onto the run row so the timeline can render history cold.
+// Real gate commands only (decision 4: gate telemetry is never faked) —
+// a test runner invoked through the panel with a known exit code.
+const GATE_COMMAND_RE = /(?:^|[;&|]\s*)(?:[\w./-]*python[\d.]*\s+-m\s+pytest|[\w./-]*pytest|npm\s+(?:test|run\s+test[\w:-]*)|cargo\s+test|go\s+test|make\s+test)\b/;
+
 function persistTurnSummary(runId, files) {
   const stats = (files || []).map((f) => ({ path: f.path, ...diffLineCounts(f.diff) }));
   const diffstat = {
@@ -1332,10 +1355,18 @@ function persistTurnSummary(runId, files) {
       .map((c) => ({ cmd: c.command, ok: c.ok })),
     counts: calls.reduce((m, c) => { m[c.tool] = (m[c.tool] || 0) + 1; return m; }, {})
   };
-  fetchJson(`/api/sntnl/workspace/runs/${encodeURIComponent(runId)}/meta`, {
+  const merge = { diffstat, tools };
+  const gates = calls.filter(
+    (c) => c.tool === 'bash' && c.exitKnown && GATE_COMMAND_RE.test(String(c.command || ''))
+  );
+  if (gates.length) {
+    const last = gates[gates.length - 1];
+    merge.gate = { cmd: last.command, ok: last.ok };
+  }
+  return fetchJson(`/api/sntnl/workspace/runs/${encodeURIComponent(runId)}/meta`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ merge: { diffstat, tools } })
+    body: JSON.stringify({ merge })
   }).catch(() => { /* summary is best-effort */ });
 }
 
@@ -1360,6 +1391,9 @@ async function runAgent() {
   const runSkills = [...state.selectedSkills];
   const runMode = state.runMode;
   const runIsolated = state.isolated;
+  // Autopilot is granted per top-level chat; a sub-chat inherits its parent's
+  // grant. Captured at launch so a mid-run pause doesn't half-apply.
+  const runAutopilot = chatAutopilotFor(state.activeChat);
   state.running = true;
   refs.run.disabled = true;
   refs.rootSelect.disabled = true;
@@ -1528,6 +1562,21 @@ async function runAgent() {
     refs.rootSelect.disabled = false;
     refs.isolated.disabled = false;
     updateCheckpointControls();
+    let summarized = false;
+    if (runAutopilot && runStatus === 'done' && !runIsolated && runMode === 'edit') {
+      // Autopilot: summarize the run's OWN diff (checkpoint pair) before the
+      // commit erases it from the working tree, then auto-apply those paths.
+      let runFiles = [];
+      if (state.lastRun.beforeRef && afterRef) {
+        const query = new URLSearchParams({ from_ref: state.lastRun.beforeRef, to_ref: afterRef });
+        const diffPayload = await fetchJson(api(`/checkpoint-diff?${query}`)).catch(() => null);
+        runFiles = diffPayload?.files || [];
+      }
+      const paths = runFiles.length ? runFiles.map((f) => f.path) : Array.from(state.lastRun.touched);
+      await persistTurnSummary(runId, runFiles);
+      summarized = true;
+      await autopilotApply(runId, instruction, paths);
+    }
     let finalFiles = [];
     if (state.runsOpen) await loadRuns();
     else if (runIsolated) {
@@ -1537,7 +1586,7 @@ async function runAgent() {
       finalFiles = (await scanChanges({ quiet: false })) || [];
       appendChangedFilesEntry(finalFiles);
     }
-    persistTurnSummary(runId, finalFiles);
+    if (!summarized) persistTurnSummary(runId, finalFiles);
     if (state.openPath && !runIsolated) {
       // refresh the open file — the agent may have edited it
       const active = refs.tree.querySelector('.code-tree-row.is-active');
@@ -1832,6 +1881,13 @@ function runRow(run) {
     hash.className = 'code-tl-hash';
     hash.textContent = `◆ ${String(meta.commit_rev).slice(0, 7)}`;
     summary.appendChild(hash);
+  }
+  if (meta.gate) {
+    const gate = document.createElement('span');
+    gate.className = `code-tl-gate${meta.gate.ok ? '' : ' is-bad'}`;
+    gate.textContent = meta.gate.ok ? 'gate ✓' : 'gate ✕';
+    gate.title = meta.gate.cmd || '';
+    summary.appendChild(gate);
   }
   const stat = meta.diffstat;
   const trackedPaths = (Array.isArray(stat?.files) ? stat.files : [])
@@ -2149,6 +2205,26 @@ async function queueReject(path) {
   }
 }
 
+// Autopilot: a finished edit run in a granted chat commits its own changes,
+// scoped to the run's paths — never a blanket apply. The operator observes
+// (dots turn green, hash lands on the chunk) instead of reviewing per-file.
+async function autopilotApply(runId, instruction, paths) {
+  if (!paths.length) return;
+  try {
+    const result = await fetchJson(api('/apply'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ paths, message: `auto: ${runPreview(instruction)}` })
+    });
+    recordCommitRev(result.rev, runId);
+    logLine(`◆ autopilot committed ${result.rev || ''} (${paths.length} file${paths.length === 1 ? '' : 's'})`, 'is-done');
+    flashStatus(`AUTOPILOT COMMITTED ${result.rev || ''}`.trim());
+  } catch (error) {
+    logLine(`✕ autopilot apply: ${error.message}`, 'is-error');
+    flashStatus(`AUTOPILOT APPLY: ${error.message}`, true);
+  }
+}
+
 function openQueueReview(path) {
   const entry = queueEntry(path);
   if (!entry) return;
@@ -2250,14 +2326,16 @@ function conductorQueueBar() {
 
 // ── CONDUCTOR (design 6, plan 2026-07-20-conductor-sidebar.md P1) ──
 
-function conductorHeader(runs) {
+function conductorHeader(runs, liveTop) {
   const head = document.createElement('div');
   head.className = 'code-cd-mode';
+  const autopilotOn = !!liveTop?.meta?.autopilot?.on;
   const pulse = document.createElement('span');
   const anyRunning = runs.some((r) => r.status === 'running');
   pulse.className = `code-cd-pulse${anyRunning ? ' is-live' : ''}`;
   const label = document.createElement('b');
-  label.textContent = anyRunning ? 'RUNNING' : 'IDLE';
+  label.textContent = autopilotOn ? 'AUTOPILOT' : (anyRunning ? 'RUNNING' : 'IDLE');
+  if (autopilotOn) head.classList.add('is-autopilot');
   const info = document.createElement('span');
   const commits = runs.filter((r) => r.meta?.commit_rev).length;
   const updateInfo = () => {
@@ -2267,12 +2345,41 @@ function conductorHeader(runs) {
   };
   updateInfo();
   queueUiUpdaters.push(updateInfo);
-  const pause = document.createElement('span');
+  const pause = document.createElement('button');
+  pause.type = 'button';
   pause.className = 'code-cd-pause';
-  pause.textContent = '⏸ AUTOPILOT';
-  pause.title = 'Autopilot mode arrives in a later phase';
+  if (!liveTop) {
+    pause.textContent = '⏸ AUTOPILOT';
+    pause.disabled = true;
+    pause.title = 'File runs under a chat to enable autopilot';
+  } else {
+    pause.textContent = autopilotOn ? '⏸ PAUSE' : '▶ AUTOPILOT';
+    pause.title = autopilotOn
+      ? `Take back autopilot for "${liveTop.title}" — finished runs stop auto-committing`
+      : `Grant autopilot for "${liveTop.title}" — finished edit runs auto-commit their changes`;
+    pause.addEventListener('click', () => toggleAutopilot(liveTop));
+  }
   head.append(pulse, label, info, pause);
   return head;
+}
+
+async function toggleAutopilot(chat) {
+  const next = !chat.meta?.autopilot?.on;
+  try {
+    await fetchJson(`/api/sntnl/workspace/chats/${encodeURIComponent(chat.id)}/autopilot`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ on: next })
+    });
+    delete state.projectChats[chat.root_id];
+    if (state.activeChat?.id === chat.id) {
+      state.activeChat = { ...state.activeChat, meta: { ...chat.meta, autopilot: { on: next } } };
+    }
+    flashStatus(next ? `AUTOPILOT GRANTED — ${chat.title}` : `AUTOPILOT PAUSED — ${chat.title}`);
+    await loadRuns();
+  } catch (error) {
+    flashStatus(`AUTOPILOT: ${error.message}`, true);
+  }
 }
 
 function conductorStats(runs) {
@@ -2297,7 +2404,28 @@ function conductorStats(runs) {
   };
   nums.append(
     cell(String(runs.length), 'RUNS'),
-    cell(String(files.size), 'FILES'),
+    cell(String(files.size), 'FILES')
+  );
+  // GATES appears only when real gate telemetry exists (decision 4).
+  const gated = runs.filter((r) => r.meta?.gate);
+  if (gated.length) {
+    const pass = gated.filter((r) => r.meta.gate.ok).length;
+    const fail = gated.length - pass;
+    const gateCell = cell('', 'GATES');
+    const val = gateCell.querySelector('.code-cd-v');
+    const good = document.createElement('span');
+    good.className = 'code-cd-gate';
+    good.textContent = `${pass}✓`;
+    val.appendChild(good);
+    if (fail) {
+      const bad = document.createElement('span');
+      bad.className = 'code-cd-gate is-bad';
+      bad.textContent = ` ${fail}✕`;
+      val.appendChild(bad);
+    }
+    nums.appendChild(gateCell);
+  }
+  nums.append(
     cell(`+${add}`, 'IN', 'diff-add'),
     cell(`-${del}`, 'OUT', 'diff-del')
   );
@@ -2317,8 +2445,17 @@ function conductorStats(runs) {
   return wrap;
 }
 
-function conductorNeedsYou(runs) {
+function conductorNeedsYou(runs, persistent = []) {
   const items = [];
+  const glyphFor = { decision: '?', gate: '✕', blocked: '◌' };
+  for (const p of persistent.slice(0, 10)) {
+    items.push({
+      glyph: glyphFor[p.kind] || '?',
+      cls: p.kind === 'gate' ? 'is-bad' : 'is-warn',
+      text: p.kind === 'decision' ? `decision: ${p.text}` : p.text,
+      persistent: p
+    });
+  }
   for (const r of runs.filter((x) => x.status === 'error').slice(0, 3)) {
     items.push({ glyph: '✕', cls: 'is-bad', text: `run failed: ${runPreview(r.instruction)}`, run: r });
   }
@@ -2335,9 +2472,10 @@ function conductorNeedsYou(runs) {
   };
   box.appendChild(t);
   for (const item of items) {
-    const row = document.createElement('button');
-    row.type = 'button';
+    const row = document.createElement('div');
     row.className = 'code-tl-row';
+    row.setAttribute('role', 'button');
+    row.tabIndex = 0;
     const g = document.createElement('span');
     g.className = `code-cd-glyph ${item.cls}`;
     g.textContent = item.glyph;
@@ -2356,6 +2494,34 @@ function conductorNeedsYou(runs) {
         const first = state.reviewQueue?.order.find((p) => queueEntry(p)?.status === 'pending');
         if (first) openQueueReview(first);
       });
+    } else if (item.persistent) {
+      name.textContent = item.text;
+      name.title = item.persistent.text;
+      const resolve = document.createElement('button');
+      resolve.type = 'button';
+      resolve.className = 'hud-mini-button code-cd-resolve';
+      resolve.textContent = '✓';
+      resolve.title = 'Mark resolved';
+      resolve.addEventListener('click', async (event) => {
+        event.stopPropagation();
+        try {
+          await fetchJson(
+            `/api/sntnl/workspace/needs-you/${encodeURIComponent(item.persistent.id)}/resolve`,
+            { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }
+          );
+          row.remove();
+          updateTitle();
+        } catch (error) {
+          flashStatus(`RESOLVE: ${error.message}`, true);
+        }
+      });
+      row.appendChild(resolve);
+      if (item.persistent.run_id) {
+        row.addEventListener('click', () => {
+          state.pendingExpandRun = item.persistent.run_id;
+          loadRuns();
+        });
+      }
     } else {
       name.textContent = item.text;
       row.addEventListener('click', () => {
@@ -2394,7 +2560,13 @@ function conductorChapter(title, chapterRuns, opts = {}) {
   summary.className = 'code-cd-summary';
   const files = new Set(withStats.flatMap((r) => r.meta.diffstat.files.map((f) => f.path)));
   const failed = chapterRuns.filter((r) => r.status === 'error').length;
+  const gated = chapterRuns.filter((r) => r.meta?.gate);
+  const gatePass = gated.filter((r) => r.meta.gate.ok).length;
+  const gateText = gated.length
+    ? ` · gates ${gatePass}✓${gated.length - gatePass ? ` ${gated.length - gatePass}✕` : ''}`
+    : '';
   summary.textContent = `${chapterRuns.length} run${chapterRuns.length === 1 ? '' : 's'} · ${files.size} files`
+    + gateText
     + (failed ? ` · ${failed} failed` : '')
     + (chapterRuns.some((r) => r.status === 'running') ? ' · one in flight' : '');
   const body = document.createElement('div');
@@ -2418,10 +2590,11 @@ async function loadRuns() {
   state.diffPaths = [];
   refs.diffCards.replaceChildren(runMessage('LOADING RUNS…'));
   try {
-    const [payload, chats, diffPayload] = await Promise.all([
+    const [payload, chats, diffPayload, needsPayload] = await Promise.all([
       fetchJson(`/api/sntnl/workspace/${encodeURIComponent(rootId)}/runs?limit=20&offset=0`),
       projectChatsFor(rootId).catch(() => []),
-      fetchJson(`/api/sntnl/workspace/${encodeURIComponent(rootId)}/diff`).catch(() => null)
+      fetchJson(`/api/sntnl/workspace/${encodeURIComponent(rootId)}/diff`).catch(() => null),
+      fetchJson(`/api/sntnl/workspace/${encodeURIComponent(rootId)}/needs-you`).catch(() => null)
     ]);
     if (!state.runsOpen || state.rootId !== rootId) return;
     refs.diffCards.replaceChildren();
@@ -2482,10 +2655,10 @@ async function loadRuns() {
     const queueExtras = Object.keys(q.byPath).filter((p) => !claimed.has(p));
     q.order.push(...queueExtras);
 
-    refs.diffCards.appendChild(conductorHeader(runs));
+    refs.diffCards.appendChild(conductorHeader(runs, liveTop));
     refs.diffCards.appendChild(conductorQueueBar());
     refs.diffCards.appendChild(conductorStats(runs));
-    const attn = conductorNeedsYou(runs);
+    const attn = conductorNeedsYou(runs, Array.isArray(needsPayload?.items) ? needsPayload.items : []);
     if (attn) refs.diffCards.appendChild(attn);
 
     const titled = (chat) => {

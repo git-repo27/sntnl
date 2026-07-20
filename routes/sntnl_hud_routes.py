@@ -23,6 +23,7 @@ from core.database import (
     SessionLocal,
     WorkspaceAgentRun,
     WorkspaceChat,
+    SntnlNeedsYou,
     utcnow_naive,
 )
 from core.database import Session as ChatSession
@@ -952,6 +953,10 @@ def setup_sntnl_hud_routes(task_scheduler=None) -> APIRouter:
             db.close()
 
     def _chat_payload(chat: WorkspaceChat) -> Dict[str, Any]:
+        try:
+            meta = json.loads(chat.meta) if chat.meta else {}
+        except (TypeError, ValueError):
+            meta = {}
         return {
             "id": chat.id,
             "root_id": chat.root_id,
@@ -959,6 +964,7 @@ def setup_sntnl_hud_routes(task_scheduler=None) -> APIRouter:
             "parent_id": chat.parent_id,
             "title": chat.title,
             "created_at": _to_iso(chat.created_at),
+            "meta": meta if isinstance(meta, dict) else {},
         }
 
     @router.post("/api/sntnl/workspace/{root_id}/chats")
@@ -1054,6 +1060,122 @@ def setup_sntnl_hud_routes(task_scheduler=None) -> APIRouter:
             )
             db.commit()
             return {"deleted": doomed}
+        finally:
+            db.close()
+
+    @router.post("/api/sntnl/workspace/chats/{chat_id}/autopilot")
+    async def workspace_chat_autopilot(request: Request, chat_id: str):
+        """Grant or take back autopilot for a chat — one toggle, timestamped."""
+        _workspace_guards(request)
+        if not isinstance(chat_id, str) or WORKSPACE_RUN_ID_RE.fullmatch(chat_id) is None:
+            raise HTTPException(400, "invalid chat id")
+        body = await request.json()
+        on = body.get("on")
+        if not isinstance(on, bool):
+            raise HTTPException(400, "on boolean required")
+        db = SessionLocal()
+        try:
+            chat = db.query(WorkspaceChat).filter(WorkspaceChat.id == chat_id).first()
+            if chat is None:
+                raise HTTPException(404, "Chat not found")
+            if chat.kind != "chat":
+                raise HTTPException(400, "autopilot applies to chats only")
+            try:
+                meta = json.loads(chat.meta) if chat.meta else {}
+            except (TypeError, ValueError):
+                meta = {}
+            if not isinstance(meta, dict):
+                meta = {}
+            meta["autopilot"] = {"on": on, "at": _to_iso(utcnow_naive())}
+            chat.meta = json.dumps(meta)
+            db.commit()
+            db.refresh(chat)
+            return _chat_payload(chat)
+        finally:
+            db.close()
+
+    # ── needs-you queue (CONDUCTOR P3): things only the operator can settle ──
+
+    def _needs_you_payload(item: SntnlNeedsYou) -> Dict[str, Any]:
+        return {
+            "id": item.id,
+            "root_id": item.root_id,
+            "chat_id": item.chat_id,
+            "run_id": item.run_id,
+            "kind": item.kind,
+            "text": item.text,
+            "status": item.status,
+            "created_at": _to_iso(item.created_at),
+            "resolved_at": _to_iso(item.resolved_at),
+        }
+
+    @router.get("/api/sntnl/workspace/{root_id}/needs-you")
+    async def workspace_needs_you_list(request: Request, root_id: str):
+        _workspace_guards(request)
+        _workspace_root(root_id)
+        db = SessionLocal()
+        try:
+            rows = (
+                db.query(SntnlNeedsYou)
+                .filter(SntnlNeedsYou.root_id == root_id, SntnlNeedsYou.status == "open")
+                .order_by(SntnlNeedsYou.created_at.asc())
+                .limit(50)
+                .all()
+            )
+            return {"items": [_needs_you_payload(row) for row in rows]}
+        finally:
+            db.close()
+
+    @router.post("/api/sntnl/workspace/{root_id}/needs-you")
+    async def workspace_needs_you_create(request: Request, root_id: str):
+        _workspace_guards(request)
+        _workspace_root(root_id)
+        body = await request.json()
+        kind = str(body.get("kind") or "decision").strip()
+        text = str(body.get("text") or "").strip()
+        if kind not in ("decision", "gate", "blocked"):
+            raise HTTPException(400, "invalid kind")
+        if not 1 <= len(text) <= 2000:
+            raise HTTPException(400, "text required (1-2000 chars)")
+        run_id = body.get("run_id")
+        chat_id = body.get("chat_id")
+        if run_id is not None and not isinstance(run_id, str):
+            raise HTTPException(400, "invalid run_id")
+        if chat_id is not None and not isinstance(chat_id, str):
+            raise HTTPException(400, "invalid chat_id")
+        db = SessionLocal()
+        try:
+            item = SntnlNeedsYou(
+                id=f"ny{uuid.uuid4().hex[:12]}",
+                root_id=root_id,
+                chat_id=chat_id,
+                run_id=run_id,
+                kind=kind,
+                text=text,
+            )
+            db.add(item)
+            db.commit()
+            db.refresh(item)
+            return _needs_you_payload(item)
+        finally:
+            db.close()
+
+    @router.post("/api/sntnl/workspace/needs-you/{item_id}/resolve")
+    async def workspace_needs_you_resolve(request: Request, item_id: str):
+        _workspace_guards(request)
+        if not isinstance(item_id, str) or WORKSPACE_RUN_ID_RE.fullmatch(item_id) is None:
+            raise HTTPException(400, "invalid item id")
+        db = SessionLocal()
+        try:
+            item = db.query(SntnlNeedsYou).filter(SntnlNeedsYou.id == item_id).first()
+            if item is None:
+                raise HTTPException(404, "Item not found")
+            if item.status != "resolved":
+                item.status = "resolved"
+                item.resolved_at = utcnow_naive()
+                db.commit()
+                db.refresh(item)
+            return _needs_you_payload(item)
         finally:
             db.close()
 

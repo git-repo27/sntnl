@@ -55,6 +55,83 @@ class AskUserTool:
         logger.info("Tool executed: %s (%d options, multi=%s)", desc, len(options), multi)
         return desc, result
 
+class RequestDecisionTool:
+    async def execute(self, content, ctx):
+        """
+        request_decision: a CODE workspace agent flags a question only the
+        operator can settle — WITHOUT ending the turn. The question lands in
+        the CONDUCTOR NEEDS YOU queue (persistent, resolvable); the agent
+        continues with its best default and the operator answers on their own
+        time. Complements ask_user, which blocks the turn on a live choice.
+        """
+        raw = (content or "").strip()
+        try:
+            parsed = json.loads(raw) if raw else {}
+        except (ValueError, TypeError):
+            parsed = {}
+        question = str(parsed.get("question", "")).strip() if isinstance(parsed, dict) else raw
+        if not question:
+            return "request_decision: invalid", {
+                "error": "request_decision needs a non-empty `question`.",
+                "exit_code": 1,
+            }
+        question = question[:2000]
+
+        try:
+            import uuid as _uuid
+            from core.database import SessionLocal, WorkspaceAgentRun, SntnlNeedsYou
+            session_id = ctx.get("session_id") if isinstance(ctx, dict) else None
+            db = SessionLocal()
+            try:
+                run = None
+                if session_id:
+                    run = (
+                        db.query(WorkspaceAgentRun)
+                        .filter(WorkspaceAgentRun.session_id == session_id)
+                        .order_by(WorkspaceAgentRun.started_at.desc())
+                        .first()
+                    )
+                if run is None:
+                    return "request_decision: no run", {
+                        "error": (
+                            "request_decision only works inside a CODE workspace "
+                            "run — there is no run to attach the question to."
+                        ),
+                        "exit_code": 1,
+                    }
+                try:
+                    run_meta = json.loads(run.meta) if run.meta else {}
+                except (ValueError, TypeError):
+                    run_meta = {}
+                item = SntnlNeedsYou(
+                    id=f"ny{_uuid.uuid4().hex[:12]}",
+                    root_id=run.root_id,
+                    chat_id=run_meta.get("chat_id") if isinstance(run_meta, dict) else None,
+                    run_id=run.id,
+                    kind="decision",
+                    text=question,
+                )
+                db.add(item)
+                db.commit()
+            finally:
+                db.close()
+        except Exception as exc:
+            logger.warning("request_decision failed: %s", exc)
+            return "request_decision: failed", {
+                "error": f"could not record the decision request: {exc}",
+                "exit_code": 1,
+            }
+        desc = f"request_decision: {question[:80]}"
+        logger.info("Tool executed: %s", desc)
+        return desc, {
+            "output": (
+                "Recorded for the operator in the NEEDS YOU queue. Continue "
+                "with your best default; do not wait for an answer."
+            ),
+            "exit_code": 0,
+        }
+
+
 class UpdatePlanTool:
     async def execute(self, content, ctx):
         """

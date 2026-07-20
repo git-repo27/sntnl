@@ -719,6 +719,31 @@ class WorkspaceChat(Base):
     parent_id  = Column(String, nullable=True, index=True)
     title      = Column(String, nullable=False)
     created_at = Column(DateTime, nullable=False, default=utcnow_naive)
+    meta       = Column(Text, nullable=True)  # JSON object (autopilot flag, …)
+
+
+class SntnlNeedsYou(Base):
+    """Persistent operator-attention queue for the CODE cockpit (CONDUCTOR).
+
+    Rows are things only the operator can settle: agent-posted decisions,
+    failed gates, blocked runs. Resolving flips status instead of deleting so
+    the trail of what needed attention survives the moment.
+    """
+    __tablename__ = "sntnl_needs_you"
+
+    id          = Column(String, primary_key=True)
+    root_id     = Column(String, nullable=False, index=True)
+    chat_id     = Column(String, nullable=True)
+    run_id      = Column(String, nullable=True)
+    kind        = Column(String, nullable=False, default="decision")  # decision|gate|blocked
+    text        = Column(Text, nullable=False)
+    status      = Column(String, nullable=False, default="open")  # open|resolved
+    created_at  = Column(DateTime, nullable=False, default=utcnow_naive)
+    resolved_at = Column(DateTime, nullable=True)
+
+    __table_args__ = (
+        Index('ix_sntnl_needs_you_root_status', 'root_id', 'status'),
+    )
 
 
 class Memory(Base):
@@ -844,6 +869,30 @@ def _migrate_add_session_transient_column_and_scrub():
         "Migrated transient sessions and scrubbed %d legacy incognito row(s)",
         max(deleted or 0, 0),
     )
+
+def _migrate_add_workspace_chat_meta_column():
+    """Add `meta` to sntnl_workspace_chats (autopilot flag). Guarded + idempotent."""
+    import sqlite3
+    db_path = DATABASE_URL.replace("sqlite:///", "")
+    if not os.path.exists(db_path):
+        return
+    conn = None
+    try:
+        conn = sqlite3.connect(db_path)
+        cursor = conn.execute("PRAGMA table_info(sntnl_workspace_chats)")
+        columns = [row[1] for row in cursor.fetchall()]
+        if columns and "meta" not in columns:
+            conn.execute("ALTER TABLE sntnl_workspace_chats ADD COLUMN meta TEXT")
+            conn.commit()
+            logging.getLogger(__name__).info("Migrated: added 'meta' to sntnl_workspace_chats")
+    except Exception as e:
+        logging.getLogger(__name__).warning(f"sntnl_workspace_chats.meta migration failed: {e}")
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
 
 def _migrate_add_document_archived_column():
     """Add `archived` to documents (soft-archive flag). Guarded + idempotent."""
@@ -2140,6 +2189,7 @@ def init_db():
         _migrate_add_owner_column()
         _migrate_add_session_transient_column_and_scrub()
         _migrate_add_document_archived_column()
+        _migrate_add_workspace_chat_meta_column()
         _migrate_add_last_message_at_column()
         _migrate_add_folder_column()
         _migrate_add_token_columns()

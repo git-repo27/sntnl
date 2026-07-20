@@ -67,6 +67,7 @@ _COMMON_TOOL_NAMES = {
     "read_email",
     "read_file",
     "reply_to_email",
+    "request_decision",
     "resolve_contact",
     "search_chats",
     "search_hf_models",

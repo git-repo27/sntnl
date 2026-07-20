@@ -1,6 +1,6 @@
 # S.N.T.N.L — HANDOFF
 
-Last updated: 2026-07-20 late (CONDUCTOR P1 + P2 shipped; P3 on operator go)
+Last updated: 2026-07-20 late (CONDUCTOR P1 + P2 + P3 ALL shipped)
 
 ## CODE cockpit — CONDUCTOR sidebar (CURRENT WORK)
 
@@ -24,15 +24,34 @@ Last updated: 2026-07-20 late (CONDUCTOR P1 + P2 shipped; P3 on operator go)
   root-causes (service-worker stale shell → network-first; in-memory
   session logout → 401 redirect; PTY read-loop output theft; PTY pgid
   test race — all with repro evidence in commit messages).
+- Shipped 2026-07-20 (P3, autopilot plumbing): chats grew a meta column
+  (init_db migration) + timestamped POST /chats/{id}/autopilot; trust
+  header binds ▶ AUTOPILOT/⏸ PAUSE to the live chapter's chat; a finished
+  non-isolated EDIT run in a granted chat (sub-chats inherit) auto-commits
+  its checkpoint-diff paths (`auto: …` message, rev attributed to the run;
+  flag captured at launch). sntnl_needs_you table + list/post/resolve API;
+  NEEDS YOU merges persistent decisions/gates/blocked (✓ = resolve) with
+  derived items; agents post decisions via the new non-blocking
+  `request_decision` tool (forced into CODE-path schemas, plan-mode
+  allowlisted, resolves its run by session id). Honest gate telemetry:
+  meta.gate {cmd, ok} only from a real test-runner command whose exit code
+  arrived → GATES header cell, chunk gate ✓/✕, chapter-summary gates
+  segment. Layout root-cause: .code-diff-cards implicit grid column floored
+  at item min-content — clamped minmax(0,1fr). Tests:
+  tests/test_sntnl_conductor_p3.py. DEFERRED (in plan): gate-report CLI
+  hook, LLM summary polish, live auto-apply smoke (needs plugged model).
 - **Entry point for the next sidebar session:**
-  `docs/superpowers/plans/2026-07-20-conductor-sidebar.md` — P3 scope
-  (autopilot flag + PAUSE wiring, needs-you queue table + API, gate
-  events, template auto-summaries) is planned there and starts on
-  operator go. P2 seams a cold session should know: review-queue module
-  in static/sntnl/js/code.js (mergeReviewQueue / queueApply / queueReject /
-  openQueueReview / queueNav*), queue state at state.reviewQueue
-  {byPath, order, runByPath} rebuilt on every RUNS open, updaters in
-  queueUiUpdaters re-render dots/tallies/bar in place.
+  `docs/superpowers/plans/2026-07-20-conductor-sidebar.md` — all phases
+  shipped; deferrals listed at the P3 section's tail. Seams a cold session
+  should know: review-queue module in static/sntnl/js/code.js
+  (mergeReviewQueue / queueApply / queueReject / openQueueReview /
+  queueNav* / autopilotApply / toggleAutopilot / chatAutopilotFor), queue
+  state at state.reviewQueue {byPath, order, runByPath} rebuilt on every
+  RUNS open, updaters in queueUiUpdaters re-render dots/tallies/bar in
+  place; needs-you routes in routes/sntnl_hud_routes.py; the
+  request_decision tool in src/agent_tools/interaction_tools.py.
+  claude/tools/snap.py gained --js-after (run JS on the final page and
+  print its return value — the layout debugger that found the grid bug).
 - Mockup lineage (operator-approved design 6 "CONDUCTOR"; QUEUE TREE
   semantics approved for review mode): screenshot-refs/changes-*.html,
   sidebar-*.html.

@@ -125,6 +125,9 @@ PLAN_MODE_READONLY_TOOLS = {
     "glob",
     "ls",
     "get_workspace",
+    # Records an operator question in the needs-you queue — touches no
+    # workspace state, and planning is exactly when decisions surface.
+    "request_decision",
     "web_search",
     "web_fetch",
     "search_chats",

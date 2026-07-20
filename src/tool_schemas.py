@@ -488,6 +488,20 @@ FUNCTION_TOOL_SCHEMAS = [
     {
         "type": "function",
         "function": {
+            "name": "request_decision",
+            "description": "Record a question that ONLY the operator can settle (product choice, risky trade-off, unclear requirement) in their review queue — WITHOUT ending your turn. Use during CODE workspace runs when you hit a genuine judgment call but can still make progress: record the question, continue with your best default, and say in your final answer which default you chose. The operator answers asynchronously. For a blocking multiple-choice question in an interactive chat, use ask_user instead.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "question": {"type": "string", "description": "The decision needed, self-contained with the trade-off and your chosen default. One question per call."}
+                },
+                "required": ["question"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "update_plan",
             "description": "Write back to the ACTIVE PLAN: mark steps done or revise them. Use this while executing an approved plan — after you finish a step, call update_plan with the full checklist and that step marked `- [x]`; when the user asks to change the plan, call it with the revised checklist. The user's docked plan window updates live. Pass the COMPLETE checklist every time (not a diff). No effect if there is no active plan.",
             "parameters": {

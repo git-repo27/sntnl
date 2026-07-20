@@ -69,15 +69,47 @@ of the 2026-07-20 iteration series; mockup + rationale:
   duplicate the PENDING REVIEW group it already renders. Endpoints untouched.
   Re-evaluate retiring CHANGES only after real operator mileage on the queue.
 
-### P3: autopilot plumbing
+### P3: autopilot plumbing — SHIPPED 2026-07-20
 - Autopilot flag per chat (chats table column or meta) + PAUSE wiring;
   granting = one toggle recorded with timestamp.
+  DONE: `meta` JSON column on sntnl_workspace_chats (migration in init_db),
+  POST /chats/{id}/autopilot stores {on, at}; trust header binds to the live
+  chapter's top-level chat (▶ AUTOPILOT grant / ⏸ PAUSE take-back, strip goes
+  accent + reads AUTOPILOT). Behavior: a FINISHED non-isolated EDIT run in a
+  granted chat (sub-chats inherit) auto-commits its own checkpoint-diff paths
+  (`auto: <instruction>` message, commit_rev attributed to the run); the flag
+  is captured at launch so a mid-run pause never half-applies. Row/center
+  APPLY/REJECT stay available for manual leftovers (observe-only is the
+  default posture, not an enforcement).
 - Needs-you queue table (failed gates, decisions, blocked runs) + API;
   amber strip reads it; decisions postable from agent runs.
+  DONE: sntnl_needs_you table + list/post/resolve routes (admin-gated);
+  NEEDS YOU merges persistent items (decision '?', gate '✕', blocked '◌',
+  ✓ = resolve, click = expand the owning run) with the derived failed-run +
+  pending-changes items. Agents post decisions via a new non-blocking
+  `request_decision` tool (schema + handler + CODE-path forced visibility +
+  plan-mode allowlisted; resolves its run by session id, refuses outside a
+  CODE run).
 - Gate events: in-app runs post gate results if/when a gate command runs
   through the panel; external (conductor terminal) gates via a tiny CLI
   hook (`sntnl gate-report`) — deferred until wanted.
+  DONE (in-app half): run telemetry records meta.gate {cmd, ok} from the
+  LAST real test-runner command (pytest/npm test/cargo test/go test/make
+  test) whose exit code actually arrived — never inferred (decision 4).
+  Header grows a GATES cell (n✓ m✕), chunk rows a gate ✓/✕ glyph, chapter
+  summaries a gates segment. CLI hook stays DEFERRED until wanted.
 - Auto-summaries: template first; optional LLM polish via converse endpoint.
+  DONE (template): chapter summaries now carry runs/files/gates/failed/in-
+  flight. LLM polish stays DEFERRED (needs a plugged model; revisit after
+  the model-plugged smoke).
+- Layout root-cause fixed en route: `.code-diff-cards` had no
+  grid-template-columns, so the implicit column floored at the widest item's
+  min-content and long NEEDS-YOU text stretched the whole rail past the
+  viewport; clamped with minmax(0, 1fr).
+- Verified in the harness: migration on live DB, toggle round-trip (DB
+  timestamps), decision resolve, GATES cell/glyphs/summary. Auto-apply is
+  guard-pinned in tests; its LIVE exercise needs a plugged model — folded
+  into the standing model-plugged smoke item.
 
 ## Decisions (locked)
 1. CONDUCTOR replaces the RUNS view in P1; CHANGES/THIS RUN untouched until P2.

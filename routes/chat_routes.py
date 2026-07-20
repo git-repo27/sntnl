@@ -1501,6 +1501,10 @@ def setup_chat_routes(
                     _forced_tools = None
                     if allow_web_search is not None and str(allow_web_search).lower() == "true":
                         _forced_tools = {"web_search", "web_fetch"}
+                    if code_path:
+                        # CODE runs always see the async operator-question tool
+                        # (RAG selection can't be trusted to surface it).
+                        _forced_tools = (_forced_tools or set()) | {"request_decision"}
 
                     async for chunk in stream_agent_loop(
                         sess.endpoint_url,

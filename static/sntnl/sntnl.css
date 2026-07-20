@@ -3013,7 +3013,20 @@ button.code-touched-chip:hover {
   animation: code-live-pulse 2s ease-in-out infinite;
 }
 @media (prefers-reduced-motion: reduce) { .code-cd-pulse.is-live { animation: none; } }
-.code-cd-pause { margin-left: auto; color: var(--text-dim); letter-spacing: 0.06em; cursor: default; }
+.code-cd-pause {
+  margin-left: auto;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+}
+.code-cd-pause:hover:not(:disabled) { color: var(--warn); }
+.code-cd-pause:disabled { cursor: default; opacity: 0.6; }
+.code-cd-mode.is-autopilot { border-left-color: var(--accent); }
+.code-cd-mode.is-autopilot b { color: var(--accent); }
 
 .code-cd-nums { display: flex; gap: 14px; margin: 4px 2px 2px; }
 .code-cd-cell { flex: 1; }
@@ -3120,6 +3133,12 @@ button.code-touched-chip:hover {
   letter-spacing: 0.12em;
 }
 .code-cd-glyph.is-warn { color: var(--warn); }
+.code-cd-gate { color: var(--good); }
+.code-cd-gate.is-bad { color: var(--danger); }
+.code-tl-gate { flex: 0 0 auto; color: var(--good); font-size: 11px; }
+.code-tl-gate.is-bad { color: var(--danger); }
+.code-cd-resolve { margin-left: auto; flex: 0 0 auto; }
+.code-cd-attn .code-tl-rowname { flex: 1; }
 
 /* ── timeline rail (RUNS view) ── */
 .code-tl-proj {
@@ -3282,6 +3301,11 @@ button.code-touched-chip:hover {
      so with many cards Firefox squashes auto rows into slivers ("scanline
      noise") instead of letting the container scroll. */
   grid-auto-rows: max-content;
+  /* minmax(0, 1fr), not auto: the implicit column otherwise floors at the
+     widest item's min-content (a long NEEDS-YOU question, a decorated run
+     row), stretching every sibling past the rail. Clamp the track to the
+     container so inner ellipsis/overflow rules do their job. */
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   border-top: 1px solid var(--hairline-strong);
 }

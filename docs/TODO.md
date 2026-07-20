@@ -1,10 +1,10 @@
 # S.N.T.N.L — TODO
 
-Last updated: 2026-07-20 — CONDUCTOR sidebar P2 COMPLETE (plan:
+Last updated: 2026-07-20 — CONDUCTOR sidebar COMPLETE through P3 (plan:
 `docs/superpowers/plans/2026-07-20-conductor-sidebar.md`); hud-shell ==
-main @ c32ae40, gate 5215/4/0. P3 (autopilot plumbing) awaits operator go.
+main, all three phases shipped same-day.
 
-## CONDUCTOR sidebar (2026-07-20) — P1 + P2 COMPLETE
+## CONDUCTOR sidebar (2026-07-20) — P1 + P2 + P3 COMPLETE
 
 - [x] P1 — CONDUCTOR frame @ dd51c49 (gate 5206/4/0): trust header w/
       pulse + sparkline, NEEDS YOU strip, chapters = chats → chunks = runs
@@ -24,8 +24,20 @@ main @ c32ae40, gate 5215/4/0. P3 (autopilot plumbing) awaits operator go.
       tests/test_sntnl_code_review_queue.py.
 - [x] DECISION recorded in plan: CHANGES + THIS RUN segments retained as
       focused sub-views (bulk surface / checkpoint lens); no filter mode.
-- [ ] P3 — autopilot plumbing (autopilot flag + PAUSE, needs-you queue
-      table + API, gate events, template auto-summaries) — on operator go.
+- [x] P3 — autopilot plumbing (gate TBD at close): chats meta column +
+      timestamped autopilot toggle route; trust header ▶ AUTOPILOT/⏸ PAUSE
+      bound to the live chapter's chat; finished non-isolated edit runs in
+      a granted chat auto-commit their checkpoint-diff paths with run
+      attribution; sntnl_needs_you table + list/post/resolve API; NEEDS
+      YOU merges persistent decisions/gates/blocked (✓ resolve) with
+      derived items; new non-blocking `request_decision` agent tool
+      (CODE-path forced, plan-mode allowlisted); honest gate telemetry
+      meta.gate from real test-runner exits → GATES header cell + chunk
+      glyphs + chapter summary. Tests: tests/test_sntnl_conductor_p3.py.
+      Layout fix: .code-diff-cards column clamped minmax(0,1fr).
+- [ ] DEFERRED (recorded in plan): `sntnl gate-report` CLI hook for
+      external gates; LLM summary polish; live auto-apply smoke rides the
+      standing model-plugged smoke item.
 - P2 polish notes: untracked directories surface as a single bare row
   (`deeply/` +0/-0 — server reports the dir, not its files); queue apply
   uses the default commit message (no per-row message input; the CHANGES
