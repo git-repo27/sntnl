@@ -2500,9 +2500,17 @@ body.is-code-resizing { user-select: none; cursor: col-resize; }
 .code-tree-row.is-git-modified { color: var(--warn); }
 .code-tree-row.is-git-new { color: var(--good); }
 .code-tree-row.is-git-dirty-dir { color: var(--warn); }
+/* Badge overlays at the row's right edge (Cursor-style); the filename
+   truncates and never pushes the badge to a second line. */
+.code-tree-row { position: relative; }
+.code-tree-row.is-git-modified,
+.code-tree-row.is-git-new { padding-right: 24px; }
 .code-tree-row.is-git-modified::after,
 .code-tree-row.is-git-new::after {
-  float: right;
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  transform: translateY(-50%);
   font-size: 11px;
   letter-spacing: 0.08em;
   opacity: 0.85;
@@ -3119,10 +3127,16 @@ button.code-changed-row:hover { color: var(--accent); background: var(--panel-so
    at zoom 1; only genuinely short viewports scale down. */
 @media (max-height: 1010px) {
   body { zoom: 0.8; }
+  /* CodeMirror 5 mismeasures caret coordinates under CSS zoom (cursor lands
+     lines above the active line). Counter-zoom the full-screen CODE panel to
+     an effective 1.0 — it's a standalone surface, so true-size is also the
+     sharper rendering. */
+  .code-panel { zoom: 1.25; }
 }
 
 @media (max-height: 820px) {
   body { zoom: 0.7; }
+  .code-panel { zoom: 1.4286; }
 }
 
 /* Brief-dock watchlist editing (operator 2026-07-07): add input + remove mode */

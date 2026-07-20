@@ -796,6 +796,9 @@ function ensureEditor() {
     theme: 'default',
     viewportMargin: 60
   });
+  // Re-measure once the webfont lands — CM caches glyph metrics from the
+  // fallback font otherwise, skewing cursor placement.
+  document.fonts?.ready?.then(() => state.editor?.refresh());
   state.editor.on('change', () => {
     if (!state.openPath) return;
     state.dirty = true;
