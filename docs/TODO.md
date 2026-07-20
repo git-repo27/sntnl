@@ -11,20 +11,21 @@ Last updated: 2026-07-20 — CONDUCTOR P1-P3 COMPLETE + view-iteration round
       run header (glyph/title/time/◆hash/gate/±) + C3 CHANGES/FOLDERS +
       TOOLS + LOG; rows share review-queue dots; ‹ › walk scoped to the
       run's files. window.sntnlCode.debug harness seam added.
-- [ ] THIS RUN — 2a-i CHOSEN, now an OBSERVATIONAL AGENT MONITOR round
-      AWAITING PICK: `thisrun-2a-i-iterations.html` (+preview). Operator
-      direction folded in: no boxed chips/buttons — plain hyperlink text
-      to prompt .md / run log / session log; agents stay in cards (or
-      separated rows) with MINIMAL, judgment-call info (progress, phase,
-      area affected, churn, gate); observational workflow — no gates
-      after the initial launch permission.
-      · i-1 STATUS CARDS — 4 quiet lines/agent: identity · progress bar
-        (checklist-derived) + phase · impact (dirs + ± + gate) · last
-        action; bare links.
-      · i-2 TICKER CARDS — 2 lines/agent: identity + activity sparkline +
-        ±, streaming last-action ticker; wall-of-six density.
-      · i-3 FLEET BOARD — departures-board rows (state/prog/phase/area/±),
-        row expands into the full replay in place.
+- [ ] THIS RUN — MONITOR REFINEMENT ROUND, AWAITING PICK. Operator kept
+      i-1 + i-2 (fleet board out), clarified the OUTCOME strip keeps its
+      box (only prompt/log chips went hyperlink). Two sheets:
+      · `thisrun-i1-iterations.html` — i1-a AS PITCHED (4-line cards),
+        i1-b LIVE TAIL (running agents grow a 3-moment replay tail,
+        settled stay compact), i1-c HEADLINE BAR (full-width bar as the
+        card spine, phase riding its end; 3 lines).
+      · `thisrun-i2-iterations.html` — i2-a AS PITCHED (2-line ticker +
+        sparkline), i2-b TICKER + PROGRESS BAR (operator-requested:
+        line 2 leads with an i-1-style bar + n/N phase, ticker shares
+        the line), i2-c ACTIVE/SETTLED SPLIT (full tickers for running,
+        settled collapse to single dim rows).
+      Direction standing: hyperlinks only for prompt .md / run log /
+      session log; minimal judgment-call info (progress, phase, area,
+      churn, gate); observational — no gates past launch permission.
       IMPLEMENTATION NOTES (binding for the build, whichever variant wins):
       · hover phase REPLACES the row's timestamp in place (not a tooltip);
         phases = explore/build/verify/repair/debug, template-derived.

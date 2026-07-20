@@ -1,14 +1,15 @@
 # S.N.T.N.L — HANDOFF
 
 Last updated: 2026-07-20 late (CONDUCTOR P1-P3 shipped; THIS RUN =
-Timeline Rail live, design converging: 2a FLAT REPLAY → 2a-i → now an
-OBSERVATIONAL AGENT MONITOR round AWAITING PICK on
-screenshot-refs/thisrun-2a-i-iterations.html — i-1 status cards /
-i-2 ticker cards / i-3 fleet board; hyperlink-style (no boxed chips),
-minimal judgment-call info, no gates past launch permission. Binding
-implementation notes (phase swaps timestamp, native vs parsed telemetry,
-incremental cursor-checkpointed local parse) in docs/TODO.md.
-CHANGES-tab iteration queued next)
+Timeline Rail live, design converging: 2a flat replay → 2a-i → monitor
+refinement round AWAITING PICK on screenshot-refs/
+thisrun-i1-iterations.html (i1-a pitched / i1-b live tail / i1-c
+headline bar) + thisrun-i2-iterations.html (i2-a pitched / i2-b ticker
++ progress bar, operator-requested / i2-c active-settled split).
+Outcome strip keeps its box; prompt/log links bare; observational, no
+gates past launch. Binding implementation notes (phase swaps timestamp,
+native vs parsed telemetry, incremental cursor-checkpointed local
+parse) in docs/TODO.md. CHANGES-tab iteration queued next)
 
 ## CODE cockpit — CONDUCTOR sidebar (CURRENT WORK)
 
