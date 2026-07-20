@@ -2739,6 +2739,10 @@ button.code-touched-chip:hover {
   margin-top: 10px;
   overflow: auto;
   display: grid;
+  /* max-content, not auto: overflow-hidden cards have a 0 automatic minimum,
+     so with many cards Firefox squashes auto rows into slivers ("scanline
+     noise") instead of letting the container scroll. */
+  grid-auto-rows: max-content;
   gap: 10px;
   align-content: start;
 }

@@ -221,7 +221,7 @@ async function updateSkillPicker() {
   if (!refs.instruction) return;
   const cursor = refs.instruction.selectionStart;
   const before = refs.instruction.value.slice(0, cursor);
-  const start = before.lastIndexOf('$');
+  const start = before.lastIndexOf('/');
   const validStart = start >= 0 && (start === 0 || /\s/.test(before[start - 1]));
   const query = validStart ? before.slice(start + 1) : '';
   if (!validStart || query.includes('\n') || query.length > 64) {
