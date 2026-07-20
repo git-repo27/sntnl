@@ -1,13 +1,14 @@
 # S.N.T.N.L — HANDOFF
 
-Last updated: 2026-07-20 late (CONDUCTOR P1-P3 shipped + view-iteration
-round: coloured ±, THIS RUN = Timeline Rail live. WINNER = 2a FLAT
-REPLAY; final 3-variant sheet screenshot-refs/thisrun-2a-iterations.html
-AWAITING PICK (2a-i agent footer / 2a-ii phase ribbon / 2a-iii source
-dock) — all carry hover phases + agent view (prompt/log links, tool-call
-tracking; codex runs parsed deterministically then local-model fallback,
-in-app runs native). Implementation notes in docs/TODO.md. CHANGES-tab
-iteration queued next)
+Last updated: 2026-07-20 late (CONDUCTOR P1-P3 shipped; THIS RUN =
+Timeline Rail live, design converging: 2a FLAT REPLAY → 2a-i → now an
+OBSERVATIONAL AGENT MONITOR round AWAITING PICK on
+screenshot-refs/thisrun-2a-i-iterations.html — i-1 status cards /
+i-2 ticker cards / i-3 fleet board; hyperlink-style (no boxed chips),
+minimal judgment-call info, no gates past launch permission. Binding
+implementation notes (phase swaps timestamp, native vs parsed telemetry,
+incremental cursor-checkpointed local parse) in docs/TODO.md.
+CHANGES-tab iteration queued next)
 
 ## CODE cockpit — CONDUCTOR sidebar (CURRENT WORK)
 

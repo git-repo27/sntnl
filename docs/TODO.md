@@ -11,8 +11,36 @@ Last updated: 2026-07-20 — CONDUCTOR P1-P3 COMPLETE + view-iteration round
       run header (glyph/title/time/◆hash/gate/±) + C3 CHANGES/FOLDERS +
       TOOLS + LOG; rows share review-queue dots; ‹ › walk scoped to the
       run's files. window.sntnlCode.debug harness seam added.
-- [ ] THIS RUN — WINNER = 2a FLAT REPLAY (operator, 2026-07-20). Final
-      variation sheet AWAITING PICK: `thisrun-2a-iterations.html`
+- [ ] THIS RUN — 2a-i CHOSEN, now an OBSERVATIONAL AGENT MONITOR round
+      AWAITING PICK: `thisrun-2a-i-iterations.html` (+preview). Operator
+      direction folded in: no boxed chips/buttons — plain hyperlink text
+      to prompt .md / run log / session log; agents stay in cards (or
+      separated rows) with MINIMAL, judgment-call info (progress, phase,
+      area affected, churn, gate); observational workflow — no gates
+      after the initial launch permission.
+      · i-1 STATUS CARDS — 4 quiet lines/agent: identity · progress bar
+        (checklist-derived) + phase · impact (dirs + ± + gate) · last
+        action; bare links.
+      · i-2 TICKER CARDS — 2 lines/agent: identity + activity sparkline +
+        ±, streaming last-action ticker; wall-of-six density.
+      · i-3 FLEET BOARD — departures-board rows (state/prog/phase/area/±),
+        row expands into the full replay in place.
+      IMPLEMENTATION NOTES (binding for the build, whichever variant wins):
+      · hover phase REPLACES the row's timestamp in place (not a tooltip);
+        phases = explore/build/verify/repair/debug, template-derived.
+      · in-app Claude/Opus runs = native telemetry (captured live, free).
+      · external Codex runs = register run + link PROMPT + RUN LOG files;
+        deterministic codex-log parse for tool calls first; LOCAL model
+        (4070 qwen, ~115k ctx) fills gaps auto or on command — never
+        cloud. Parse is INCREMENTAL + CURSOR-CHECKPOINTED: emit each tool
+        call the moment it's seen, persist the last-line-read cursor, so
+        a context-limit hit resumes from the cursor instead of
+        restarting; chunks sized under the window. Inferred moments
+        visibly marked (~, dashed node).
+      · agent monitor is OBSERVATIONAL: the only gate is the initial
+        launch permission; everything after is watch + step-in.
+
+- Superseded: 2a variant sheet `thisrun-2a-iterations.html`
       (+preview) — all three variants carry the operator's asks:
       PHASE ON HOVER (explore/build/verify/repair/debug, template-derived
       from tool patterns, no LLM) + AGENT VIEW (engine badge; links to the
@@ -23,18 +51,7 @@ Last updated: 2026-07-20 — CONDUCTOR P1-P3 COMPLETE + view-iteration round
         phase; provenance card leads at top.
       · 2a-iii SOURCE DOCK — slim dock opens PROMPT/LOG in the center
         pane; inferred moments dash-ringed w/ ~ on the lane.
-      IMPLEMENTATION NOTES (operator asks, for the build after the pick):
-      · hover phase REPLACES the row's timestamp in place (not a tooltip);
-        phases = explore/build/verify/repair/debug, template-derived.
-      · in-app Claude/Opus runs = native telemetry (captured live, free).
-      · external Codex runs = register run + link PROMPT + RUN LOG files;
-        deterministic codex-log parse for tool calls first; LOCAL model
-        (4070 qwen, ~115k ctx) fills gaps auto or on command — never
-        cloud. Parse is INCREMENTAL + CURSOR-CHECKPOINTED (operator
-        2026-07-20): emit each tool call the moment it's seen, persist the
-        last-line-read cursor, so a context-limit hit resumes from the
-        cursor instead of restarting; feed the log in chunks sized under
-        the window. Inferred moments visibly marked (~, dashed node).
+      (Implementation notes moved up into the active monitor entry.)
 
 - Superseded finalist round (kept for reference):
       · thisrun-1-rail-iterations.html — 1a AS LIVE, 1b GROUPED RAIL
