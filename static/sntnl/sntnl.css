@@ -2895,39 +2895,39 @@ body.is-code-resizing { user-select: none; cursor: col-resize; }
   overflow-wrap: anywhere;
 }
 
-.code-touched-row {
+.code-touched-row { margin-top: 8px; }
+.code-touched-row[hidden] { display: none; }
+.code-touched-head {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 5px;
-  margin-top: 8px;
-}
-.code-touched-row::before {
-  content: "TOUCHED";
+  gap: 6px;
+  align-items: baseline;
+  border: 0;
+  padding: 0;
+  background: transparent;
   color: var(--text-dim);
+  font: inherit;
   font-size: 11px;
   letter-spacing: 0.14em;
+  cursor: pointer;
 }
-.code-touched-row[hidden] { display: none; }
-.code-touched-chip {
-  max-width: 150px;
-  padding: 2px 6px;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 3px;
+.code-touched-head:hover { color: var(--accent); }
+.code-touched-list { margin-top: 3px; }
+.code-touched-item {
+  display: block;
+  width: 100%;
+  padding: 1px 4px;
+  border: 0;
+  background: transparent;
   color: var(--text-lo);
-  background: var(--shade-soft);
   font: inherit;
-  font-size: 13px;
+  font-size: 12.5px;
+  text-align: left;
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-button.code-touched-chip { cursor: pointer; }
-button.code-touched-chip:hover {
-  border-color: var(--border-strong);
-  color: var(--accent);
-  background: var(--panel-soft);
-}
+button.code-touched-item { cursor: pointer; }
+button.code-touched-item:hover { color: var(--accent); background: var(--panel-soft); }
 
 .code-run-row {
   border: 1px solid var(--border);
@@ -2964,7 +2964,7 @@ button.code-touched-chip:hover {
   padding: 8px;
   border-top: 1px solid var(--hairline-strong);
 }
-.code-run-instruction { color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.code-run-instruction { color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
 .code-run-meta { margin-top: 6px; color: var(--text-dim); font-size: 13px; }
 .code-run-files { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
 .code-run-log {

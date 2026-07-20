@@ -89,6 +89,48 @@ def test_chat_autopilot_toggle_roundtrip(
     )
 
 
+def test_chat_meta_merge_roundtrip(
+    monkeypatch, authenticated_client, workspace_run_db, tmp_path
+):
+    _roots(monkeypatch, tmp_path)
+    chat = authenticated_client.post(
+        "/api/sntnl/workspace/r1/chats", json={"title": "arc"}
+    ).json()
+    merged = authenticated_client.post(
+        f"/api/sntnl/workspace/chats/{chat['id']}/meta",
+        json={"merge": {"session_id": "sess-42"}},
+    )
+    assert merged.status_code == 200
+    assert merged.json()["meta"]["session_id"] == "sess-42"
+    # merge, not replace — autopilot flag survives a later session stamp
+    authenticated_client.post(
+        f"/api/sntnl/workspace/chats/{chat['id']}/autopilot", json={"on": True}
+    )
+    again = authenticated_client.post(
+        f"/api/sntnl/workspace/chats/{chat['id']}/meta",
+        json={"merge": {"session_id": "sess-43"}},
+    ).json()
+    assert again["meta"]["autopilot"]["on"] is True
+    assert again["meta"]["session_id"] == "sess-43"
+    assert (
+        authenticated_client.post(
+            f"/api/sntnl/workspace/chats/{chat['id']}/meta", json={"merge": "x"}
+        ).status_code
+        == 400
+    )
+
+
+def test_run_reuses_chat_session_and_live_rescan_pins():
+    src = _CODE_JS.read_text(encoding="utf-8")
+    # A chat's runs share its persistent session; chat-less runs stay fresh.
+    assert "let sessionId = state.activeChat?.meta?.session_id || ''" in src
+    assert 'JSON.stringify({ merge: { session_id: sessionId } })' in src
+    # Settled writes trigger a debounced rescan — live CHANGES, no button.
+    assert "if (chunk.tool === 'write_file' || chunk.tool === 'edit_file') scheduleLiveRescan();" in src
+    # True totals recorded next to the capped file list.
+    assert "total: stats.length," in src
+
+
 def test_needs_you_create_list_resolve(
     monkeypatch, authenticated_client, workspace_run_db, tmp_path
 ):

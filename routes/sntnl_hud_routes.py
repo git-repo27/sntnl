@@ -1080,6 +1080,39 @@ def setup_sntnl_hud_routes(task_scheduler=None) -> APIRouter:
         finally:
             db.close()
 
+    @router.post("/api/sntnl/workspace/chats/{chat_id}/meta")
+    async def workspace_chat_meta(request: Request, chat_id: str):
+        """Shallow-merge chat metadata (e.g. the persistent conversation
+        session a chat's runs reuse). Same contract as the run-meta route."""
+        _workspace_guards(request)
+        if not isinstance(chat_id, str) or WORKSPACE_RUN_ID_RE.fullmatch(chat_id) is None:
+            raise HTTPException(400, "invalid chat id")
+        body = await request.json()
+        merge = body.get("merge")
+        if not isinstance(merge, dict):
+            raise HTTPException(400, "merge object required")
+        db = SessionLocal()
+        try:
+            chat = db.query(WorkspaceChat).filter(WorkspaceChat.id == chat_id).first()
+            if chat is None:
+                raise HTTPException(404, "Chat not found")
+            try:
+                current = json.loads(chat.meta) if chat.meta else {}
+            except (TypeError, ValueError):
+                current = {}
+            if not isinstance(current, dict):
+                current = {}
+            current.update(merge)
+            encoded = json.dumps(current)
+            if len(encoded) > 8192:
+                raise HTTPException(400, "meta too large")
+            chat.meta = encoded
+            db.commit()
+            db.refresh(chat)
+            return _chat_payload(chat)
+        finally:
+            db.close()
+
     @router.post("/api/sntnl/workspace/chats/{chat_id}/autopilot")
     async def workspace_chat_autopilot(request: Request, chat_id: str):
         """Grant or take back autopilot for a chat — one toggle, timestamped."""

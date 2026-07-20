@@ -84,6 +84,7 @@ const state = {
   diffSource: 'tree',
   reviewQueue: null,
   reviewNavPath: null,
+  touchedOpen: false,
   staleWorktrees: [],
   worktreeStripDismissed: false,
   reviewComments: [],
@@ -1156,18 +1157,34 @@ function renderTouchedFiles() {
   refs.touchedRow.replaceChildren();
   const touched = state.lastRun?.touched || new Set();
   const clickable = state.lastRun?.clickableTouched || new Set();
-  for (const path of touched) {
-    const chip = document.createElement(clickable.has(path) ? 'button' : 'span');
-    chip.className = 'code-touched-chip';
-    chip.textContent = path.split('/').filter(Boolean).pop() || path;
-    chip.title = path;
-    if (clickable.has(path)) {
-      chip.type = 'button';
-      chip.addEventListener('click', () => openFile(path, treeRowForPath(path)));
-    }
-    refs.touchedRow.appendChild(chip);
-  }
   refs.touchedRow.hidden = touched.size === 0;
+  if (!touched.size) return;
+  const head = document.createElement('button');
+  head.type = 'button';
+  head.className = 'code-touched-head';
+  const chev = document.createElement('span');
+  chev.className = 'code-project-caret';
+  chev.textContent = state.touchedOpen ? '▾' : '▸';
+  head.append(chev, `TOUCHED (${touched.size})`);
+  head.addEventListener('click', () => {
+    state.touchedOpen = !state.touchedOpen;
+    renderTouchedFiles();
+  });
+  const list = document.createElement('div');
+  list.className = 'code-touched-list';
+  list.hidden = !state.touchedOpen;
+  for (const path of touched) {
+    const row = document.createElement(clickable.has(path) ? 'button' : 'div');
+    row.className = 'code-touched-item';
+    row.textContent = path;
+    row.title = path;
+    if (clickable.has(path)) {
+      row.type = 'button';
+      row.addEventListener('click', () => openFile(path, treeRowForPath(path)));
+    }
+    list.appendChild(row);
+  }
+  refs.touchedRow.append(head, list);
 }
 
 function recordTouchedPath(path, rootPath, authoritative = false) {
@@ -1181,6 +1198,20 @@ function recordTouchedPath(path, rootPath, authoritative = false) {
   }
   renderTouchedFiles();
   return normalized.path;
+}
+
+// Live CHANGES: a settled write re-scans the tree (debounced) so new files
+// appear without pressing RESCAN. Only while the flat CHANGES view is up —
+// RUNS/THIS RUN render their own truth on open.
+let liveRescanTimer = null;
+function scheduleLiveRescan() {
+  if (liveRescanTimer) window.clearTimeout(liveRescanTimer);
+  liveRescanTimer = window.setTimeout(() => {
+    liveRescanTimer = null;
+    if (!state.runsOpen && !state.thisRun && !state.lastRun?.isolated) {
+      scanChanges({ quiet: true });
+    }
+  }, 1200);
 }
 
 function settleWorkEntry(chunk, rootPath) {
@@ -1207,6 +1238,7 @@ function settleWorkEntry(chunk, rootPath) {
       ts: Date.now()
     });
   }
+  if (chunk.tool === 'write_file' || chunk.tool === 'edit_file') scheduleLiveRescan();
   work.marker.textContent = succeeded ? '✓' : (failed ? '✕' : '·');
   if (chunk.path) {
     const normalized = normalizedTouchedPath(chunk.path, rootPath);
@@ -1343,6 +1375,9 @@ function persistTurnSummary(runId, files) {
   const diffstat = {
     add: stats.reduce((n, s) => n + s.add, 0),
     del: stats.reduce((n, s) => n + s.del, 0),
+    // Storage stays capped, but the TRUE count is recorded so displays never
+    // silently under-report a 207-file run as 100.
+    total: stats.length,
     files: stats.slice(0, 100)
   };
   const calls = state.lastRun?.toolCalls || [];
@@ -1462,14 +1497,30 @@ async function runAgent() {
       if (runModel.endpointId) sessionForm.append('endpoint_id', runModel.endpointId);
       sessionForm.append('model', runModel.modelId);
     }
-    const sessionRes = await fetch(SESSION_URL, {
-      method: 'POST',
-      credentials: 'same-origin',
-      body: sessionForm
-    });
-    const sessionId = sessionRes.ok ? (((await sessionRes.json()) || {}).id || '') : '';
+    // Conversation persistence: runs filed under a chat REUSE that chat's
+    // session, so follow-up instructions keep full conversational context.
+    // Chat-less runs stay independent (fresh session each).
+    let sessionId = state.activeChat?.meta?.session_id || '';
     if (!sessionId) {
-      throw new Error(`session create failed (${sessionRes.status})`);
+      const sessionRes = await fetch(SESSION_URL, {
+        method: 'POST',
+        credentials: 'same-origin',
+        body: sessionForm
+      });
+      sessionId = sessionRes.ok ? (((await sessionRes.json()) || {}).id || '') : '';
+      if (!sessionId) {
+        throw new Error(`session create failed (${sessionRes.status})`);
+      }
+      if (state.activeChat?.id) {
+        const chatId = state.activeChat.id;
+        state.activeChat = { ...state.activeChat, meta: { ...state.activeChat.meta, session_id: sessionId } };
+        delete state.projectChats[runRootId];
+        fetchJson(`/api/sntnl/workspace/chats/${encodeURIComponent(chatId)}/meta`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ merge: { session_id: sessionId } })
+        }).catch(() => { /* persistence is best-effort; reuse still works this session */ });
+      }
     }
     await persistRunStart(runRootId, {
       run_id: runId,
@@ -1931,7 +1982,10 @@ function runRow(run) {
 
   const statFiles = Array.isArray(stat?.files) ? stat.files : null;
   if (statFiles) {
-    detail.appendChild(tlSection('CHANGES', String(statFiles.length), tlFileRows(run, statFiles)));
+    const total = stat.total ?? statFiles.length;
+    const countText = total > statFiles.length
+      ? `${total} · showing ${statFiles.length}` : String(statFiles.length);
+    detail.appendChild(tlSection('CHANGES', countText, tlFileRows(run, statFiles)));
     const folders = tlFolderRows(statFiles);
     detail.appendChild(tlSection('FOLDERS', String(folders.count), folders.body));
   } else if (Array.isArray(run.files_touched) && run.files_touched.length) {
@@ -3097,7 +3151,10 @@ function diffCard(file) {
   // span, so it never strands alone AND a long filename can still break —
   // nothing ever overflows under the action column.
   const parts = file.path.split('/');
-  const last = parts.pop();
+  let last = parts.pop();
+  // Untracked directories arrive with a trailing slash — an empty last
+  // segment strands the status tail on a phantom second line.
+  if (!last && parts.length) last = `${parts.pop()}/`;
   for (const dir of parts) {
     title.appendChild(document.createTextNode(`${dir}/`));
     title.appendChild(document.createElement('wbr'));
