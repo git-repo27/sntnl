@@ -1,8 +1,32 @@
 # S.N.T.N.L — TODO
 
-Last updated: 2026-07-21 — SIDEBAR DEEP POLISH (button-by-button audit +
-sol-ultra second auditor) after the LIVE SMOKE session. Gate green.
-hud-shell == main; all fixes static JS/CSS — live on reload, NO restart.
+Last updated: 2026-07-21 (late) — service RESTARTED onto 73014a9 with
+operator go (per-run token deltas LIVE); IDE-LAYOUT ARC STARTED, chunk 1
+SHIPPED @ 5da59f8 (gate 5242/4/0). hud-shell == main.
+
+## IDE-layout arc (CURRENT) — plan: docs/superpowers/plans/2026-07-21-ide-layout-arc.md
+
+- [x] Chunk 1 @ 5da59f8: VS Code-grade sashes — drag past half-min snaps a
+      sidebar closed, sash stays grabbable at the edge, drag-back reveals;
+      Ctrl+B / Ctrl+Alt+B toggles; separate width+collapsed persistence
+      applied before interaction; 300ms-delayed hover highlight, at-limit
+      cursors, zero animation. Harness-verified (synthetic pointer drags +
+      reload restore).
+- [ ] Chunk 2: sidebar placement — either side, both stacked on one side
+      (⇄ header command). Chunk 3: bottom panel + integrated terminal
+      (xterm on /api/sntnl/term, Ctrl+`, maximize, tabs). Chunk 4: center
+      editor splits (command-driven v1, groups grid, per-group CodeMirror).
+      Chunk 5: feel pass vs the research digest MVR lists + QA sweep.
+- [ ] OPERATOR PICK AWAITED: flow-visibility design iterations (Fable
+      design agent, 2026-07-21) — 5 full-page redesign mockups in
+      screenshot-refs/flow-visibility-i{1..5}.html (+previews): i1 FLIGHT
+      RECORDER (session timeline as center object) · i2 CAUSE & EFFECT
+      (every change pinned to the instruction/decision that caused it;
+      orphans visible — agent's #1 pick, structurally answers "why") ·
+      i3 ALTITUDE (four zoom bands, one NEEDS YOU beacon) · i4 APPRENTICE
+      (plain-words margin notes per hunk, glossary, GUIDE toggle — most
+      shippable slice) · i5 TRACEDECK (spans waterfall, critical path).
+      Theme: visibility into fast AI coding for seniors AND learners.
 
 ## Right-sidebar deep audit 2026-07-21 — COMPLETE (fix wave 1 shipped)
 
