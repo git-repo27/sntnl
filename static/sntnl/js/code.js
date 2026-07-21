@@ -70,6 +70,11 @@ const refs = {
   fontSelect: document.getElementById('code-font-select'),
   fontSize: document.getElementById('code-font-size'),
   btnSize: document.getElementById('code-btn-size'),
+  setGuide: document.getElementById('code-set-guide'),
+  setLens: document.getElementById('code-set-lens'),
+  setTerm: document.getElementById('code-set-term'),
+  setSides: document.getElementById('code-set-sides'),
+  setReset: document.getElementById('code-set-reset'),
   scan: document.getElementById('code-scan'),
   thisRun: document.getElementById('code-this-run'),
   runs: document.getElementById('code-runs'),
@@ -83,6 +88,7 @@ const refs = {
   rejectAll: document.getElementById('code-reject-all'),
   worktreeStrip: document.getElementById('code-worktree-strip'),
   worktreeCount: document.getElementById('code-worktree-count'),
+  worktreeList: document.getElementById('code-worktree-list'),
   worktreeDiscard: document.getElementById('code-worktree-discard'),
   worktreeDismiss: document.getElementById('code-worktree-dismiss'),
   reviewStrip: document.getElementById('code-review-strip'),
@@ -486,6 +492,36 @@ function toggleSettings(open) {
   const next = open ?? refs.settings.hidden;
   refs.settings.hidden = !next;
   refs.settingsToggle.setAttribute('aria-expanded', next ? 'true' : 'false');
+  // The VIEW rows mirror preferences that inline controls (GUIDE button,
+  // ✦ lens, ⇓ DOCK, ⇄) can also change — re-read them on every open.
+  if (next) syncSettingsViewRows();
+}
+
+function syncSettingsViewRows() {
+  if (refs.setGuide) refs.setGuide.value = guideOn() ? '1' : '0';
+  if (refs.setLens) refs.setLens.value = causeLens();
+  if (refs.setTerm) refs.setTerm.value = termDocked() ? '1' : '0';
+  if (refs.setSides) {
+    const sides = sidebarSides();
+    refs.setSides.value = `${sides.tree[0]}${sides.rail[0]}`;
+  }
+}
+
+function resetCodeLayout() {
+  for (const which of ['tree', 'rail']) {
+    storeRemove(PANE_LIMITS[which].key);
+    storeRemove(paneCollapseKey(which));
+    applyPaneWidth(which, PANE_LIMITS[which].def);
+  }
+  if (state.split?.dirty
+    && !window.confirm(`Discard unsaved edits to ${state.split.path}?`)) return;
+  applySplit(null); // persists the split-key removal itself
+  storeRemove(SIDES_KEY);
+  applySidebarLayout();
+  if (termDocked()) { storeSet(TERM_DOCK_KEY, '0'); applyTermDock(); }
+  setCenterTab('editor');
+  syncSettingsViewRows();
+  flashStatus('LAYOUT RESET');
 }
 
 function currentCodeHost() {
@@ -860,7 +896,7 @@ async function renderActiveFiles() {
     const liveTouched = state.running && state.lastRun ? state.lastRun.touched : new Set();
     refs.activePane.replaceChildren();
     const head = document.createElement('div');
-    head.className = 'code-project-empty';
+    head.className = 'code-side-heading';
     head.textContent = `ACTIVE — current changed files · ${files.length}`;
     refs.activePane.appendChild(head);
     if (!files.length) {
@@ -890,10 +926,18 @@ async function renderActiveFiles() {
       const owner = claim.get(file.path);
       const tag = document.createElement('span');
       tag.className = 'code-am-engine';
-      tag.textContent = owner
-        ? `${runCount.get(file.path)} run${runCount.get(file.path) === 1 ? '' : 's'}`
-        : 'orphan';
-      if (!owner) tag.style.color = 'var(--danger)';
+      // Attribution only sees the latest 50 runs — beyond that horizon a
+      // legitimately-owned file must not be branded a red orphan.
+      const horizonCapped = (Number(runsPayload?.total) || runs.length) > runs.length;
+      if (owner) {
+        tag.textContent = `${runCount.get(file.path)} run${runCount.get(file.path) === 1 ? '' : 's'}`;
+      } else if (horizonCapped) {
+        tag.textContent = 'no recent run';
+        tag.title = `No run in the latest ${runs.length} explains this file — an older run may.`;
+      } else {
+        tag.textContent = 'orphan';
+        tag.style.color = 'var(--danger)';
+      }
       row.appendChild(tag);
       const open = () => openQueueReview(file.path);
       row.addEventListener('click', open);
@@ -911,7 +955,7 @@ async function renderActiveFiles() {
       .slice(0, 8);
     if (recency.length) {
       const label = document.createElement('div');
-      label.className = 'code-project-empty';
+      label.className = 'code-side-heading';
       label.textContent = 'BY RECENCY';
       label.style.marginTop = '10px';
       refs.activePane.appendChild(label);
@@ -935,7 +979,10 @@ async function renderActiveFiles() {
 const CENTER_TAB_KEY = 'sntnl-code-center-tab';
 
 function setCenterTab(tab) {
-  const name = ['terminal', 'causemap'].includes(tab) ? tab : 'editor';
+  let name = ['terminal', 'causemap'].includes(tab) ? tab : 'editor';
+  // Docked terminal has no center tab (the ⇓ strip already shows it) —
+  // a persisted 'terminal' restore would select a hidden tab.
+  if (name === 'terminal' && termDocked()) name = 'editor';
   state.centerTab = name;
   const pairs = [
     [refs.ctabEditor, 'editor'],
@@ -1089,6 +1136,65 @@ function closeCodeTerm(index) {
   }
 }
 
+// Ctrl-click a file path in terminal output to open it in the editor —
+// tokens need an extension (so plain words never become links), optional
+// :line jumps the cursor there. Absolute paths resolve against the root.
+const TERM_PATH_RE = /(?:\.{0,2}\/)?(?:[\w.@-]+\/)*[\w.@-]+\.[A-Za-z0-9_]{1,8}(?::\d+)?/g;
+
+function termLinkToWorkspacePath(raw) {
+  let text = raw.replace(/[).,;:'"\]]+$/, '');
+  let line = null;
+  const lineMatch = text.match(/:(\d+)$/);
+  if (lineMatch) { line = parseInt(lineMatch[1], 10); text = text.slice(0, lineMatch.index); }
+  if (!/\.[A-Za-z0-9_]{1,8}$/.test(text)) return null;
+  text = text.replace(/^\.\//, '');
+  if (text.startsWith('/')) {
+    const root = state.roots.find((r) => r.id === state.rootId);
+    if (!root?.path || !text.startsWith(`${root.path.replace(/\/$/, '')}/`)) return null;
+    text = text.slice(root.path.replace(/\/$/, '').length + 1);
+  }
+  if (!text || text.includes('..')) return null;
+  return { path: text, line };
+}
+
+function attachTermFileLinks(term) {
+  if (typeof term.registerLinkProvider !== 'function') return;
+  term.registerLinkProvider({
+    provideLinks(lineNumber, callback) {
+      const bufLine = term.buffer.active.getLine(lineNumber - 1);
+      if (!bufLine) { callback(undefined); return; }
+      const text = bufLine.translateToString(true);
+      const links = [];
+      for (const match of text.matchAll(TERM_PATH_RE)) {
+        const target = termLinkToWorkspacePath(match[0]);
+        if (!target) continue;
+        links.push({
+          range: {
+            start: { x: match.index + 1, y: lineNumber },
+            end: { x: match.index + match[0].length, y: lineNumber }
+          },
+          text: match[0],
+          activate(event) {
+            if (!event.ctrlKey && !event.metaKey) return; // plain click stays terminal
+            const row = treeRowForPath(target.path);
+            openFile(target.path, row).then(() => {
+              setCenterTab('editor');
+              if (target.line && state.editor) {
+                state.editor.setCursor({ line: Math.max(0, target.line - 1), ch: 0 });
+                state.editor.scrollIntoView(null, 80);
+                state.editor.focus();
+              }
+            }).catch(() => { /* openFile flashes its own error */ });
+          },
+          hover(_event, linkText) { term.element?.setAttribute('title', `ctrl+click to open ${linkText}`); },
+          leave() { term.element?.removeAttribute('title'); }
+        });
+      }
+      callback(links.length ? links : undefined);
+    }
+  });
+}
+
 function newCodeTerminal() {
   if (!refs.termMount) return;
   if (codeTerm.sessions.length >= CODE_TERM_MAX) {
@@ -1108,6 +1214,7 @@ function newCodeTerminal() {
   const fit = new FitAddon();
   term.loadAddon(fit);
   term.open(el);
+  attachTermFileLinks(term);
   const target = refs.termTarget?.value || '';
   const session = { term, fit, el, socket: null, target, dead: false };
   codeTerm.sessions.push(session);
@@ -1286,6 +1393,7 @@ async function renderCauseMap() {
     guideBtn.type = 'button';
     guideBtn.className = `hud-mini-button${guide ? ' code-cm-guide-on' : ''}`;
     guideBtn.textContent = guide ? 'GUIDE ON' : 'GUIDE OFF';
+    guideBtn.title = 'Plain-words sentences under each instruction and change';
     guideBtn.addEventListener('click', () => {
       try { localStorage.setItem(GUIDE_KEY, guide ? '0' : '1'); } catch (_) { /* private mode */ }
       renderCauseMap();
@@ -1941,6 +2049,7 @@ function renderProjects() {
 // ── roots + tree ──
 
 async function loadRoots() {
+  if (!refs.rootSelect) return;
   try {
     const payload = await fetchJson(ROOTS_URL);
     state.roots = Array.isArray(payload.roots) ? payload.roots : [];
@@ -1986,12 +2095,53 @@ async function refreshWorktreeStrip(resetDismissed = false) {
     state.staleWorktrees = (Array.isArray(rows) ? rows : [])
       .filter((row) => row.run_id !== active);
     const count = state.staleWorktrees.length;
-    refs.worktreeCount.textContent = `${count} stale worktree${count === 1 ? '' : 's'}`;
+    if (refs.worktreeCount) refs.worktreeCount.textContent = `${count} stale worktree${count === 1 ? '' : 's'} ▾`;
+    renderWorktreeList();
     refs.worktreeStrip.hidden = !count || state.worktreeStripDismissed;
   } catch (error) {
     refs.worktreeStrip.hidden = true;
     flashStatus(`WORKTREES: ${error.message}`, true);
   }
+}
+
+// The strip's count expands into the actual list — which runs left a
+// worktree behind, each individually discardable.
+function renderWorktreeList() {
+  if (!refs.worktreeList) return;
+  refs.worktreeList.replaceChildren();
+  for (const row of state.staleWorktrees) {
+    const item = document.createElement('div');
+    item.className = 'code-worktree-item';
+    const name = document.createElement('span');
+    name.textContent = row.run_id;
+    name.title = row.path || '';
+    const drop = document.createElement('button');
+    drop.type = 'button';
+    drop.className = 'hud-mini-button is-danger';
+    drop.textContent = 'DISCARD';
+    drop.addEventListener('click', async () => {
+      if (!window.confirm(`Discard worktree ${row.run_id}?`)) return;
+      drop.disabled = true;
+      try {
+        await fetchJson(rootApi(state.rootId, `/worktree/${encodeURIComponent(row.run_id)}`), {
+          method: 'DELETE'
+        });
+        await refreshWorktreeStrip();
+      } catch (error) {
+        drop.disabled = false;
+        flashStatus(`DISCARD: ${error.message}`, true);
+      }
+    });
+    item.append(name, drop);
+    refs.worktreeList.appendChild(item);
+  }
+}
+
+function toggleWorktreeList() {
+  if (!refs.worktreeList || !refs.worktreeCount) return;
+  const open = refs.worktreeList.hidden;
+  refs.worktreeList.hidden = !open;
+  refs.worktreeCount.setAttribute('aria-expanded', open ? 'true' : 'false');
 }
 
 async function discardStaleWorktrees() {
@@ -2516,6 +2666,27 @@ function initSplitControls() {
       state.editor?.refresh();
       state.editor2?.refresh();
     });
+    // Keyboard parity with the pane sashes: arrows nudge the ratio,
+    // Home recenters. The sash is a separator, so it is focusable.
+    divider.tabIndex = 0;
+    divider.addEventListener('keydown', (event) => {
+      if (!state.split) return;
+      const horizontal = state.split.dir === 'v';
+      const grow = horizontal ? 'ArrowRight' : 'ArrowDown';
+      const shrink = horizontal ? 'ArrowLeft' : 'ArrowUp';
+      let ratio = null;
+      if (event.key === grow) ratio = Math.min(0.85, state.split.ratio + 0.05);
+      else if (event.key === shrink) ratio = Math.max(0.15, state.split.ratio - 0.05);
+      else if (event.key === 'Home') ratio = 0.5;
+      if (ratio === null) return;
+      event.preventDefault();
+      state.split.ratio = ratio;
+      refs.editorSplit.style.setProperty('--split-ratio', String(ratio));
+      divider.setAttribute('aria-valuenow', String(Math.round(ratio * 100)));
+      storeSet(SPLIT_KEY, JSON.stringify({ dir: state.split.dir, ratio }));
+      state.editor?.refresh();
+      state.editor2?.refresh();
+    });
   }
   try {
     const saved = JSON.parse(storeGet(SPLIT_KEY) || 'null');
@@ -2824,6 +2995,9 @@ function settleWorkEntry(chunk, rootPath) {
   const failed = exitCode !== undefined && exitCode !== null && Number(exitCode) !== 0;
   work.entry.classList.add('is-settled');
   work.entry.classList.toggle('is-error', failed);
+  // True call count is tracked uncapped — every display of "N tool calls"
+  // can then disclose when the stored trail is only a prefix.
+  if (state.lastRun) state.lastRun.toolCallsTotal = (state.lastRun.toolCallsTotal || 0) + 1;
   if (state.lastRun && (state.lastRun.toolCalls ||= []).length < 100) {
     state.lastRun.toolCalls.push({
       tool: String(chunk.tool || 'tool'),
@@ -2993,12 +3167,16 @@ function persistTurnSummary(runId, files) {
       .map((c) => ({ cmd: c.command, ok: c.ok })),
     counts: calls.reduce((m, c) => { m[c.tool] = (m[c.tool] || 0) + 1; return m; }, {})
   };
+  // The trail array caps at 100 during collection — the uncapped counter is
+  // the truth for totals, and rides along so cold renders stay honest.
+  tools.total = state.lastRun?.toolCallsTotal ?? calls.length;
   const merge = { diffstat, tools };
   // Ordered call trail for the THIS RUN replay — grouped `tools` lists lose
   // interleaving, so persist the sequence too (small keys, capped).
   merge.calls = calls.slice(0, 60).map((c) => ({
     t: c.tool, n: c.path || c.command || '', ok: c.ok, ts: c.ts || null
   }));
+  merge.calls_total = tools.total;
   const lastGate = detectRunGate(calls);
   if (lastGate) merge.gate = lastGate;
   return fetchJson(`/api/sntnl/workspace/runs/${encodeURIComponent(runId)}/meta`, {
@@ -3018,6 +3196,17 @@ async function persistRunFinish(runId, payload) {
   } catch (error) {
     logLine(`run history finish failed: ${error.message}`, 'is-error');
   }
+}
+
+// Every control whose value is captured at launch locks together — a
+// half-locked bar (ISOLATED greyed, MODEL still live) reads as "these
+// still steer the running agent" when none of them do.
+function setLaunchControlsLocked(locked) {
+  if (refs.rootSelect) refs.rootSelect.disabled = locked;
+  if (refs.isolated) refs.isolated.disabled = locked;
+  if (refs.runMode) refs.runMode.disabled = locked;
+  if (refs.modelSelect) refs.modelSelect.disabled = locked;
+  if (refs.hostSelect) refs.hostSelect.disabled = locked;
 }
 
 async function runAgent() {
@@ -3050,8 +3239,7 @@ async function runAgent() {
   state.stopRequested = false;
   refs.run.disabled = true;
   if (refs.stop) refs.stop.hidden = false;
-  refs.rootSelect.disabled = true;
-  refs.isolated.disabled = true;
+  setLaunchControlsLocked(true);
   refs.agentLog.replaceChildren();
   state.openTools = [];
   state.reviewComments = [];
@@ -3083,8 +3271,7 @@ async function runAgent() {
       setStatus('ISOLATION FAILED', true);
       state.running = false;
       refs.run.disabled = false;
-      refs.rootSelect.disabled = false;
-      refs.isolated.disabled = false;
+      setLaunchControlsLocked(false);
       updateCheckpointControls();
       await refreshWorktreeStrip();
       return;
@@ -3391,8 +3578,7 @@ async function runAgent() {
     state.running = false;
     refs.run.disabled = false;
     if (refs.stop) refs.stop.hidden = true;
-    refs.rootSelect.disabled = false;
-    refs.isolated.disabled = false;
+    setLaunchControlsLocked(false);
     updateCheckpointControls();
   }
 }
@@ -3629,14 +3815,25 @@ function tlFolderRows(files) {
   return { body, count: groups.size };
 }
 
+// One number for "how many tool calls" — prefers the uncapped counter
+// persisted with the run; falls back to summing the (possibly capped)
+// per-tool counts for runs recorded before the counter existed.
+function toolCallTotal(tools) {
+  const counted = Object.values(tools?.counts || {}).reduce((n, x) => n + x, 0);
+  return Math.max(Number(tools?.total) || 0, counted);
+}
+
 function tlToolsBody(tools) {
   const body = document.createElement('div');
   const summary = document.createElement('div');
   summary.className = 'code-tl-toolsum';
   const counts = tools.counts || {};
   const names = Object.keys(counts);
+  const counted = Object.values(counts).reduce((n, x) => n + x, 0);
+  const uncounted = toolCallTotal(tools) - counted;
   summary.textContent = names.length
     ? names.map((n) => `${n} ×${counts[n]}`).join(' · ')
+      + (uncounted > 0 ? ` · +${uncounted} beyond the recorded trail` : '')
     : '— none recorded —';
   body.appendChild(summary);
   const detail = document.createElement('div');
@@ -3659,9 +3856,18 @@ function tlToolsBody(tools) {
       detail.appendChild(line);
     }
   };
+  const capNote = (text) => {
+    const line = document.createElement('div');
+    line.className = 'code-tl-toolline is-cap-note';
+    line.textContent = text;
+    detail.appendChild(line);
+  };
   block('READ', tools.reads);
+  if (tools.reads?.length === 50) capNote('… read list capped at 50');
   block('WROTE', tools.writes);
+  if (tools.writes?.length === 50) capNote('… write list capped at 50');
   block('COMMANDS', tools.commands);
+  if (tools.commands?.length === 30) capNote('… command list capped at 30');
   if (detail.childElementCount) {
     summary.classList.add('is-expandable');
     summary.title = 'Click for files read/wrote and commands';
@@ -3733,6 +3939,17 @@ function runRow(run) {
   instruction.textContent = run.instruction || '';
   detail.appendChild(instruction);
 
+  // The lane cards lead with the run's last words — the timeline gets the
+  // same glance line, so an expanded run answers "how did it end" first.
+  const finalWords = run.status !== 'running' ? lastOutputLine(run) : '';
+  if (finalWords) {
+    const out = document.createElement('div');
+    out.className = 'code-run-meta code-run-out';
+    out.textContent = `↳ ${finalWords}`;
+    out.title = finalWords;
+    detail.appendChild(out);
+  }
+
   const metaParts = [];
   if (meta.run_mode) metaParts.push(`mode: ${meta.run_mode}`);
   if (meta.model) metaParts.push(`model: ${String(meta.model).split('/').pop()}`);
@@ -3767,8 +3984,7 @@ function runRow(run) {
     ));
   }
   if (meta.tools) {
-    const total = Object.values(meta.tools.counts || {}).reduce((n, x) => n + x, 0);
-    detail.appendChild(tlSection('TOOLS', String(total), tlToolsBody(meta.tools)));
+    detail.appendChild(tlSection('TOOLS', String(toolCallTotal(meta.tools)), tlToolsBody(meta.tools)));
   }
 
   const comments = Array.isArray(meta.comments) ? meta.comments : [];
@@ -4265,6 +4481,11 @@ function conductorQueueBar() {
     bar.hidden = qc.total === 0;
     const pct = qc.total ? (qc.reviewed / qc.total) * 100 : 0;
     fill.style.width = `${qc.reviewed === qc.total ? pct : Math.min(99, Math.floor(pct))}%`;
+    // A finished queue earns its one calm sentence instead of silently
+    // filling to 100% — the operator should know they are done.
+    bar.classList.toggle('is-clear', qc.total > 0 && qc.reviewed === qc.total);
+    bar.title = qc.total > 0 && qc.reviewed === qc.total
+      ? `Queue clear — all ${qc.total} reviewed` : '';
   };
   update();
   queueUiUpdaters.push(update);
@@ -4319,6 +4540,9 @@ function conductorHeader(runs, liveTop, totalRuns = null) {
     gateFirst.title = on
       ? 'Auto-commit only runs whose own gate ran green — click to relax'
       : 'Click to require a green gate before autopilot commits';
+    // The dangerous combination is never invisible: autopilot committing
+    // with no gate requirement reads as a warning, not a neutral state.
+    gateFirst.classList.toggle('is-ungated', !on);
     gateFirst.addEventListener('click', async () => {
       try {
         await fetchJson(`/api/sntnl/workspace/chats/${encodeURIComponent(liveTop.id)}/autopilot`, {
@@ -4363,11 +4587,16 @@ async function toggleAutopilot(chat) {
   }
 }
 
-function conductorStats(runs) {
+function conductorStats(runs, totalRuns = null) {
   const withStats = runs.filter((r) => r.meta?.diffstat);
   const add = withStats.reduce((n, r) => n + (r.meta.diffstat.add || 0), 0);
   const del = withStats.reduce((n, r) => n + (r.meta.diffstat.del || 0), 0);
   const files = new Set(withStats.flatMap((r) => r.meta.diffstat.files.map((f) => f.path)));
+  // A run whose stored file list was capped contributes only its first 100
+  // paths to the set — mark the cell rather than under-report silently.
+  const filesCapped = withStats.some(
+    (r) => (r.meta.diffstat.total || 0) > (r.meta.diffstat.files?.length || 0)
+  );
   const wrap = document.createElement('div');
   const nums = document.createElement('div');
   nums.className = 'code-cd-nums';
@@ -4383,10 +4612,13 @@ function conductorStats(runs) {
     c.append(val, lab);
     return c;
   };
-  nums.append(
-    cell(String(runs.length), 'RUNS'),
-    cell(String(files.size), 'FILES')
+  const runsCell = cell(
+    String(runs.length),
+    totalRuns && totalRuns > runs.length ? `OF ${totalRuns} RUNS` : 'RUNS'
   );
+  const filesCell = cell(`${files.size}${filesCapped ? '+' : ''}`, 'FILES');
+  if (filesCapped) filesCell.title = 'Some runs recorded only their first 100 files — the true total is higher.';
+  nums.append(runsCell, filesCell);
   // GATES appears only when real gate telemetry exists (decision 4).
   const gated = runs.filter((r) => r.meta?.gate);
   if (gated.length) {
@@ -4563,6 +4795,9 @@ function conductorChapter(title, chapterRuns, opts = {}) {
   const summary = document.createElement('div');
   summary.className = 'code-cd-summary';
   const files = new Set(withStats.flatMap((r) => r.meta.diffstat.files.map((f) => f.path)));
+  const filesCapped = withStats.some(
+    (r) => (r.meta.diffstat.total || 0) > (r.meta.diffstat.files?.length || 0)
+  );
   const failed = chapterRuns.filter((r) => r.status === 'error').length;
   const gated = chapterRuns.filter((r) => r.meta?.gate);
   const gatePass = gated.filter((r) => r.meta.gate.ok).length;
@@ -4571,7 +4806,7 @@ function conductorChapter(title, chapterRuns, opts = {}) {
     : '';
   summary.textContent = !chapterRuns.length && opts.queueExtras?.length
     ? `${opts.queueExtras.length} file${opts.queueExtras.length === 1 ? '' : 's'} pending review · no run explains these`
-    : `${chapterRuns.length} run${chapterRuns.length === 1 ? '' : 's'} · ${files.size} files`
+    : `${chapterRuns.length} run${chapterRuns.length === 1 ? '' : 's'} · ${files.size}${filesCapped ? '+' : ''} files`
       + gateText
       + (failed ? ` · ${failed} failed` : '')
       + (chapterRuns.some((r) => r.status === 'running') ? ' · one in flight' : '');
@@ -4671,7 +4906,7 @@ async function loadRuns() {
 
     refs.diffCards.appendChild(conductorHeader(runs, liveTop, Number(payload.total) || null));
     refs.diffCards.appendChild(conductorQueueBar());
-    refs.diffCards.appendChild(conductorStats(runs));
+    refs.diffCards.appendChild(conductorStats(runs, Number(payload.total) || null));
     const fuelBox = await conductorFuel();
     if (fuelBox && railFresh()) refs.diffCards.appendChild(fuelBox);
     const attn = conductorNeedsYou(runs, Array.isArray(needsPayload?.items) ? needsPayload.items : []);
@@ -4782,8 +5017,7 @@ async function renderThisRunView() {
       }
       const tools = runObj.meta?.tools;
       if (tools) {
-        const total = Object.values(tools.counts || {}).reduce((n, x) => n + x, 0);
-        refs.diffCards.appendChild(tlSection('TOOLS', String(total), tlToolsBody(tools)));
+        refs.diffCards.appendChild(tlSection('TOOLS', String(toolCallTotal(tools)), tlToolsBody(tools)));
       }
     }
     if (runObj.log_tail) {
@@ -4795,7 +5029,8 @@ async function renderThisRunView() {
       refs.diffCards.appendChild(tlSection('LOG', '', box, false));
     }
     refs.diffCards.appendChild(agentsMonitor(
-      Array.isArray(runsPayload?.runs) ? runsPayload.runs : []
+      Array.isArray(runsPayload?.runs) ? runsPayload.runs : [],
+      Number(runsPayload?.total) || null
     ));
   } catch (error) {
     if (!state.thisRun || state.rootId !== rootId) return;
@@ -4899,6 +5134,15 @@ function thisRunReplay(run, calls, files) {
     mo.appendChild(row);
     lane.appendChild(mo);
   });
+  // The persisted trail keeps only the first 60 moments — say so instead
+  // of letting a long run read as a short one.
+  const total = Math.max(Number(run.meta?.calls_total) || 0, toolCallTotal(run.meta?.tools));
+  if (total > calls.length) {
+    const note = document.createElement('div');
+    note.className = 'code-sb-capnote';
+    note.textContent = `… showing the first ${calls.length} of ${total} calls`;
+    lane.appendChild(note);
+  }
   return lane;
 }
 
@@ -5156,7 +5400,7 @@ function agentCard(run) {
   const parts = [];
   if (meta.tokens) parts.push(`tokens ${meta.tokens.in ?? 0} in / ${meta.tokens.out ?? 0} out`);
   if (stat) parts.push(`${stat.total ?? (stat.files || []).length} files`);
-  const toolTotal = Object.values(meta.tools?.counts || {}).reduce((n, x) => n + x, 0);
+  const toolTotal = toolCallTotal(meta.tools);
   if (toolTotal) parts.push(`${toolTotal} tool calls`);
   if (meta.gate) parts.push(meta.gate.ok ? 'gate ✓' : 'gate ✕');
   if (meta.commit_rev) parts.push(`◆ ${String(meta.commit_rev).slice(0, 7)}`);
@@ -5169,13 +5413,15 @@ function agentCard(run) {
   return card;
 }
 
-function agentsMonitor(runs) {
+function agentsMonitor(runs, totalRuns = null) {
   const box = document.createElement('div');
   const label = document.createElement('div');
   label.className = 'code-am-label';
-  label.textContent = 'AGENTS';
-  box.appendChild(label);
   const shown = runs.slice(0, 6);
+  label.textContent = totalRuns && totalRuns > shown.length
+    ? `AGENTS · LATEST ${shown.length} OF ${totalRuns}`
+    : 'AGENTS';
+  box.appendChild(label);
   if (!shown.length) {
     box.appendChild(runMessage('NO AGENT RUNS YET'));
     box.appendChild(registerCodexForm());
@@ -6058,10 +6304,15 @@ async function renderWorktreeChanges() {
   state.diffPaths = [];
   refs.applyBar.hidden = true;
   refs.diffCards.replaceChildren(runMessage('LOADING ISOLATED CHANGES…'));
+  // Stale-window guard: the operator can switch roots or views while the
+  // worktree diff is in flight — a late response must not clobber them.
+  const worktreeWindow = () => state.rootId && state.diffSource === 'worktree'
+    && state.lastRun?.runId === run.runId;
   try {
     const payload = await fetchJson(
       api(`/worktree/${encodeURIComponent(run.runId)}/changes`)
     );
+    if (!worktreeWindow()) return [];
     refs.diffCards.replaceChildren();
     const files = payload.files || [];
     state.diffPaths = files.map((file) => file.path);
@@ -6070,6 +6321,7 @@ async function renderWorktreeChanges() {
     setStatus(files.length ? `${files.length} ISOLATED CHANGE${files.length === 1 ? '' : 'S'}` : 'ISOLATED WORKTREE CLEAN');
     return files;
   } catch (error) {
+    if (!worktreeWindow()) return [];
     state.diffPaths = [];
     refs.applyBar.hidden = true;
     refs.diffCards.replaceChildren(runMessage(`WORKTREE DIFF: ${error.message}`, true));
@@ -6192,7 +6444,8 @@ async function applyPaths(paths) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ paths, message: refs.commitMsg.value })
     });
-    setStatus(`COMMITTED ${result.rev || ''}`.trim());
+    // Same verb as the per-file verdict — APPLY buttons flash APPLIED.
+    setStatus(`APPLIED ${result.rev || ''}`.trim());
     // A bulk commit belongs to a run only when every path agrees on one.
     const owners = new Set(paths.map((path) => state.reviewQueue?.runByPath?.[path]).filter(Boolean));
     recordCommitRev(result.rev, owners.size === 1 ? [...owners][0] : null);
@@ -6288,6 +6541,28 @@ function initCodePanel() {
   refs.fontSelect?.addEventListener('change', () => applyUiFont(refs.fontSelect.value, true));
   refs.fontSize?.addEventListener('change', () => applyReadSize(parseInt(refs.fontSize.value, 10), true));
   refs.btnSize?.addEventListener('change', () => applyBtnSize(parseInt(refs.btnSize.value, 10), true));
+  refs.setGuide?.addEventListener('change', () => {
+    try { localStorage.setItem(GUIDE_KEY, refs.setGuide.value); } catch (_) { /* private mode */ }
+    if (state.centerTab === 'causemap') renderCauseMap();
+  });
+  refs.setLens?.addEventListener('change', () => {
+    storeSet(CM_LENS_KEY, refs.setLens.value === 'constellation' ? 'constellation' : 'loom');
+    if (state.centerTab === 'causemap') renderCauseMap();
+  });
+  refs.setTerm?.addEventListener('change', () => {
+    const wantDock = refs.setTerm.value === '1';
+    if (wantDock !== termDocked()) toggleTermDock();
+  });
+  refs.setSides?.addEventListener('change', () => {
+    const v = refs.setSides.value;
+    const sides = {
+      tree: v[0] === 'r' ? 'right' : 'left',
+      rail: v[1] === 'r' ? 'right' : 'left'
+    };
+    storeSet(SIDES_KEY, JSON.stringify(sides));
+    applySidebarLayout();
+  });
+  refs.setReset?.addEventListener('click', resetCodeLayout);
   document.addEventListener('pointerdown', (event) => {
     if (
       refs.settings && !refs.settings.hidden
@@ -6354,6 +6629,7 @@ function initCodePanel() {
     else if (state.diffPaths.length) rejectPaths(state.diffPaths);
   });
   refs.worktreeDiscard?.addEventListener('click', discardStaleWorktrees);
+  refs.worktreeCount?.addEventListener('click', toggleWorktreeList);
   refs.reviewSend?.addEventListener('click', sendCommentsToAgent);
   refs.reviewClear?.addEventListener('click', clearReviewComments);
   refs.tabFiles?.addEventListener('click', () => setSideTab('files'));
@@ -6368,6 +6644,7 @@ function initCodePanel() {
   // spans with role=button — give them all Enter/Space in one place.
   refs.diffCards?.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter' && event.key !== ' ') return;
+    if (event.defaultPrevented) return; // a row already handled this key
     const target = event.target;
     if (target instanceof HTMLElement && target.getAttribute('role') === 'button'
       && target.tagName !== 'BUTTON') {
@@ -6476,5 +6753,5 @@ window.sntnlCode = {
   // Harness seam (like window.sntnlVoiceStream): the browser rig drives
   // session-only states (THIS RUN needs an in-session lastRun) that clicks
   // alone can't reach. Admin-only page; no behavior rides on this.
-  debug: { state: () => state, renderThisRunView, updateCheckpointControls, codeTerm }
+  debug: { state: () => state, renderThisRunView, updateCheckpointControls, codeTerm, termLinkToWorkspacePath }
 };

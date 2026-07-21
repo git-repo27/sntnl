@@ -366,6 +366,7 @@
         <button id="code-settings-toggle" class="hud-mini-button code-settings-gear" type="button"
           aria-label="Code workspace settings" aria-expanded="false">⚙</button>
         <div id="code-settings" class="code-settings" hidden>
+          <div class="code-settings-sect">TYPE</div>
           <label class="code-settings-row" for="code-font-select">
             <span>FONT</span>
             <select id="code-font-select" aria-label="UI font"></select>
@@ -378,13 +379,61 @@
             <span>BUTTONS</span>
             <select id="code-btn-size" aria-label="Button font size"></select>
           </label>
+          <div class="code-settings-sect">VIEW</div>
+          <label class="code-settings-row" for="code-set-guide">
+            <span>GUIDE</span>
+            <select id="code-set-guide" aria-label="Plain-words guide notes"
+              title="Plain-words notes on changes — cause map voice, lane hovers">
+              <option value="1">ON</option>
+              <option value="0">OFF</option>
+            </select>
+          </label>
+          <label class="code-settings-row" for="code-set-lens">
+            <span>CAUSE MAP</span>
+            <select id="code-set-lens" aria-label="Cause map lens">
+              <option value="loom">LOOM</option>
+              <option value="constellation">CONSTELLATION</option>
+            </select>
+          </label>
+          <label class="code-settings-row" for="code-set-term">
+            <span>TERMINAL</span>
+            <select id="code-set-term" aria-label="Terminal placement">
+              <option value="0">CENTER TAB</option>
+              <option value="1">BOTTOM DOCK</option>
+            </select>
+          </label>
+          <label class="code-settings-row" for="code-set-sides">
+            <span>SIDEBARS</span>
+            <select id="code-set-sides" aria-label="Sidebar arrangement">
+              <option value="lr">FILES ◀ ▶ AGENT</option>
+              <option value="rl">AGENT ◀ ▶ FILES</option>
+              <option value="ll">BOTH LEFT</option>
+              <option value="rr">BOTH RIGHT</option>
+            </select>
+          </label>
+          <div class="code-settings-sect">LAYOUT</div>
+          <div class="code-settings-row">
+            <span>PANES</span>
+            <button id="code-set-reset" class="hud-mini-button" type="button"
+              title="Reset pane widths, splits, dock and sidebar placement to defaults">RESET LAYOUT</button>
+          </div>
+          <div class="code-settings-sect">KEYS</div>
+          <div class="code-settings-keys" aria-label="Keyboard shortcuts">
+            <span>CTRL+P</span><span>open file</span>
+            <span>CTRL+SHIFT+F</span><span>search project</span>
+            <span>CTRL+B · CTRL+ALT+B</span><span>fold sidebars</span>
+            <span>A / R · J / K</span><span>verdicts · walk review</span>
+            <span>ARROWS ON SASHES</span><span>resize panes</span>
+          </div>
         </div>
       </div>
     </header>
     <div id="code-worktree-strip" class="code-worktree-strip" hidden>
-      <span id="code-worktree-count"></span>
+      <button id="code-worktree-count" class="code-worktree-count" type="button"
+        aria-expanded="false" title="Show which runs left worktrees behind"></button>
       <button id="code-worktree-discard" class="hud-mini-button is-danger" type="button">DISCARD ALL</button>
       <button id="code-worktree-dismiss" class="hud-mini-button" type="button" aria-label="Dismiss stale worktree notice">×</button>
+      <div id="code-worktree-list" class="code-worktree-list" hidden></div>
     </div>
     <div class="code-main">
       <aside class="code-tree-pane" aria-label="Files">
@@ -407,7 +456,8 @@
           <div id="code-center-tabs" class="code-side-tabs code-center-tabs" role="tablist" aria-label="Center view">
             <button id="code-ctab-editor" class="code-side-tab is-active" type="button" role="tab" aria-selected="true">EDITOR</button>
             <button id="code-ctab-terminal" class="code-side-tab" type="button" role="tab" aria-selected="false">TERMINAL</button>
-            <button id="code-ctab-causemap" class="code-side-tab" type="button" role="tab" aria-selected="false">&#8858; CAUSE MAP</button>
+            <button id="code-ctab-causemap" class="code-side-tab" type="button" role="tab" aria-selected="false"
+              title="Why each file changed — instructions woven to their effects">&#8858; CAUSE MAP</button>
           </div>
           <span id="code-file-label">NO FILE OPEN — pick a file, or RUN AGENT and review the diffs</span>
           <button id="code-split-v" class="hud-mini-button" type="button" title="Split right">⫽</button>
@@ -470,11 +520,12 @@
         <div class="code-agent-actions">
           <div class="code-launch-group" role="group" aria-label="Launch">
             <button id="code-run" class="hud-mini-button code-run-primary" type="button">RUN AGENT</button>
-            <button id="code-stop" class="hud-mini-button is-danger" type="button" hidden>■ STOP</button>
+            <button id="code-stop" class="hud-mini-button is-danger" type="button" hidden
+              title="Stop the running agent — the run is kept and marked aborted">■ STOP</button>
             <button id="code-run-mode" class="hud-mini-button code-run-mode" type="button"
               aria-pressed="false" aria-label="Run mode: edit">EDIT</button>
             <button id="code-isolated" class="hud-mini-button code-isolated" type="button"
-              aria-pressed="false">ISOLATED</button>
+              aria-pressed="false" title="Run in an isolated git worktree — review, then transfer per file">ISOLATED</button>
           </div>
           <div class="code-view-group" role="group" aria-label="Change views">
             <button id="code-scan" class="hud-mini-button" type="button">CHANGES</button>

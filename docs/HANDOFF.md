@@ -1,6 +1,21 @@
 # S.N.T.N.L — HANDOFF
 
-Last updated: 2026-07-21 (composite arc close). THE CAUSE-MAP COMPOSITE
+Last updated: 2026-07-21 (frontend deep polish). OPERATOR-DIRECTED
+whole-cockpit polish pass: every CODE control driven in the browser
+harness + a full static second-audit + termic.dev survey. Shipped (all
+static JS/CSS/HTML — live on reload, NO restart needed, gate 5248/4/0):
+stale-window guard on the isolated-diff render; launch controls lock
+together mid-run; Enter/Space double-dispatch guard; honest caps
+everywhere (tools.total per run, "OF N RUNS", "LATEST 6 OF N", ACTIVE
+"no recent run" vs orphan); focus rings + hovers on synthetic controls;
+DEEPENED SETTINGS GEAR (TYPE/VIEW/LAYOUT incl. RESET LAYOUT + KEYS ref);
+expandable worktree-strip list; queue-clear green bar; ↳ last-words on
+timeline rows; termic ports (ctrl-click terminal file paths → editor;
+amber GATE-FIRST OFF warning under autopilot). Full ledger + termic
+verdict: docs/TODO.md top. Remaining open item unchanged: stream-detach
+resume (backend design).
+
+Previous (same day): composite arc close. THE CAUSE-MAP COMPOSITE
 IS BUILT — the CODE cockpit now matches the operator-blessed mockup
 (screenshot-refs/causemap-composite.html): left FILES/PROJECTS/ACTIVE
 tabs; center EDITOR·TERMINAL·⊚CAUSE MAP tabs (integrated xterm on the

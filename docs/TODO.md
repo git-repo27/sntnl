@@ -1,8 +1,62 @@
 # S.N.T.N.L — TODO
 
-Last updated: 2026-07-21 (late) — service RESTARTED onto 73014a9 with
-operator go (per-run token deltas LIVE); IDE-LAYOUT ARC STARTED, chunk 1
-SHIPPED @ 5da59f8 (gate 5242/4/0). hud-shell == main.
+Last updated: 2026-07-21 (frontend deep polish) — whole-cockpit polish
+batch (gate 5248/4/0); all static JS/CSS/HTML, live on reload.
+
+## Frontend deep polish 2026-07-21 (operator-directed, whole CODE cockpit)
+
+Method: zone-by-zone browser drive of every control (top bar → explorer
+tabs → center editor/terminal/cause-map → conductor views → keyboard) +
+a full static read-through second auditor + termic.dev survey. All fixes
+harness-verified live; gate 5248/4/0.
+
+- [x] Correctness: renderWorktreeChanges stale-window guard (the ONE
+      async rail render without one — a late isolated diff could clobber
+      a switched root); delegated Enter/Space double-dispatch guard
+      (event.defaultPrevented); launch-captured controls now lock
+      TOGETHER during a run (model/host/EDIT joined root/ISOLATED —
+      half-locked bar read as "these still steer the run"); persisted
+      'terminal' center tab no longer restores into a docked layout;
+      loadRoots/worktreeCount null-guards; split-sash keyboard resize
+      (arrows/Home — pane sashes already had it).
+- [x] Honesty: uncapped tool-call counter persisted per run
+      (tools.total/calls_total) — TOOLS sections, agent cards and the
+      replay lane disclose "showing first 60 of N" and "+N beyond the
+      recorded trail"; read/write/command lists say when capped (50/30);
+      conductor stats cell reads "OF N RUNS"; FILES cells mark "+" when
+      any run's stored file list was capped at 100; AGENTS monitor says
+      "LATEST 6 OF N"; ACTIVE tab no longer brands files "orphan" (red)
+      when attribution's 50-run horizon is the real reason ("no recent
+      run" + tooltip). Verified: /diff has NO hidden file-count cap
+      (per-file truncation already disclosed) — counts there are true.
+- [x] Consistency/a11y: focus ring on ALL synthetic role=button
+      rows/chips/links; side/center tabs got hover states; lane file
+      rows no longer inherit the static-tail cursor (they open diffs);
+      bulk APPLY flashes APPLIED (was COMMITTED — same verb as per-file);
+      ACTIVE headings use a real heading class, not code-project-empty.
+- [x] Elevation: SETTINGS GEAR DEEPENED — TYPE (font/size/buttons) +
+      VIEW (guide default, cause-map lens, terminal tab/dock, sidebar
+      arrangement incl. both-one-side) + LAYOUT (RESET LAYOUT restores
+      widths/split/dock/sides/center tab) + KEYS reference; popover got
+      solid ground + scroll. Worktree strip count expands to the actual
+      run list w/ per-row DISCARD. Queue bar turns green + labels "queue
+      clear" at 100%. RUNS timeline rows lead with the run's last words
+      (↳ …) like lanes. Tooltips on STOP/ISOLATED/⊚ CAUSE MAP/GUIDE.
+- [x] termic.dev ports (survey: Termic = OSS Tauri conductor-alternative,
+      very close cousin): Ctrl-click FILE PATHS IN TERMINAL OUTPUT open
+      in the editor (xterm link provider; extension-required heuristic,
+      :line jumps cursor; mapper harness-tested via debug seam — click
+      activation code-reviewed); GATE-FIRST OFF chip now renders as a
+      warning while autopilot is on ("a dangerous combination is never
+      invisible"). NOT ported (already have better/equivalent): inline
+      diff comments→send (exists), needs-you attention (exists), git-
+      backed nav (ours is bounded+disclosed). WORTH A FUTURE LOOK:
+      turn-scheduled message queue (queue follow-ups that fire when the
+      agent finishes), prompt library on the $-picker, agent races
+      (same prompt → N isolated worktrees → adopt winner).
+- Ledger corrections (verified in source): manual-lane verdict chips
+  already key on manual:<first-path> (stale entry dropped); projectChats
+  already busts on window focus (residual: two visible windows ≤30s).
 
 ## QA SWEEP 2026-07-21 (cabc686..a44e250) — CLEAN @ gate 5248/4/0
 
@@ -191,12 +245,10 @@ completion". Chunks 1-6 SHIPPED (each gate 5242/4/0, harness-verified):
 - [ ] STILL OPEN (small, non-blocking):
       · stream-detach resume (P1-design): a dropped browser connection still
         reads as run end; needs /stream_status reconcile + resume UI.
-      · cap-display honesty: 100-file diffstat / 256KB diff / 100-call
-        caps still display without "showing N of M" tags outside run detail.
-      · projectChats 30s cache can misfile chapters after another tab edits
-        chats; pendingExpandRun fixed 300ms root-switch wait.
-      · manual-lane verdict chip key ('manual') can show an older manual
-        review's verdict; divider has no keyboard resize.
+      · (2026-07-21 polish batch closed the rest of this list: cap-display
+        honesty shipped; manual-lane chip + divider keyboard were verified
+        already-fixed/now-fixed; projectChats focus-bust confirmed in code —
+        residual is only two simultaneously-visible windows within 30s.)
 
 ## Live smoke 2026-07-21 — COMPLETE (all flows on real qwen runs)
 
