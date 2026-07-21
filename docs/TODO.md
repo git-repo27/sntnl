@@ -87,6 +87,25 @@ Last updated: 2026-07-20 — CONDUCTOR P1-P3 COMPLETE + view-iteration round
       (v1-i.1 PINNED FLAGS pure / v1-i.2 FLAG EXCERPTS in place w/
       per-flag fix-it actions / v1-i.3 FLAGS RIDE NEEDS YOU w/ severity
       words nit·concern, two-way resolve sync). Both +previews.
+      WORKFLOW ROUND (operator: focus = workflow; catalogue by project →
+      subcategories; one-click review agents) on
+      changes-workflow-iterations.html (+preview):
+      · W1 PROJECT LEDGER (operator spec) — projects → arcs → provenance
+        sections (OPUS/CODEX/MANUAL); click task = expanded detail:
+        project context (branch·gate·pending) + FINAL OUTPUT (agent's
+        last message verbatim); ⊚ at every level.
+      · W2 FLOW BOARD — four-stage board BUILDING→VERIFYING→YOUR
+        REVIEW→COMMITTED per project tab; ⊚ ALL on the review column.
+      · W3 WORK OUTLINE — one collapsible tree project→arc→task→file,
+        ⊚ at any depth; node detail w/ last output.
+      · W4 MISSION CONTROL — slim project strip (activity meters +
+        attention dots) | selected project's running/review/outputs.
+      · W5 PIPELINE PRESSURE (pure workflow) — per-project pipeline
+        PROMPT→BUILD→GATE→REVIEW→COMMIT, node size/colour = queue
+        pressure, click drains a stage.
+      · W6 THE DAY SCORE (pure workflow) — projects as score tracks,
+        marks (runs/gates/commits/reviews) flow to an amber now-line;
+        stacked-at-now = needs you; hover mark = its story.
 - Superseded first-round sheet AWAITING PICK note:
       (`screenshot-refs/changes-tab-iterations.html` + preview):
       1 = QUEUE TREE (pre-approved: folder groups + tallies, queue bar,
