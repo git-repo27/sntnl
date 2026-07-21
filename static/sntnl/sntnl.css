@@ -2520,6 +2520,17 @@ body.is-code-resizing { user-select: none; cursor: col-resize; }
   border-bottom: 1px solid var(--hairline-strong);
 }
 .code-term-tabs { display: flex; gap: 4px; min-width: 0; overflow-x: auto; }
+.code-term-tabwrap { display: inline-flex; align-items: stretch; }
+.code-term-close {
+  border: 0;
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  cursor: pointer;
+  padding: 0 4px;
+}
+.code-term-close:hover { color: var(--danger); }
+.code-divider:focus-visible { background: var(--accent-line); outline: 1px solid var(--accent); }
 .code-term-mount { flex: 1; min-height: 0; padding: 4px; position: relative; }
 .code-term-instance { position: absolute; inset: 4px; }
 .code-term-instance .xterm, .code-term-instance .xterm-viewport { height: 100%; }

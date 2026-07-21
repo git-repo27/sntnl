@@ -99,6 +99,16 @@ def list_dir(root_path: str, rel_path: str = "") -> List[Dict[str, Any]]:
     return entries
 
 
+def dir_entry_total(root_path: str, rel_path: str = "") -> int:
+    """Total names in a directory (for honest truncation labels when the
+    listing itself is capped at MAX_TREE_ENTRIES)."""
+    resolved = resolve_in_root(root_path, rel_path)
+    try:
+        return len(os.listdir(resolved))
+    except OSError:
+        return 0
+
+
 def read_file(root_path: str, rel_path: str) -> Dict[str, Any]:
     resolved = resolve_in_root(root_path, rel_path)
     if not os.path.isfile(resolved):

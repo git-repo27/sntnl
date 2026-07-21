@@ -1114,7 +1114,11 @@ def test_workspace_run_lifecycle_duplicate_and_invalid_status(
     assert listed.json()["total"] == 1
     assert listed.json()["runs"][0]["id"] == "run-life"
     assert single.status_code == 200
-    assert single.json() == finished.json()
+    # The single-run GET adds `active` (server-side liveness for detached
+    # clients, 2026-07-21 sol-review fix) on top of the run payload.
+    single_payload = single.json()
+    assert single_payload.pop("active") is False
+    assert single_payload == finished.json()
 
     db = workspace_run_db()
     try:

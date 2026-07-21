@@ -49,6 +49,7 @@ from services.workspace import (
     git_changes,
     git_revert,
     list_dir,
+    dir_entry_total,
     list_roots,
     read_file,
     write_file,
@@ -1526,7 +1527,15 @@ def setup_sntnl_hud_routes(task_scheduler=None) -> APIRouter:
             run = db.query(WorkspaceAgentRun).filter(WorkspaceAgentRun.id == safe_run_id).first()
             if run is None:
                 raise HTTPException(404, "Run not found")
-            return _workspace_run_payload(run)
+            # Same liveness sweep as the list route — a detached client polls
+            # this to learn whether the server-side agent actually ended.
+            if run.status == "running" and not agent_runs.is_active(run.session_id):
+                run.status = "aborted"
+                run.finished_at = utcnow_naive()
+                db.commit()
+            payload = _workspace_run_payload(run)
+            payload["active"] = run.status == "running" and agent_runs.is_active(run.session_id)
+            return payload
         finally:
             db.close()
 
@@ -1537,6 +1546,8 @@ def setup_sntnl_hud_routes(task_scheduler=None) -> APIRouter:
         db = SessionLocal()
         try:
             run = db.query(WorkspaceAgentRun).filter(WorkspaceAgentRun.id == safe_run_id).first()
+            if run is not None and run.status == "running" and agent_runs.is_active(run.session_id):
+                raise HTTPException(409, "Run is still in flight — stop it first")
             if run is None:
                 raise HTTPException(404, "Run not found")
             root_path = run.root_path
@@ -1553,7 +1564,13 @@ def setup_sntnl_hud_routes(task_scheduler=None) -> APIRouter:
         _workspace_guards(request)
         root = _workspace_root(root_id)
         try:
-            return {"entries": list_dir(root["path"], path)}
+            entries = list_dir(root["path"], path)
+            total = dir_entry_total(root["path"], path)
+            return {
+                "entries": entries,
+                "total": total,
+                "truncated": total > len(entries),
+            }
         except (WorkspaceError, ValueError) as exc:
             raise HTTPException(400, str(exc))
 
