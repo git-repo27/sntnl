@@ -1,4 +1,9 @@
-# Codex Bridge — 2026-07-20
+# Codex Bridge — 2026-07-20 — ALL 4 CHUNKS SHIPPED SAME DAY
+
+Chunk 1 @ fbdaf2f · chunk 2 @ 81b5b2a · chunks 3+4 @ 8ccd0be; final gate
+5241/4/0; every chunk harness-verified. Live smoke of mode=local fill
+needs the 4070 endpoint (rides the standing model-plugged smoke).
+Backend goes live on next service restart.
 
 ## Goal
 

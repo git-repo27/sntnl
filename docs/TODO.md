@@ -25,10 +25,16 @@ Last updated: 2026-07-20 — CONDUCTOR P1-P3 COMPLETE + view-iteration round
       scale, TOUCHED as collapsible stacked column. NOTE: the 207-change
       scare was real-tree noise — the workspace root is the whole vault;
       consider a narrower root for day-to-day runs.
-- [ ] NEXT CHUNK — Codex bridge: register external runs (prompt.md + run
-      log links), deterministic codex-log parse, LOCAL incremental
-      cursor-checkpointed parser (notes below). Then CHANGES-tab
-      iteration.
+- [x] Codex bridge COMPLETE 2026-07-20 (fbdaf2f, 81b5b2a, 8ccd0be; gate
+      5241/4/0): external-run registration + prompt/log doc links,
+      deterministic exec-marker parser (header autofill, inferred-marking,
+      gate detection; 85% confirmed on a real sol log), incremental
+      cursor-checkpointed LOCAL fill (write-per-call, resume-from-cursor,
+      never cloud), monitor surfaces (coverage tag, re-parse/fill links,
+      dash-ringed inferred moments, REGISTER CODEX RUN form). Plan:
+      docs/superpowers/plans/2026-07-20-codex-bridge.md. Needs service
+      restart; live local-fill smoke rides the model-plugged smoke.
+- [ ] NEXT — CHANGES-tab iteration (QUEUE TREE semantics pre-approved).
 - Superseded refinement round (sheets kept):
       · `thisrun-i1-iterations.html` — i1-a AS PITCHED (4-line cards),
         i1-b LIVE TAIL (running agents grow a 3-moment replay tail,
