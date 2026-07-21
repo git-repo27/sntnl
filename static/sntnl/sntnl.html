@@ -392,19 +392,38 @@
           <div class="code-side-tabs" role="tablist" aria-label="Sidebar view">
             <button id="code-tab-files" class="code-side-tab is-active" type="button" role="tab" aria-selected="true">FILES</button>
             <button id="code-tab-projects" class="code-side-tab" type="button" role="tab" aria-selected="false">PROJECTS</button>
+            <button id="code-tab-active" class="code-side-tab" type="button" role="tab" aria-selected="false">ACTIVE</button>
           </div>
           <button id="code-tree-refresh" class="hud-mini-button" type="button">RESCAN</button>
         </div>
         <div id="code-tree" class="code-tree" role="tree"></div>
         <div id="code-projects" class="code-projects" hidden></div>
+        <div id="code-active" class="code-projects" hidden></div>
       </aside>
       <div id="code-divider-left" class="code-divider" role="separator" aria-orientation="vertical" aria-label="Resize file pane" title="Drag to resize · double-click to reset"></div>
       <div class="code-editor-pane">
         <div class="code-pane-head">
+          <div id="code-center-tabs" class="code-side-tabs code-center-tabs" role="tablist" aria-label="Center view">
+            <button id="code-ctab-editor" class="code-side-tab is-active" type="button" role="tab" aria-selected="true">EDITOR</button>
+            <button id="code-ctab-terminal" class="code-side-tab" type="button" role="tab" aria-selected="false">TERMINAL</button>
+            <button id="code-ctab-causemap" class="code-side-tab" type="button" role="tab" aria-selected="false">&#8858; CAUSE MAP</button>
+          </div>
           <span id="code-file-label">NO FILE OPEN — pick a file, or RUN AGENT and review the diffs</span>
           <button id="code-save" class="hud-mini-button" type="button" disabled>SAVE</button>
         </div>
         <div id="code-editor" class="code-editor"></div>
+        <div id="code-terminal-view" class="code-terminal-view" hidden>
+          <div class="code-term-bar">
+            <div id="code-term-tabs" class="code-term-tabs"></div>
+            <button id="code-term-new" class="hud-mini-button" type="button" title="New terminal">+</button>
+            <select id="code-term-target" class="code-host-select" aria-label="Terminal target"></select>
+          </div>
+          <div id="code-term-mount" class="code-term-mount"></div>
+        </div>
+        <div id="code-causemap-view" class="code-causemap-view" hidden>
+          <div id="code-causemap-canvas" class="code-causemap-canvas"></div>
+          <div id="code-causemap-dock" class="code-causemap-dock" hidden></div>
+        </div>
         <div id="code-review-view" class="code-review-view" hidden>
           <div class="code-pane-head">
             <span id="code-review-title">DIFF REVIEW</span>

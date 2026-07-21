@@ -3,6 +3,9 @@
 // mode=agent and workspace=<root path>; edits land in the working tree and
 // are reviewed here as git diff cards with per-file APPLY / REJECT.
 
+import { Terminal } from '../../lib/xterm/xterm.mjs';
+import { FitAddon } from '../../lib/xterm/addon-fit.mjs';
+
 const ROOTS_URL = '/api/sntnl/workspace/roots';
 const CHAT_URL = '/api/chat_stream';
 const SESSION_URL = '/api/session';
@@ -55,6 +58,19 @@ const refs = {
   reviewSend: document.getElementById('code-review-send'),
   reviewClear: document.getElementById('code-review-clear'),
   tabFiles: document.getElementById('code-tab-files'),
+  tabActive: document.getElementById('code-tab-active'),
+  activePane: document.getElementById('code-active'),
+  ctabEditor: document.getElementById('code-ctab-editor'),
+  ctabTerminal: document.getElementById('code-ctab-terminal'),
+  ctabCausemap: document.getElementById('code-ctab-causemap'),
+  terminalView: document.getElementById('code-terminal-view'),
+  termTabs: document.getElementById('code-term-tabs'),
+  termNew: document.getElementById('code-term-new'),
+  termTarget: document.getElementById('code-term-target'),
+  termMount: document.getElementById('code-term-mount'),
+  causemapView: document.getElementById('code-causemap-view'),
+  causemapCanvas: document.getElementById('code-causemap-canvas'),
+  causemapDock: document.getElementById('code-causemap-dock'),
   tabProjects: document.getElementById('code-tab-projects'),
   projects: document.getElementById('code-projects'),
   dividerLeft: document.getElementById('code-divider-left'),
@@ -174,6 +190,9 @@ function openPanel() {
   }
   loadSkills(true);
   loadModelOptions();
+  let savedTab = 'editor';
+  try { savedTab = localStorage.getItem(CENTER_TAB_KEY) || 'editor'; } catch (_) { /* default */ }
+  setCenterTab(savedTab);
 }
 
 function closePanel() {
@@ -632,16 +651,289 @@ function relTime(value) {
 }
 
 function setSideTab(tab) {
-  state.sideTab = tab === 'projects' ? 'projects' : 'files';
-  const files = state.sideTab === 'files';
-  refs.tabFiles?.classList.toggle('is-active', files);
-  refs.tabFiles?.setAttribute('aria-selected', files ? 'true' : 'false');
-  refs.tabProjects?.classList.toggle('is-active', !files);
-  refs.tabProjects?.setAttribute('aria-selected', files ? 'false' : 'true');
-  if (refs.tree) refs.tree.hidden = !files;
-  if (refs.projects) refs.projects.hidden = files;
-  if (refs.treeRefresh) refs.treeRefresh.hidden = !files;
-  if (!files) renderProjects();
+  state.sideTab = ['projects', 'active'].includes(tab) ? tab : 'files';
+  const which = state.sideTab;
+  const pairs = [[refs.tabFiles, 'files'], [refs.tabProjects, 'projects'], [refs.tabActive, 'active']];
+  for (const [btn, key] of pairs) {
+    btn?.classList.toggle('is-active', key === which);
+    btn?.setAttribute('aria-selected', key === which ? 'true' : 'false');
+  }
+  if (refs.tree) refs.tree.hidden = which !== 'files';
+  if (refs.projects) refs.projects.hidden = which !== 'projects';
+  if (refs.activePane) refs.activePane.hidden = which !== 'active';
+  if (refs.treeRefresh) refs.treeRefresh.hidden = which !== 'files';
+  if (which === 'projects') renderProjects();
+  if (which === 'active') renderActiveFiles();
+}
+
+// ── ACTIVE side tab: only what this session touched ──
+// The working tree's changed files, attributed to the runs that produced
+// them (same claim rule as the lanes: newest run wins), plus the live
+// run's in-flight touches. Everything else stays in FILES.
+async function renderActiveFiles() {
+  if (!refs.activePane || !state.rootId) return;
+  refs.activePane.replaceChildren(runMessage('SCANNING…'));
+  try {
+    const [diffPayload, runsPayload] = await Promise.all([
+      fetchJson(api('/diff')),
+      fetchJson(`/api/sntnl/workspace/${encodeURIComponent(state.rootId)}/runs?limit=50&offset=0`).catch(() => null)
+    ]);
+    if (state.sideTab !== 'active') return;
+    const files = diffPayload.git ? diffPayload.files || [] : [];
+    mergeReviewQueue(files);
+    const runs = Array.isArray(runsPayload?.runs) ? runsPayload.runs : [];
+    const claim = new Map();
+    const runCount = new Map();
+    for (const run of runs) {
+      for (const f of run.meta?.diffstat?.files || []) {
+        runCount.set(f.path, (runCount.get(f.path) || 0) + 1);
+        if (!claim.has(f.path)) claim.set(f.path, run);
+      }
+    }
+    const liveTouched = state.running && state.lastRun ? state.lastRun.touched : new Set();
+    refs.activePane.replaceChildren();
+    const head = document.createElement('div');
+    head.className = 'code-project-empty';
+    head.textContent = `ACTIVE — touched this session · ${files.length} changed`;
+    refs.activePane.appendChild(head);
+    if (!files.length) {
+      refs.activePane.appendChild(runMessage('WORKING TREE CLEAN'));
+      return;
+    }
+    for (const file of files) {
+      const row = document.createElement('div');
+      row.className = 'code-tl-row';
+      row.setAttribute('role', 'button');
+      row.tabIndex = 0;
+      row.dataset.qpath = file.path;
+      row.appendChild(queueDotFor(file.path));
+      const name = document.createElement('span');
+      name.className = 'code-tl-rowname';
+      name.textContent = file.path;
+      name.title = file.path;
+      row.appendChild(name);
+      if (liveTouched.has(file.path)) {
+        const live = document.createElement('span');
+        live.className = 'code-ln-live';
+        live.textContent = '✎ now';
+        row.appendChild(live);
+      }
+      const stats = diffLineCounts(file.diff);
+      row.appendChild(countsSpan(stats.add, stats.del));
+      const owner = claim.get(file.path);
+      const tag = document.createElement('span');
+      tag.className = 'code-am-engine';
+      tag.textContent = owner
+        ? `${runCount.get(file.path)} run${runCount.get(file.path) === 1 ? '' : 's'}`
+        : 'orphan';
+      if (!owner) tag.style.color = 'var(--danger)';
+      row.appendChild(tag);
+      const open = () => openQueueReview(file.path);
+      row.addEventListener('click', open);
+      row.addEventListener('keydown', (event) => {
+        if (event.target !== row) return;
+        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); }
+      });
+      refs.activePane.appendChild(row);
+    }
+    // BY RECENCY — newest run per file, most recent first.
+    const recency = files
+      .map((f) => ({ path: f.path, run: claim.get(f.path) }))
+      .filter((x) => x.run?.finished_at || x.run?.started_at)
+      .sort((a, b) => new Date(b.run.finished_at || b.run.started_at) - new Date(a.run.finished_at || a.run.started_at))
+      .slice(0, 8);
+    if (recency.length) {
+      const label = document.createElement('div');
+      label.className = 'code-project-empty';
+      label.textContent = 'BY RECENCY';
+      label.style.marginTop = '10px';
+      refs.activePane.appendChild(label);
+      for (const item of recency) {
+        const row = document.createElement('div');
+        row.className = 'code-tl-row';
+        row.style.color = 'var(--text-dim)';
+        row.textContent = `${runTime(item.run.finished_at || item.run.started_at)} ${item.path}`;
+        refs.activePane.appendChild(row);
+      }
+    }
+  } catch (error) {
+    refs.activePane.replaceChildren(runMessage(`ACTIVE: ${error.message}`, true));
+  }
+}
+
+// ── center tabs: EDITOR · TERMINAL · CAUSE MAP ──
+// The composite's center is tabbed (operator directive: all windows
+// tabbable). EDITOR keeps its full existing surface (editor + review
+// walk); the others own their whole subtree.
+const CENTER_TAB_KEY = 'sntnl-code-center-tab';
+
+function setCenterTab(tab) {
+  const name = ['terminal', 'causemap'].includes(tab) ? tab : 'editor';
+  state.centerTab = name;
+  const pairs = [
+    [refs.ctabEditor, 'editor'],
+    [refs.ctabTerminal, 'terminal'],
+    [refs.ctabCausemap, 'causemap']
+  ];
+  for (const [btn, key] of pairs) {
+    btn?.classList.toggle('is-active', key === name);
+    btn?.setAttribute('aria-selected', key === name ? 'true' : 'false');
+  }
+  const editor = name === 'editor';
+  if (refs.editorMount) refs.editorMount.hidden = !editor;
+  if (refs.fileLabel) refs.fileLabel.hidden = !editor;
+  if (refs.save) refs.save.hidden = !editor;
+  if (!editor) closeDiffReviewView();
+  if (refs.terminalView) refs.terminalView.hidden = name !== 'terminal';
+  if (refs.causemapView) refs.causemapView.hidden = name !== 'causemap';
+  try { localStorage.setItem(CENTER_TAB_KEY, name); } catch (_) { /* private mode */ }
+  if (editor) state.editor?.refresh();
+  if (name === 'terminal') openTerminalTab();
+  if (name === 'causemap') renderCauseMap();
+}
+
+// ── integrated terminal (center TERMINAL tab) ──
+// Same PTY protocol as the HUD dock (term.js): WS /api/sntnl/term?target=,
+// JSON frames {input|output|resize}. Server caps 4 concurrent sessions.
+const CODE_TERM_MAX = 4;
+const codeTerm = { sessions: [], active: -1, targetsLoaded: false };
+
+async function loadCodeTermTargets() {
+  if (codeTerm.targetsLoaded || !refs.termTarget) return;
+  codeTerm.targetsLoaded = true;
+  try {
+    const payload = await fetchJson('/api/sntnl/term/targets');
+    refs.termTarget.replaceChildren();
+    for (const target of payload.targets || []) {
+      const option = document.createElement('option');
+      option.value = target.id;
+      option.textContent = String(target.label || target.id).toUpperCase();
+      refs.termTarget.appendChild(option);
+    }
+  } catch (error) {
+    flashStatus(`TERM TARGETS: ${error.message}`, true);
+  }
+}
+
+function codeTermWsUrl(target) {
+  const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
+  const base = `${proto}://${window.location.host}/api/sntnl/term`;
+  return target ? `${base}?target=${encodeURIComponent(target)}` : base;
+}
+
+function renderCodeTermTabs() {
+  if (!refs.termTabs) return;
+  refs.termTabs.replaceChildren();
+  codeTerm.sessions.forEach((session, index) => {
+    const tab = document.createElement('button');
+    tab.type = 'button';
+    tab.className = `code-side-tab${index === codeTerm.active ? ' is-active' : ''}`;
+    tab.textContent = `TERM ${index + 1}`;
+    tab.addEventListener('click', () => activateCodeTerm(index));
+    const close = document.createElement('span');
+    close.textContent = ' ×';
+    close.addEventListener('click', (event) => {
+      event.stopPropagation();
+      closeCodeTerm(index);
+    });
+    tab.appendChild(close);
+    refs.termTabs.appendChild(tab);
+  });
+}
+
+function activateCodeTerm(index) {
+  const session = codeTerm.sessions[index];
+  if (!session) return;
+  codeTerm.active = index;
+  for (const other of codeTerm.sessions) other.el.hidden = other !== session;
+  renderCodeTermTabs();
+  requestAnimationFrame(() => {
+    try { session.fit.fit(); } catch (_) { /* not measurable yet */ }
+    session.term.focus();
+  });
+}
+
+function closeCodeTerm(index) {
+  const session = codeTerm.sessions[index];
+  if (!session) return;
+  try { session.socket?.close(1000); } catch (_) { /* already gone */ }
+  session.term.dispose();
+  session.el.remove();
+  codeTerm.sessions.splice(index, 1);
+  codeTerm.active = Math.min(codeTerm.active, codeTerm.sessions.length - 1);
+  renderCodeTermTabs();
+  if (codeTerm.active >= 0) activateCodeTerm(codeTerm.active);
+}
+
+function newCodeTerminal() {
+  if (!refs.termMount) return;
+  if (codeTerm.sessions.length >= CODE_TERM_MAX) {
+    flashStatus(`TERMINALS CAPPED AT ${CODE_TERM_MAX} (server limit)`, true);
+    return;
+  }
+  const el = document.createElement('div');
+  el.className = 'code-term-instance';
+  refs.termMount.appendChild(el);
+  const term = new Terminal({
+    fontFamily: '"Fira Code", monospace',
+    fontSize: 14,
+    cursorBlink: true,
+    allowTransparency: true,
+    theme: { background: 'rgba(0,0,0,0)', foreground: '#d9c49e', cursor: '#e8a33d' }
+  });
+  const fit = new FitAddon();
+  term.loadAddon(fit);
+  term.open(el);
+  const session = { term, fit, el, socket: null };
+  codeTerm.sessions.push(session);
+  const target = refs.termTarget?.value || '';
+  const socket = new WebSocket(codeTermWsUrl(target));
+  session.socket = socket;
+  socket.addEventListener('open', () => {
+    try { fit.fit(); } catch (_) { /* hidden */ }
+    socket.send(JSON.stringify({ type: 'resize', rows: term.rows, cols: term.cols }));
+  });
+  socket.addEventListener('message', (event) => {
+    let frame = null;
+    try { frame = JSON.parse(event.data); } catch (_) { return; }
+    if (frame?.type === 'output' && typeof frame.data === 'string') term.write(frame.data);
+  });
+  socket.addEventListener('close', (event) => {
+    term.writeln(`\x1b[2m[disconnected${event.code === 4401 ? ' — refused' : ''}]\x1b[0m`);
+  });
+  term.onData((data) => {
+    if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'input', data }));
+  });
+  term.onResize(({ rows, cols }) => {
+    if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'resize', rows, cols }));
+  });
+  activateCodeTerm(codeTerm.sessions.length - 1);
+}
+
+let codeTermResizeObserver = null;
+
+function openTerminalTab() {
+  loadCodeTermTargets();
+  if (!codeTermResizeObserver && refs.termMount && 'ResizeObserver' in window) {
+    codeTermResizeObserver = new ResizeObserver(() => {
+      const session = codeTerm.sessions[codeTerm.active];
+      if (session && !session.el.hidden) {
+        try { session.fit.fit(); } catch (_) { /* mid-layout */ }
+      }
+    });
+    codeTermResizeObserver.observe(refs.termMount);
+  }
+  if (!codeTerm.sessions.length) newCodeTerminal();
+  else activateCodeTerm(codeTerm.active >= 0 ? codeTerm.active : 0);
+}
+
+function renderCauseMap() {
+  if (refs.causemapCanvas && !refs.causemapCanvas.childElementCount) {
+    const m = document.createElement('div');
+    m.className = 'code-term-empty';
+    m.textContent = '⊚ CAUSE MAP — landing after the terminal chunk';
+    refs.causemapCanvas.appendChild(m);
+  }
 }
 
 async function projectRunsFor(rootId) {
@@ -1103,6 +1395,7 @@ function ensureEditor() {
 }
 
 async function openFile(path, row) {
+  if (state.centerTab && state.centerTab !== 'editor') setCenterTab('editor');
   closeDiffReviewView();
   ensureEditor();
   if (!state.editor) {
@@ -2490,6 +2783,7 @@ async function autopilotApply(runId, instruction, paths) {
 }
 
 function openQueueReview(path) {
+  if (state.centerTab && state.centerTab !== 'editor') setCenterTab('editor');
   const entry = queueEntry(path);
   if (!entry) return;
   if (entry.status === 'pending') {
@@ -4588,6 +4882,11 @@ function initCodePanel() {
   refs.reviewClear?.addEventListener('click', clearReviewComments);
   refs.tabFiles?.addEventListener('click', () => setSideTab('files'));
   refs.tabProjects?.addEventListener('click', () => setSideTab('projects'));
+  refs.tabActive?.addEventListener('click', () => setSideTab('active'));
+  refs.ctabEditor?.addEventListener('click', () => setCenterTab('editor'));
+  refs.ctabTerminal?.addEventListener('click', () => setCenterTab('terminal'));
+  refs.ctabCausemap?.addEventListener('click', () => setCenterTab('causemap'));
+  refs.termNew?.addEventListener('click', newCodeTerminal);
   // Synthetic links/chips (.code-sb-lk, verdict chips, needs-you rows) are
   // spans with role=button — give them all Enter/Space in one place.
   refs.diffCards?.addEventListener('keydown', (event) => {
@@ -4612,7 +4911,8 @@ function initCodePanel() {
     }
     // IDE sidebar toggles (VS Code muscle memory): Ctrl+B = explorer,
     // Ctrl+Alt+B = agent pane. Only while the CODE panel is open.
-    if (event.code === 'KeyB' && (event.ctrlKey || event.metaKey) && !refs.panel.hidden) {
+    if (event.code === 'KeyB' && (event.ctrlKey || event.metaKey) && !refs.panel.hidden
+      && !event.target?.closest?.('.code-terminal-view')) {
       event.preventDefault();
       togglePane(event.altKey ? 'rail' : 'tree');
       return;
@@ -4655,5 +4955,5 @@ window.sntnlCode = {
   // Harness seam (like window.sntnlVoiceStream): the browser rig drives
   // session-only states (THIS RUN needs an in-session lastRun) that clicks
   // alone can't reach. Admin-only page; no behavior rides on this.
-  debug: { state: () => state, renderThisRunView, updateCheckpointControls }
+  debug: { state: () => state, renderThisRunView, updateCheckpointControls, codeTerm }
 };

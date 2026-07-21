@@ -2503,6 +2503,42 @@ body.is-code-resizing { user-select: none; cursor: col-resize; }
   border-left: 1px solid var(--hairline-strong);
 }
 
+/* ── center tabs: EDITOR · TERMINAL · CAUSE MAP ── */
+.code-center-tabs { flex: 0 0 auto; margin-right: 10px; }
+.code-terminal-view, .code-causemap-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.code-terminal-view[hidden], .code-causemap-view[hidden] { display: none; }
+.code-term-bar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--hairline-strong);
+}
+.code-term-tabs { display: flex; gap: 4px; min-width: 0; overflow-x: auto; }
+.code-term-mount { flex: 1; min-height: 0; padding: 4px; position: relative; }
+.code-term-instance { position: absolute; inset: 4px; }
+.code-term-instance .xterm, .code-term-instance .xterm-viewport { height: 100%; }
+.code-term-empty {
+  color: var(--text-dim);
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  padding: 28px 16px;
+}
+.code-causemap-canvas { flex: 1; min-height: 0; overflow: auto; }
+.code-causemap-dock {
+  flex: 0 0 auto;
+  max-height: 45%;
+  overflow: auto;
+  border-top: 1px solid var(--hairline-strong);
+  background: var(--shade-soft);
+  padding: 8px 14px;
+}
+
 .code-editor-pane {
   display: flex;
   flex-direction: column;
@@ -2578,6 +2614,9 @@ body.is-code-resizing { user-select: none; cursor: col-resize; }
 .code-tree-row.is-open.is-git-dirty-dir { color: var(--accent); }
 
 .code-editor { flex: 1; min-height: 0; }
+/* Center tabs hide the editor with [hidden] — it must actually collapse
+   (its flex rule would otherwise win over the UA hidden style). */
+.code-editor[hidden], #code-file-label[hidden], #code-save[hidden] { display: none; }
 .code-editor .CodeMirror {
   height: 100%;
   color: var(--text);
