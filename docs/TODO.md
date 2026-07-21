@@ -1,7 +1,21 @@
 # S.N.T.N.L — TODO
 
-Last updated: 2026-07-21 (frontend deep polish) — whole-cockpit polish
-batch (gate 5248/4/0); all static JS/CSS/HTML, live on reload.
+Last updated: 2026-07-21 (presentation round @ 3076ad0) — two polish
+batches today (gate 5248/4/0 both); all static JS/CSS/HTML, live on
+reload.
+
+## Presentation round 2026-07-21 (@ 3076ad0, cyan-audited)
+
+Screenshot pass over every zone in the CYAN theme (operator's actual
+theme). Fixed: terminal hardcoded amber fg/cursor (now reads
+--text/--accent live); lane/agent titles crushed by full-length model
+ids (title wins, engine tag ellipsizes); commit-message input squeezed
+to ~8ch (owns its line, verdict buttons together right-aligned below);
+ragged settings selects (fixed 92px label column); "1 commits"; empty
+CHANGES/FOLDERS/TOOLS (0) headers → one "no file changes" line + dead
+FULL DIFF hidden; run meta line one-line ellipsized (model ids broke
+mid-token); "AGENT EDIT / DIFF.REVIEW" → "AGENT / RUN · REVIEW"; empty
+editor points at CTRL+P; KEYS grid → seven no-wrap rows.
 
 ## Frontend deep polish 2026-07-21 (operator-directed, whole CODE cockpit)
 
