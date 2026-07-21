@@ -539,12 +539,18 @@ function initPaneResizer(divider, which) {
       document.body.classList.remove('is-code-resizing');
       divider.removeEventListener('pointermove', onMove);
       divider.removeEventListener('pointerup', onUp);
+      divider.removeEventListener('pointercancel', onUp);
+      divider.removeEventListener('lostpointercapture', onUp);
       const main = document.querySelector('.code-main');
       const current = parseInt(getComputedStyle(main).getPropertyValue(cfg.cssVar), 10);
       if (!Number.isNaN(current)) localStorage.setItem(cfg.key, String(current));
     };
     divider.addEventListener('pointermove', onMove);
     divider.addEventListener('pointerup', onUp);
+    // A canceled capture (alt-tab, touch cancel) must not leave the page in
+    // resize mode with stacked move handlers.
+    divider.addEventListener('pointercancel', onUp);
+    divider.addEventListener('lostpointercapture', onUp);
   });
   divider.addEventListener('dblclick', () => {
     applyPaneWidth(which, cfg.def);
@@ -686,8 +692,10 @@ async function deleteChatNode(rootId, node) {
   if (!window.confirm(`Delete "${node.title}"? Runs stay, they just become unfiled.`)) return;
   try {
     await fetchJson(`/api/sntnl/workspace/chats/${encodeURIComponent(node.id)}`, { method: 'DELETE' });
-    if (state.activeChat && state.activeChat.id === node.id) setActiveChat(null);
-    await projectChatsFor(rootId, true);
+    const fresh = await projectChatsFor(rootId, true);
+    // Cascade deletes take children with them — detach if the active chat
+    // (not just the clicked node) no longer exists.
+    if (state.activeChat && !fresh.some((c) => c.id === state.activeChat.id)) setActiveChat(null);
     renderProjects();
   } catch (error) {
     flashStatus(`DELETE: ${error.message}`, true);
@@ -1281,7 +1289,7 @@ function settleWorkEntry(chunk, rootPath) {
     work.path.textContent = normalized.path;
     work.path.title = String(chunk.path);
     work.path.hidden = false;
-    if (chunk.tool === 'write_file') recordTouchedPath(chunk.path, rootPath);
+    if (chunk.tool === 'write_file' || chunk.tool === 'edit_file') recordTouchedPath(chunk.path, rootPath);
   }
   work.output.textContent = String(chunk.output || '');
   work.summary.disabled = false;
@@ -1471,6 +1479,9 @@ async function runAgent() {
   // Autopilot is granted per top-level chat; a sub-chat inherits its parent's
   // grant. Captured at launch so a mid-run pause doesn't half-apply.
   const runAutopilot = chatAutopilotFor(state.activeChat);
+  // The chat is captured with the grant — detaching/switching chats while
+  // the checkpoint is being created must not refile the run.
+  const runChatId = state.activeChat?.id || null;
   // Captured synchronously: dispatchLaneReview nulls pendingReviewOf right
   // after this call returns, long before the first await below resolves.
   const runReviewOf = pendingReviewOf;
@@ -1542,9 +1553,10 @@ async function runAgent() {
     // session, so follow-up instructions keep full conversational context.
     // Chat-less runs stay independent (fresh session each).
     let sessionId = state.activeChat?.meta?.session_id || '';
-    if (sessionId && selectedModel()) {
-      // An explicit pick must win over whatever model the reused session
-      // carries — otherwise the selector is silently ignored on reuse.
+    if (sessionId && runModel) {
+      // The current resolution (explicit pick OR auto) must win over
+      // whatever model the reused session carries — otherwise the selector
+      // is silently ignored and meta records a model that never ran.
       const swap = new FormData();
       swap.append('model', runModel.modelId);
       swap.append('endpoint_url', '');
@@ -1584,7 +1596,7 @@ async function runAgent() {
         skills: runSkills,
         run_mode: runMode,
         isolated: runIsolated,
-        chat_id: state.activeChat?.id || null,
+        chat_id: runChatId,
         review_of: runReviewOf,
         model: runModel ? runModel.modelId : null
       }
@@ -1672,6 +1684,9 @@ async function runAgent() {
         } else if (chunk.type === 'budget_exceeded' || chunk.type === 'rounds_exhausted') {
           runStoppedEarly = chunk.type === 'budget_exceeded' ? 'tool budget exhausted' : 'round cap reached';
           logLine(`◌ stopped early — ${runStoppedEarly}`, 'is-error');
+        } else if (chunk.type === 'ask_user') {
+          logLine(`? agent asks: ${chunk.question || chunk.text || '(no question text)'}`, 'is-error');
+          setStatus('AGENT ASKED A QUESTION', true);
         } else if (chunk.type === 'fallback' || chunk.type === 'model_actual') {
           const name = chunk.model || chunk.actual || '';
           if (name) logLine(`▸ model in effect: ${name}`);
@@ -1826,7 +1841,7 @@ async function showRunDiff(run) {
       `/api/sntnl/workspace/${encodeURIComponent(run.root_id)}/checkpoint-diff?${query}`
     );
     const files = payload.files || [];
-    for (const file of files) refs.diffCards.appendChild(diffCard(file));
+    for (const file of files) refs.diffCards.appendChild(diffCard(file, { readOnly: true }));
     if (!files.length) refs.diffCards.appendChild(runMessage('NO CHANGES IN THIS RUN'));
   } catch (error) {
     const text = error.status === 400 ? 'checkpoints pruned' : `RUN DIFF: ${error.message}`;
@@ -2364,7 +2379,8 @@ async function queueApply(path, runId = null) {
       body: JSON.stringify({ paths: [path], message: '' })
     });
     recordCommitRev(result.rev, runId || state.lastRun?.runId);
-    entry.status = 'applied';
+    const fresh = queueEntry(path) || entry;
+    fresh.status = 'applied';
     state.staged.delete(path);
     if (state.changedByPath) { delete state.changedByPath[path]; decorateTreeGitStatus(); }
     refreshQueueUi();
@@ -2378,12 +2394,17 @@ async function queueReject(path) {
   const entry = queueEntry(path);
   if (!entry || entry.status === 'applied' || entry.status === 'rejected') return;
   try {
-    await fetchJson(api('/revert'), {
+    const res = await fetchJson(api('/revert'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ paths: [path] })
     });
-    entry.status = 'rejected';
+    if (Array.isArray(res?.reverted) && !res.reverted.includes(path)) {
+      flashStatus(`REVERT: ${path} was not revertable`, true);
+      return;
+    }
+    const fresh = queueEntry(path) || entry;
+    fresh.status = 'rejected';
     state.staged.delete(path);
     if (state.changedByPath) { delete state.changedByPath[path]; decorateTreeGitStatus(); }
     refreshQueueUi();
@@ -2508,7 +2529,8 @@ function conductorQueueBar() {
   const update = () => {
     const qc = queueCounts();
     bar.hidden = qc.total === 0;
-    fill.style.width = qc.total ? `${Math.round((qc.reviewed / qc.total) * 100)}%` : '0%';
+    const pct = qc.total ? (qc.reviewed / qc.total) * 100 : 0;
+    fill.style.width = `${qc.reviewed === qc.total ? pct : Math.min(99, Math.floor(pct))}%`;
   };
   update();
   queueUiUpdaters.push(update);
@@ -2630,7 +2652,7 @@ function conductorStats(runs) {
   for (const r of recent) {
     const total = (r.meta?.diffstat?.add || 0) + (r.meta?.diffstat?.del || 0);
     const bar = document.createElement('div');
-    bar.style.height = `${Math.max(8, Math.round((total / max) * 100))}%`;
+    bar.style.height = total ? `${Math.max(8, Math.round((total / max) * 100))}%` : '2%';
     if (r.status === 'running') bar.classList.add('is-hot');
     bar.title = `${runPreview(r.instruction)} · +${r.meta?.diffstat?.add || 0}/-${r.meta?.diffstat?.del || 0}`;
     spark.appendChild(bar);
@@ -2642,7 +2664,7 @@ function conductorStats(runs) {
 function conductorNeedsYou(runs, persistent = []) {
   const items = [];
   const glyphFor = { decision: '?', gate: '✕', blocked: '◌' };
-  for (const p of persistent.slice(0, 10)) {
+  for (const p of persistent.slice(0, 50)) {
     items.push({
       glyph: glyphFor[p.kind] || '?',
       cls: p.kind === 'gate' ? 'is-bad' : 'is-warn',
@@ -2858,6 +2880,7 @@ async function loadRuns() {
       ? chapters.get(liveTop.id)?.runs || []
       : (unfiledLive ? unfiled : []);
     const claimed = new Set();
+    q.order = [];
     q.runByPath = {};
     const claimFrom = (run) => {
       for (const f of run.meta?.diffstat?.files || []) {
@@ -3367,7 +3390,7 @@ function agentsMonitor(runs) {
   label.className = 'code-am-label';
   label.textContent = 'AGENTS';
   box.appendChild(label);
-  const shown = runs.slice(0, 5);
+  const shown = runs.slice(0, 6);
   if (!shown.length) {
     box.appendChild(runMessage('NO AGENT RUNS YET'));
     box.appendChild(registerCodexForm());
@@ -3431,7 +3454,7 @@ async function toggleRuns() {
   await loadRuns();
 }
 
-function diffCard(file) {
+function diffCard(file, { readOnly = false } = {}) {
   const card = document.createElement('article');
   card.className = 'code-diff-card';
   card.dataset.path = file.path;
@@ -3480,21 +3503,23 @@ function diffCard(file) {
   }
   const actions = document.createElement('span');
   actions.className = 'code-diff-actions';
-  const apply = document.createElement('button');
-  apply.type = 'button';
-  apply.className = 'hud-mini-button';
-  apply.textContent = 'APPLY';
-  apply.addEventListener('click', () => {
-    if (state.diffSource === 'worktree') transferWorktreePaths([file.path]);
-    else applyPaths([file.path]);
-  });
-  const reject = document.createElement('button');
-  reject.type = 'button';
-  reject.className = 'hud-mini-button is-danger';
-  reject.textContent = 'REJECT';
-  reject.addEventListener('click', () => rejectPaths([file.path]));
-  actions.appendChild(apply);
-  if (state.diffSource !== 'worktree') actions.appendChild(reject);
+  if (!readOnly) {
+    const apply = document.createElement('button');
+    apply.type = 'button';
+    apply.className = 'hud-mini-button';
+    apply.textContent = 'APPLY';
+    apply.addEventListener('click', () => {
+      if (state.diffSource === 'worktree') transferWorktreePaths([file.path]);
+      else applyPaths([file.path]);
+    });
+    const reject = document.createElement('button');
+    reject.type = 'button';
+    reject.className = 'hud-mini-button is-danger';
+    reject.textContent = 'REJECT';
+    reject.addEventListener('click', () => rejectPaths([file.path]));
+    actions.appendChild(apply);
+    if (state.diffSource !== 'worktree') actions.appendChild(reject);
+  }
   head.append(titleGroup, counts, actions);
   const pre = document.createElement('pre');
   pre.className = 'code-diff-body';
@@ -4161,8 +4186,11 @@ async function scanChanges({ quiet } = {}) {
   // must have nothing to act on — a click mid-fetch used to commit the
   // PREVIOUS view's paths (e.g. THIS RUN's file list).
   state.diffPaths = [];
+  const scanRoot = state.rootId;
   try {
     const payload = await fetchJson(api('/diff'));
+    // Root switched mid-flight — this payload belongs to the old root.
+    if (state.rootId !== scanRoot) return [];
     refs.diffCards.replaceChildren();
     state.diffPaths = [];
     if (!payload.git) {
@@ -4218,6 +4246,7 @@ function decorateTreeGitStatus() {
 async function renderWorktreeChanges() {
   const run = state.lastRun;
   if (!state.rootId || !run?.isolated) return;
+  closeDiffReviewView();
   setRunsOpen(false);
   state.thisRun = false;
   updateCheckpointControls();
@@ -4405,6 +4434,7 @@ function initCodePanel() {
     state.reviewNavPath = null;
     state.staged = new Set();
     state.activeChat = null;
+    closeDiffReviewView();
     renderChatPill();
     renderReviewStrip();
     setRunsOpen(false);
@@ -4506,6 +4536,17 @@ function initCodePanel() {
   refs.reviewClear?.addEventListener('click', clearReviewComments);
   refs.tabFiles?.addEventListener('click', () => setSideTab('files'));
   refs.tabProjects?.addEventListener('click', () => setSideTab('projects'));
+  // Synthetic links/chips (.code-sb-lk, verdict chips, needs-you rows) are
+  // spans with role=button — give them all Enter/Space in one place.
+  refs.diffCards?.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    const target = event.target;
+    if (target instanceof HTMLElement && target.getAttribute('role') === 'button'
+      && target.tagName !== 'BUTTON') {
+      event.preventDefault();
+      target.click();
+    }
+  });
   initPaneResizer(refs.dividerLeft, 'tree');
   initPaneResizer(refs.dividerRight, 'rail');
   refs.worktreeDismiss?.addEventListener('click', () => {

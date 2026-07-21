@@ -39,9 +39,12 @@ def test_this_run_replay_and_agent_monitor_seams():
     assert "`${run.finished_at ? runTime(run.finished_at) : '—'} · ran ${fmtDuration(finished - started)}`" in src
     # Effort tag rides the model tag when known.
     assert "const effort = meta?.effort ? ` · ${meta.effort}` : ''" in src
-    # Finish route stamps the run session's real token totals (no estimates).
+    # Finish route stamps the run's OWN token spend: session totals minus the
+    # baseline snapshotted at launch (chat runs reuse their chat's session,
+    # so raw session totals are cumulative — 2026-07-21 sidebar audit).
     routes = (_REPO / "routes" / "sntnl_hud_routes.py").read_text(encoding="utf-8")
-    assert '"in": int(sess.total_input_tokens or 0)' in routes
+    assert '"tokens_baseline"' in routes
+    assert 'int(sess.total_input_tokens or 0) - int(base.get("in") or 0)' in routes
 
 
 def test_changes_lanes_seams():

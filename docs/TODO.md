@@ -41,26 +41,29 @@ hud-shell == main; all fixes static JS/CSS — live on reload, NO restart.
       · Lane attribution fetches 50 runs (was 10); conductor header says
         "20 of N runs"; agent log user-resizable; phases detect bash/python
         writes (all-EXPLORE bug); instruction/comment textareas resizable.
-- [ ] DEFERRED LEDGER (sol audit, unfixed — file:line cites in
-      codex/scratch/sidebar-audit-codex-run.log final report):
-      P1-backend: monitor tokens are cumulative session totals, not per-run
-        (finish route needs a delta; restart). P1-design: browser disconnect
-        treated as completion — server detaches runs; needs /stream_status
-        resume. P2: ask_user event unrendered in CODE; center review
-        survives root/source switch w/ stale a/r actions; scanChanges lacks
-        a root-generation guard; historical FULL DIFF renders live
-        APPLY/REJECT diffCards; autopilot grant captured but chat_id can
-        drift mid-launch; AUTO on reused session records resolved model in
-        meta while the session's old model runs; 100-file diffstat cap /
-        256KB diff truncation / 100-call tool cap silently understate;
-        NEEDS YOU renders 10 of 50; TOUCHED misses edit_file (backend
-        `path` field); projectChats 30s staleness + stale chat-row closures;
-        q.order re-append on failed /diff; detached queue entry after
-        rescan; REJECT ignores route's reverted subset; cascade chat delete
-        leaves the pill; pendingExpandRun 300ms wait. P3: keyboard access
-        for synthetic links; divider pointercancel; manual-lane verdict key
-        collision; queue bar 99.5%→100% rounding; sparkline 8% floor;
-        monitor fetches 6 shows 5.
+- [x] CLEANUP WAVE 2026-07-21 (same day, operator go): the deferred ledger
+      is now FIXED except the four notes below. Landed (browser/DB
+      verified): per-run token DELTAS (baseline snapshotted at run create —
+      verified live: session at 1.77M cumulative, run recorded its own 30k;
+      BACKEND — restart required), TOUCHED tracks edit_file + bash paths
+      (backend `path` on write/edit results), ask_user rendered, root
+      switch closes the center review, scanChanges root-generation guard,
+      historical FULL DIFF is read-only, autopilot chat captured at launch,
+      AUTO follows onto reused sessions (PATCH), NEEDS YOU renders all 50,
+      q.order rebuilt before claiming, queue verdicts re-resolve entries
+      after await, REJECT honors the reverted subset, cascade chat delete
+      detaches the pill, delegated Enter/Space for synthetic buttons,
+      divider pointercancel cleanup, queue-bar floor rounding, sparkline
+      zero-height, monitor shows all 6 fetched.
+- [ ] STILL OPEN (small, non-blocking):
+      · stream-detach resume (P1-design): a dropped browser connection still
+        reads as run end; needs /stream_status reconcile + resume UI.
+      · cap-display honesty: 100-file diffstat / 256KB diff / 100-call
+        caps still display without "showing N of M" tags outside run detail.
+      · projectChats 30s cache can misfile chapters after another tab edits
+        chats; pendingExpandRun fixed 300ms root-switch wait.
+      · manual-lane verdict chip key ('manual') can show an older manual
+        review's verdict; divider has no keyboard resize.
 
 ## Live smoke 2026-07-21 — COMPLETE (all flows on real qwen runs)
 

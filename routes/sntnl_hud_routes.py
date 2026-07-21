@@ -863,6 +863,17 @@ def setup_sntnl_hud_routes(task_scheduler=None) -> APIRouter:
         try:
             if db.query(WorkspaceAgentRun).filter(WorkspaceAgentRun.id == run_id).first():
                 raise HTTPException(409, "run_id already exists")
+            # Chat runs REUSE their chat's session, so the session's totals
+            # are cumulative across runs — snapshot them now so the finish
+            # stamp can record this run's own delta.
+            if session_id:
+                sess = db.query(ChatSession).filter(ChatSession.id == session_id).first()
+                if sess is not None:
+                    meta = dict(meta or {})
+                    meta["tokens_baseline"] = {
+                        "in": int(sess.total_input_tokens or 0),
+                        "out": int(sess.total_output_tokens or 0),
+                    }
             run = WorkspaceAgentRun(
                 id=run_id,
                 root_id=root_id,
@@ -923,9 +934,10 @@ def setup_sntnl_hud_routes(task_scheduler=None) -> APIRouter:
             run.ckpt_after = ckpt_after
             run.files_touched = json.dumps(files_touched[:200])
             run.log_tail = log_tail[-32768:]
-            # Each CODE run owns a fresh session, so the session's cumulative
-            # token totals ARE this run's spend — stamp them into run meta
-            # for the agent monitor's metrics (honest numbers, no estimates).
+            # Chat runs reuse their chat's session, so session totals are
+            # cumulative — this run's spend is the delta from the baseline
+            # snapshotted at launch (absent baseline = fresh session, delta
+            # from zero).
             if run.session_id:
                 sess = db.query(ChatSession).filter(ChatSession.id == run.session_id).first()
                 if sess is not None:
@@ -935,9 +947,10 @@ def setup_sntnl_hud_routes(task_scheduler=None) -> APIRouter:
                         meta = {}
                     if not isinstance(meta, dict):
                         meta = {}
+                    base = meta.get("tokens_baseline") or {}
                     meta["tokens"] = {
-                        "in": int(sess.total_input_tokens or 0),
-                        "out": int(sess.total_output_tokens or 0),
+                        "in": max(0, int(sess.total_input_tokens or 0) - int(base.get("in") or 0)),
+                        "out": max(0, int(sess.total_output_tokens or 0) - int(base.get("out") or 0)),
                     }
                     run.meta = json.dumps(meta)
             db.commit()
