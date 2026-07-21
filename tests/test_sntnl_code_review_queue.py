@@ -59,7 +59,10 @@ def test_changes_lanes_seams():
     # Desk verdict keys only when the center walk is open and not typing.
     assert "if (!reviewOpen || typing" in src
     # Review dispatch stamps review_of; verdict chips find it; vitals breathe.
-    assert "review_of: pendingReviewOf," in src
+    # (Captured synchronously at runAgent entry — pendingReviewOf is nulled by
+    # dispatchLaneReview before the async body reads it; 2026-07-21 smoke fix.)
+    assert "const runReviewOf = pendingReviewOf;" in src
+    assert "review_of: runReviewOf," in src
     assert "r.meta?.review_of === laneKey" in src
     assert "code-ln-vitals" in src
 

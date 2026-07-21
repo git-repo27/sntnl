@@ -488,6 +488,26 @@ function selectedModel() {
   return { endpointId: value.slice(0, sep), modelId: value.slice(sep + 2) };
 }
 
+function autoModel() {
+  // MODEL: AUTO — chat_stream rejects a bare session (model="") outright, so
+  // AUTO must resolve client-side: first online llm on the current host,
+  // else first online llm anywhere, else whatever exists.
+  const items = state.modelItems || [];
+  const host = currentCodeHost();
+  let offHost = null;
+  let offline = null;
+  for (const item of items) {
+    if ((item.model_type || 'llm') !== 'llm') continue;
+    const models = Array.isArray(item.models) ? item.models : [];
+    if (!models.length) continue;
+    const pick = { endpointId: item.endpoint_id || '', modelId: models[0] };
+    if (item.offline) { if (!offline) offline = pick; continue; }
+    if (endpointHost(item) === host) return pick;
+    if (!offHost) offHost = pick;
+  }
+  return offHost || offline;
+}
+
 // ── resizable panes ──
 
 function applyPaneWidth(which, px) {
@@ -629,7 +649,11 @@ function renderChatPill() {
 }
 
 function setActiveChat(chat) {
-  state.activeChat = chat ? { id: chat.id, title: chat.title } : null;
+  // Keep meta: it carries the chat's persisted session_id (conversation
+  // persistence across page loads) and its own autopilot grant.
+  state.activeChat = chat
+    ? { id: chat.id, title: chat.title, parent_id: chat.parent_id || null, meta: chat.meta || {} }
+    : null;
   renderChatPill();
   if (chat) flashStatus(`RUNS ATTACH TO: ${chat.title}`);
 }
@@ -1248,7 +1272,9 @@ function settleWorkEntry(chunk, rootPath) {
       ts: Date.now()
     });
   }
-  if (chunk.tool === 'write_file' || chunk.tool === 'edit_file') scheduleLiveRescan();
+  // bash/python can write too (echo >, open().write) — the debounced quiet
+  // rescan is cheap, so any settled mutating-capable tool refreshes CHANGES.
+  if (['write_file', 'edit_file', 'bash', 'python'].includes(chunk.tool)) scheduleLiveRescan();
   work.marker.textContent = succeeded ? '✓' : (failed ? '✕' : '·');
   if (chunk.path) {
     const normalized = normalizedTouchedPath(chunk.path, rootPath);
@@ -1445,6 +1471,9 @@ async function runAgent() {
   // Autopilot is granted per top-level chat; a sub-chat inherits its parent's
   // grant. Captured at launch so a mid-run pause doesn't half-apply.
   const runAutopilot = chatAutopilotFor(state.activeChat);
+  // Captured synchronously: dispatchLaneReview nulls pendingReviewOf right
+  // after this call returns, long before the first await below resolves.
+  const runReviewOf = pendingReviewOf;
   state.running = true;
   refs.run.disabled = true;
   refs.rootSelect.disabled = true;
@@ -1502,10 +1531,11 @@ async function runAgent() {
     const sessionForm = new FormData();
     sessionForm.append('name', `SNTNL CODE ${new Date().toISOString().slice(0, 16)}`);
     sessionForm.append('skip_validation', 'true');
-    const runModel = selectedModel();
+    const runModel = selectedModel() || autoModel();
     if (runModel) {
       if (runModel.endpointId) sessionForm.append('endpoint_id', runModel.endpointId);
       sessionForm.append('model', runModel.modelId);
+      if (!selectedModel()) logLine(`▸ auto model: ${runModel.modelId}`);
     }
     // Conversation persistence: runs filed under a chat REUSE that chat's
     // session, so follow-up instructions keep full conversational context.
@@ -1542,7 +1572,7 @@ async function runAgent() {
         run_mode: runMode,
         isolated: runIsolated,
         chat_id: state.activeChat?.id || null,
-        review_of: pendingReviewOf,
+        review_of: runReviewOf,
         model: runModel ? runModel.modelId : null
       }
     });
@@ -1557,11 +1587,27 @@ async function runAgent() {
     if (runSkills.length) form.append('skills', JSON.stringify(runSkills));
     form.append('run_mode', runMode);
 
-    const response = await fetch(CHAT_URL, {
+    let response = await fetch(CHAT_URL, {
       method: 'POST',
       credentials: 'same-origin',
       body: form
     });
+    if (response.status === 400 && runModel) {
+      // A chat session persisted before a model existed has model="" forever
+      // and every send 400s. Repair it in place and retry once.
+      const detail = String((await response.json().catch(() => ({}))).detail || '');
+      if (detail.includes('No model selected')) {
+        const repair = new FormData();
+        repair.append('model', runModel.modelId);
+        repair.append('endpoint_url', '');
+        if (runModel.endpointId) repair.append('endpoint_id', runModel.endpointId);
+        await fetch(`/api/session/${encodeURIComponent(sessionId)}`, {
+          method: 'PATCH', credentials: 'same-origin', body: repair
+        });
+        logLine(`▸ repaired chat session model: ${runModel.modelId}`);
+        response = await fetch(CHAT_URL, { method: 'POST', credentials: 'same-origin', body: form });
+      }
+    }
     if (!response.ok || !response.body) {
       throw new Error(`agent request failed (${response.status})`);
     }
@@ -1623,7 +1669,11 @@ async function runAgent() {
       status: runStatus,
       ckpt_after: afterRef || null,
       files_touched: Array.from(state.lastRun.touched),
-      log_tail: String(refs.agentLog?.textContent || '').slice(-32768)
+      // Joined per log row: textContent alone concatenates rows into one
+      // line, and every line-mining consumer (verdict chips, codex parse)
+      // splits on \n.
+      log_tail: Array.from(refs.agentLog?.children || [])
+        .map((row) => row.textContent).join('\n').slice(-32768)
     });
     state.running = false;
     refs.run.disabled = false;
@@ -2650,9 +2700,12 @@ function conductorChapter(title, chapterRuns, opts = {}) {
   when.textContent = opts.live ? 'live' : (chapterRuns[0] ? relTime(chapterRuns[0].started_at) : '—');
   if (opts.live) when.classList.add('is-fresh');
   const withStats = chapterRuns.filter((r) => r.meta?.diffstat);
+  const extras = !chapterRuns.length ? (opts.queueExtras || []) : [];
   head.append(chev, name, when, countsSpan(
-    withStats.reduce((n, r) => n + (r.meta.diffstat.add || 0), 0),
+    withStats.reduce((n, r) => n + (r.meta.diffstat.add || 0), 0)
+      + extras.reduce((n, p) => n + (queueEntry(p)?.add || 0), 0),
     withStats.reduce((n, r) => n + (r.meta.diffstat.del || 0), 0)
+      + extras.reduce((n, p) => n + (queueEntry(p)?.del || 0), 0)
   ));
   const summary = document.createElement('div');
   summary.className = 'code-cd-summary';
@@ -2663,10 +2716,12 @@ function conductorChapter(title, chapterRuns, opts = {}) {
   const gateText = gated.length
     ? ` · gates ${gatePass}✓${gated.length - gatePass ? ` ${gated.length - gatePass}✕` : ''}`
     : '';
-  summary.textContent = `${chapterRuns.length} run${chapterRuns.length === 1 ? '' : 's'} · ${files.size} files`
-    + gateText
-    + (failed ? ` · ${failed} failed` : '')
-    + (chapterRuns.some((r) => r.status === 'running') ? ' · one in flight' : '');
+  summary.textContent = !chapterRuns.length && opts.queueExtras?.length
+    ? `${opts.queueExtras.length} file${opts.queueExtras.length === 1 ? '' : 's'} pending review · no run explains these`
+    : `${chapterRuns.length} run${chapterRuns.length === 1 ? '' : 's'} · ${files.size} files`
+      + gateText
+      + (failed ? ` · ${failed} failed` : '')
+      + (chapterRuns.some((r) => r.status === 'running') ? ' · one in flight' : '');
   const body = document.createElement('div');
   body.className = 'code-cd-cbody';
   body.hidden = !opts.live;
@@ -2765,22 +2820,19 @@ async function loadRuns() {
     };
     for (const { chat, runs: chapterRuns } of chapters.values()) {
       const live = liveTop?.id === chat.id;
-      refs.diffCards.appendChild(
-        conductorChapter(titled(chat), chapterRuns, {
-          live, queueExtras: live ? queueExtras : []
-        })
-      );
+      refs.diffCards.appendChild(conductorChapter(titled(chat), chapterRuns, { live }));
     }
     if (unfiled.length) {
       refs.diffCards.appendChild(
-        conductorChapter('unfiled work', unfiled, {
-          live: unfiledLive, queueExtras: unfiledLive ? queueExtras : []
-        })
+        conductorChapter('unfiled work', unfiled, { live: unfiledLive })
       );
     }
-    if (!runs.length && queueExtras.length) {
+    // Changes no run in the current view explains (older manual/other-thread
+    // work) get their own chapter — they must NOT inflate a fresh thread's
+    // counts. Live (expanded) only when there is nothing else to look at.
+    if (queueExtras.length) {
       refs.diffCards.appendChild(
-        conductorChapter('working tree', [], { live: true, queueExtras })
+        conductorChapter('unattributed changes', [], { live: !runs.length, queueExtras })
       );
     }
     if (!runs.length) refs.diffCards.appendChild(runMessage('NO SAVED RUNS'));
@@ -3883,7 +3935,15 @@ function renderChangesLanes(files, runs) {
   const lanes = [];
   for (const run of runs) {
     const laneFiles = [];
-    for (const f of run.meta?.diffstat?.files || []) {
+    // A running run has no persisted diffstat yet — the in-session run
+    // claims its live-touched paths instead, so its lane (and the live
+    // action line) exists while it works.
+    const paths = run.meta?.diffstat?.files?.length
+      ? run.meta.diffstat.files.map((f) => f.path)
+      : (run.status === 'running' && state.lastRun?.runId === run.id
+        ? [...state.lastRun.touched] : []);
+    for (const path of paths) {
+      const f = { path };
       if (byPath.has(f.path) && !claimed.has(f.path)) {
         claimed.add(f.path);
         q.runByPath[f.path] = run.id;
@@ -3891,6 +3951,12 @@ function renderChangesLanes(files, runs) {
       }
     }
     if (laneFiles.length) lanes.push({ run, files: laneFiles });
+    // The in-session running run always gets a lane — bash writes don't
+    // report touched paths mid-run, but the live action line should still
+    // show what the agent is doing right now.
+    else if (run.status === 'running' && state.lastRun?.runId === run.id) {
+      lanes.push({ run, files: [] });
+    }
   }
   const manual = files.filter((f) => !claimed.has(f.path));
   q.order = [...lanes.flatMap((l) => l.files.map((f) => f.path)), ...manual.map((f) => f.path)];
@@ -3954,7 +4020,8 @@ function renderChangesLanes(files, runs) {
   refs.diffCards.appendChild(laneZone);
   for (const lane of lanes) {
     const rest = lane.files.filter((f) => !state.staged.has(f.path));
-    if (rest.length) refs.diffCards.appendChild(laneCard(lane.run, rest, runs));
+    const liveFileless = !lane.files.length && lane.run?.status === 'running';
+    if (rest.length || liveFileless) refs.diffCards.appendChild(laneCard(lane.run, rest, runs));
   }
   const manualRest = manual.filter((f) => !state.staged.has(f.path));
   if (manualRest.length) refs.diffCards.appendChild(laneCard(null, manualRest, runs));

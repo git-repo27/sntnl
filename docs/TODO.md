@@ -1,8 +1,44 @@
 # S.N.T.N.L — TODO
 
-Last updated: 2026-07-20 — CONDUCTOR P1-P3 COMPLETE + view-iteration round
-(plan: `docs/superpowers/plans/2026-07-20-conductor-sidebar.md`); hud-shell
-== main; service restarted onto the P3 build with operator go.
+Last updated: 2026-07-21 — LIVE SMOKE session (model-plugged, 4070 qwen via
+:17012): ALL 5 smoke items GREEN, 6 real bugs found+fixed, gate 5242/4/0.
+hud-shell == main; fixes are static JS — live on reload, NO restart needed.
+
+## Live smoke 2026-07-21 — COMPLETE (all flows on real qwen runs)
+
+- [x] Model plug: 4070 LOCAL :17012 qwen2.5:7b-instruct (test-DB ollama-local
+      disabled — it was dead; re-enable if ollama returns).
+- [x] Verified end-to-end in the browser harness: conversation persistence
+      across page loads (memory probe recalled run-1's file), live rescan,
+      lane live action line, monitor tokens/engine/durations, ⊚ REVIEW
+      one-click PLAN dispatch → verdict chip lands → click-through opens the
+      run, autopilot grant → `auto:` commit w/ rev attribution → PAUSE,
+      codex bridge: REGISTER form w/ real cookbook-h1 sol pair → 71%
+      deterministic parse → local fill (+1 filled, cursor 31) → resume
+      verified (cursor 31→45, no re-read).
+- [x] BUGS FIXED (all static/sntnl/js/code.js; pins updated in
+      test_sntnl_code_review_queue.py + test_sntnl_conductor_p3.py):
+      1. MODEL:AUTO created model-less sessions → chat_stream 400 every run
+         (autoModel() client-side resolution + on-400 session repair+retry).
+      2. setActiveChat stripped chat meta → persisted session_id + autopilot
+         grant lost on every page load (meta now kept).
+      3. OPERATOR-REPORTED: new threads absorbed ALL old unreviewed counts —
+         queueExtras now render as their own collapsed "unattributed changes"
+         chapter, never inside the live chapter.
+      4. review_of race (pendingReviewOf nulled before async runAgent read
+         it) → verdict chips never landed on real dispatches.
+      5. log_tail persisted w/o newlines (textContent concat) → chip/parse
+         line-mining broken; now joined per log row.
+      6. Live rescan only fired on write_file/edit_file — qwen writes via
+         bash `echo >` were invisible; trigger widened to bash/python and
+         the in-session running run always gets a lane (live action line
+         was unreachable dead code before).
+- [x] Harness: snap.py gained --then (ordered post-click actions),
+      --wait-for/--wait-for-timeout (Python-side poll), --probe (transient
+      UI capture per poll), 590s script timeout.
+- [ ] W1b mono skin for CHANGES lanes (optional taste item, not done).
+- [ ] P2: model selector silently ignored when a chat reuses its persisted
+      session (explicit pick should PATCH the session model on reuse).
 
 ## View iterations (2026-07-20, after P3) — AWAITING OPERATOR PICK
 

@@ -126,7 +126,9 @@ def test_run_reuses_chat_session_and_live_rescan_pins():
     assert "let sessionId = state.activeChat?.meta?.session_id || ''" in src
     assert 'JSON.stringify({ merge: { session_id: sessionId } })' in src
     # Settled writes trigger a debounced rescan — live CHANGES, no button.
-    assert "if (chunk.tool === 'write_file' || chunk.tool === 'edit_file') scheduleLiveRescan();" in src
+    # Widened 2026-07-21: bash/python write too (echo >, open().write), so any
+    # settled mutating-capable tool refreshes CHANGES.
+    assert "if (['write_file', 'edit_file', 'bash', 'python'].includes(chunk.tool)) scheduleLiveRescan();" in src
     # True totals recorded next to the capped file list.
     assert "total: stats.length," in src
 

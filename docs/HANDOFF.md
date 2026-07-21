@@ -1,17 +1,21 @@
 # S.N.T.N.L — HANDOFF
 
-Last updated: 2026-07-20 end-of-day (mega-day, all shipped @ d722a6f,
-gate 5242/4/0): CONDUCTOR P1-P3, THIS RUN flat replay + i1-b agent
-monitor, agent fs guards (find-hints + overwrite guard), conversation
-persistence per chat, codex bridge (register/parse/local-fill/surfaces),
-CHANGES tab rebuilt as 5b2a4a v1 provenance lanes (staged zone, ⊚
-one-click PLAN-mode review dispatch, mtime freshness, a/r/j/k verdict
-keys). Service runs the P3+bridge build; ONE MORE RESTART picks up the
-git_changes mtime field (ages show then). Design exploration sheets
-(~20) in screenshot-refs/. Verdict chips + vitals strip ALSO shipped @ cf38bc3 —
-frontend COMPLETE. Cold start = backend wiring only: service restart
-(mtime ages live then), model-plugged smokes (⊚ review dispatch,
-autopilot auto-apply, codex local log-fill). W1b mono skin optional. Detail: docs/TODO.md top.
+Last updated: 2026-07-21 (live-smoke session). The 2026-07-20 mega-day
+build is LIVE and now SMOKED END-TO-END on real qwen runs (4070 :17012):
+persistence, live rescan, live action line, ⊚ review → verdict chip →
+click-through, autopilot auto-commit + pause, codex bridge register →
+deterministic parse → cursor-checkpointed local fill → resume. Six real
+bugs found and fixed (list + root causes: docs/TODO.md top) — the big
+ones: MODEL:AUTO produced model-less sessions (every fresh-chat run
+400'd), setActiveChat dropped chat meta (persistence + autopilot grant
+lost per reload), and the operator-reported count bleed (new threads
+absorbed all old unreviewed work — unclaimed changes now live in their
+own collapsed "unattributed changes" chapter). Fixes are static JS —
+live on reload, NO service restart needed. Gate 5242/4/0. Harness:
+snap.py gained --then / --wait-for / --probe (drive+observe a full
+agent run in one invocation). Remaining taste item: W1b mono skin.
+P2 logged: explicit model pick is ignored when a chat reuses its
+persisted session.
 
 ## CODE cockpit — CONDUCTOR sidebar (CURRENT WORK)
 
