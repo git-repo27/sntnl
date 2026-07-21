@@ -41,8 +41,14 @@ Last updated: 2026-07-20 — CONDUCTOR P1-P3 COMPLETE + view-iteration round
       files into a zone w/ live template commit draft; APPLY commits the
       staged set — deliberate slices of a big tree), 3 = STATUS LANES +
       PEEK (sticky DELETED/NEW/MODIFIED lanes, risk-first order, first
-      hunk peeks inline on engage). Service RESTARTED onto the bridge
-      build 2026-07-20 20:09 (routes live, zero tracebacks).
+      hunk peeks inline on engage). Sheet 2
+      (`changes-tab-iterations-2.html` + preview): 4 = FRESHNESS LEDGER
+      (age lanes JUST NOW/TODAY/STALE, mtime tags, stale-cleanup nudge),
+      5 = PROVENANCE LANES (grouped by producing agent run w/ engine tag
+      + apply-lane action; manual + unattributed sink), 6 = FLOW READER
+      (whole tree as one continuous diff doc, sticky headers,
+      scroll-marks-viewed, a/r/j/k keys). Service RESTARTED onto the
+      bridge build 2026-07-20 20:09 (routes live, zero tracebacks).
 - Superseded refinement round (sheets kept):
       · `thisrun-i1-iterations.html` — i1-a AS PITCHED (4-line cards),
         i1-b LIVE TAIL (running agents grow a 3-moment replay tail,
