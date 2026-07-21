@@ -63,7 +63,16 @@ Last updated: 2026-07-20 — CONDUCTOR P1-P3 COMPLETE + view-iteration round
       resolvable needs-you items linking to exact diff lines).
       IMPLEMENTATION NOTE: review agent = PLAN-mode (read-only) run over
       the chosen diff, findings → comments/needs-you; observational —
-      never blocks APPLY.
+      never blocks APPLY. EVOLUTION round on
+      changes-v1v2-iterations.html (+preview) — cards + ⊚ review kept,
+      2 elevating changes each: v1-i TRUST RINGS (gate+review+churn dial,
+      STAGE ALL on high trust) + findings PINNED to file rows; v1-ii
+      AUTO-REVIEW pipeline (queued→reviewing→verdict on land) + GHOST
+      DIFF strips (churn shape band per card); v2-i COMMIT CONFIDENCE
+      meter beside APPLY + ASK-THE-REVIEWER thread riding the draft/commit
+      body; v2-ii STAGED DIFF read in place (flagged lines tinted) +
+      SHADOW GATE (isolated-worktree test run on the staged set,
+      advisory).
 - Superseded first-round sheet AWAITING PICK note:
       (`screenshot-refs/changes-tab-iterations.html` + preview):
       1 = QUEUE TREE (pre-approved: folder groups + tallies, queue bar,
