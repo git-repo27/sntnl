@@ -54,7 +54,16 @@ Last updated: 2026-07-20 — CONDUCTOR P1-P3 COMPLETE + view-iteration round
       multi-slice staging over a freshness-ordered pending list w/ decay
       bars + provenance tags + DEBT LINE), C = BRAID STAGER (5c×2a×4a —
       chronological segments stage as units, draft composes from staged
-      segment names).
+      segment names). OPERATOR-DIRECTED combo 5b×2a×4a w/ DIFF-REVIEW
+      AGENT on changes-5b2a4a-iterations.html (+preview): v1 REVIEW PER
+      LANE (⊚ button on each card, verdict chips: clean / n findings),
+      v2 STAGE GATEKEEPER (⊚ REVIEW STAGED beside APPLY, verdict prints
+      into the draft, invalidates on restage), v3 REVIEW DESK (one
+      dispatch desk w/ targets staged/lane/stale; findings land as
+      resolvable needs-you items linking to exact diff lines).
+      IMPLEMENTATION NOTE: review agent = PLAN-mode (read-only) run over
+      the chosen diff, findings → comments/needs-you; observational —
+      never blocks APPLY.
 - Superseded first-round sheet AWAITING PICK note:
       (`screenshot-refs/changes-tab-iterations.html` + preview):
       1 = QUEUE TREE (pre-approved: folder groups + tallies, queue bar,
