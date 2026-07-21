@@ -1,15 +1,16 @@
 # S.N.T.N.L — HANDOFF
 
-Last updated: 2026-07-20 late (CONDUCTOR P1-P3 shipped; THIS RUN =
-Timeline Rail live, design converging: 2a flat replay → 2a-i → monitor
-refinement round AWAITING PICK on screenshot-refs/
-thisrun-i1-iterations.html (i1-a pitched / i1-b live tail / i1-c
-headline bar) + thisrun-i2-iterations.html (i2-a pitched / i2-b ticker
-+ progress bar, operator-requested / i2-c active-settled split).
-Outcome strip keeps its box; prompt/log links bare; observational, no
-gates past launch. Binding implementation notes (phase swaps timestamp,
-native vs parsed telemetry, incremental cursor-checkpointed local
-parse) in docs/TODO.md. CHANGES-tab iteration queued next)
+Last updated: 2026-07-20 end-of-day (mega-day, all shipped @ d722a6f,
+gate 5242/4/0): CONDUCTOR P1-P3, THIS RUN flat replay + i1-b agent
+monitor, agent fs guards (find-hints + overwrite guard), conversation
+persistence per chat, codex bridge (register/parse/local-fill/surfaces),
+CHANGES tab rebuilt as 5b2a4a v1 provenance lanes (staged zone, ⊚
+one-click PLAN-mode review dispatch, mtime freshness, a/r/j/k verdict
+keys). Service runs the P3+bridge build; ONE MORE RESTART picks up the
+git_changes mtime field (ages show then). Design exploration sheets
+(~20) in screenshot-refs/. NEXT: review-verdict chips on lanes, W1b
+mono skin option, vitals strip, model-plugged smoke (incl live
+autopilot auto-apply + local log-fill). Detail: docs/TODO.md top.
 
 ## CODE cockpit — CONDUCTOR sidebar (CURRENT WORK)
 
