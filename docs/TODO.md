@@ -79,7 +79,14 @@ Last updated: 2026-07-20 — CONDUCTOR P1-P3 COMPLETE + view-iteration round
       SEND FINDINGS TO AGENT files a repair run under the lane; fixed
       flags strike through when the line changes), v1C REVIEW LEDGER +
       DELTA RE-REVIEW (verdict history line; re-review sends only the
-      diff since the last verdict).
+      diff since the last verdict). CORRECTED per operator: separate
+      lineage sheets — changes-v1-iterations.html (v1.1 AS PITCHED /
+      v1.2 REVIEW LENSES: quick-scan·deep·security per dispatch, chip
+      names the lens / v1.3 REVIEWER ROSTER: pick qwen-free·haiku·sol per
+      lane, disagreements visible) + changes-v1i-iterations.html
+      (v1-i.1 PINNED FLAGS pure / v1-i.2 FLAG EXCERPTS in place w/
+      per-flag fix-it actions / v1-i.3 FLAGS RIDE NEEDS YOU w/ severity
+      words nit·concern, two-way resolve sync). Both +previews.
 - Superseded first-round sheet AWAITING PICK note:
       (`screenshot-refs/changes-tab-iterations.html` + preview):
       1 = QUEUE TREE (pre-approved: folder groups + tallies, queue bar,
