@@ -72,7 +72,14 @@ Last updated: 2026-07-20 — CONDUCTOR P1-P3 COMPLETE + view-iteration round
       meter beside APPLY + ASK-THE-REVIEWER thread riding the draft/commit
       body; v2-ii STAGED DIFF read in place (flagged lines tinted) +
       SHADOW GATE (isolated-worktree test run on the staged set,
-      advisory).
+      advisory). FINAL v1-lineage round (operator dropped scores/dials)
+      on changes-v1-final-iterations.html (+preview): v1A FLAG WALK
+      (flagged-only ‹ › mode + plain-words verdict line per card), v1B
+      FINDINGS→COMMENTS→REPAIR (findings land as real line comments;
+      SEND FINDINGS TO AGENT files a repair run under the lane; fixed
+      flags strike through when the line changes), v1C REVIEW LEDGER +
+      DELTA RE-REVIEW (verdict history line; re-review sends only the
+      diff since the last verdict).
 - Superseded first-round sheet AWAITING PICK note:
       (`screenshot-refs/changes-tab-iterations.html` + preview):
       1 = QUEUE TREE (pre-approved: folder groups + tallies, queue bar,
