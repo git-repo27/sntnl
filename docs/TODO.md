@@ -106,6 +106,19 @@ Last updated: 2026-07-20 — CONDUCTOR P1-P3 COMPLETE + view-iteration round
       · W6 THE DAY SCORE (pure workflow) — projects as score tracks,
         marks (runs/gates/commits/reviews) flow to an amber now-line;
         stacked-at-now = needs you; hover mark = its story.
+      12-UP ROUND (5×W1 + 5×W4 + 2 unique):
+      · changes-w1-iterations.html — W1a spec build · W1b MONO MINIMAL
+        (borderless mono outline) · W1c ONE-LINE LEDGER (project·arc·
+        producer per line, needs-you-first) · W1d ledger + OUTPUT FEED ·
+        W1e PROVENANCE EDGES (coloured left edges replace sections).
+      · changes-w4-iterations.html — W4a split · W4b TAB DECK · W4c
+        TRIAGE FIRST (needs-you on top, observation = one sentence) ·
+        W4d PAIR WATCH (two projects side-by-side) · W4e CONSOLE MINIMAL
+        (three status lines w/ last words).
+      · changes-workflow-unique.html — U1 ORBIT (satellites fall inward
+        prompted→committed, amber review ring = bottleneck) · U2 SHOP
+        TAPE (append-only audit trail as the UI, ⊚ inline).
+      All +previews.
 - Superseded first-round sheet AWAITING PICK note:
       (`screenshot-refs/changes-tab-iterations.html` + preview):
       1 = QUEUE TREE (pre-approved: folder groups + tallies, queue bar,
