@@ -224,12 +224,18 @@ async def git_changes(root_path: str) -> Dict[str, Any]:
                 diff = ""
         else:
             _dcode, diff, _derr = await _git(root_path, "diff", "HEAD", "--", rel)
+        # Freshness for the review lanes: when the change last moved.
+        try:
+            mtime = int(os.path.getmtime(os.path.join(root_path, rel)))
+        except OSError:
+            mtime = None  # deleted files have no mtime — age unknown
         files.append(
             {
                 "path": rel,
                 "status": "untracked" if untracked else status.strip() or "modified",
                 "diff": diff[:MAX_DIFF_BYTES],
                 "truncated": len(diff) > MAX_DIFF_BYTES,
+                "mtime": mtime,
             }
         )
     return {"git": True, "files": files}

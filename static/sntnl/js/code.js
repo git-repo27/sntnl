@@ -85,6 +85,7 @@ const state = {
   reviewQueue: null,
   reviewNavPath: null,
   touchedOpen: false,
+  staged: new Set(),
   staleWorktrees: [],
   worktreeStripDismissed: false,
   reviewComments: [],
@@ -3662,6 +3663,265 @@ function renderDiffInto(pre, diffText, path = '') {
   }
 }
 
+// ── CHANGES lanes (5b2a4a v1): provenance cards + staged zone + freshness ──
+
+function fmtAge(mtime) {
+  if (!mtime) return null;
+  const s = Math.max(0, Math.round(Date.now() / 1000 - mtime));
+  if (s < 3600) return { text: `${Math.max(1, Math.round(s / 60))}m`, cls: 'is-hot' };
+  if (s < 86400) return { text: `${Math.round(s / 3600)}h`, cls: '' };
+  const d = Math.round(s / 86400);
+  return { text: `${d}d`, cls: d >= 3 ? 'is-stale' : '' };
+}
+
+// The run's last words, mined from its log tail — the desk's "final output".
+function lastOutputLine(run) {
+  const tail = String(run?.log_tail || '');
+  const lines = tail.split('\n').map((l) => l.trim()).filter(Boolean)
+    .filter((l) => !/^■|^▸|^✕ run|^◆ autopilot/.test(l) && !/^[✓✕·◌] /.test(l));
+  const last = lines[lines.length - 1] || '';
+  return last.length > 120 ? `${last.slice(0, 119)}…` : last;
+}
+
+function toggleStage(path) {
+  if (state.staged.has(path)) state.staged.delete(path);
+  else state.staged.add(path);
+  scanChanges({ quiet: true });
+}
+
+// One-click review agent: a PLAN-mode (read-only) run over the lane's diffs.
+function dispatchLaneReview(title, paths) {
+  if (!refs.instruction || state.running) {
+    if (state.running) flashStatus('AGENT BUSY — review queued behind it', true);
+    return;
+  }
+  const list = paths.slice(0, 20).join(', ');
+  refs.instruction.value =
+    `Review the current working-tree changes for: ${list}. ` +
+    `Read each diff (git diff HEAD -- <path>; untracked files read whole). ` +
+    `Assess correctness and risk. Report findings as a numbered list with ` +
+    `file:line references and one-line severity words (nit/concern). ` +
+    `If clean, say so plainly. Do not modify anything.`;
+  setRunMode('plan');
+  flashStatus(`⊚ REVIEW DISPATCHED — ${title}`);
+  runAgent();
+}
+
+function laneFileRow(file) {
+  const row = document.createElement('div');
+  row.className = 'code-tl-row';
+  row.setAttribute('role', 'button');
+  row.tabIndex = 0;
+  row.dataset.qpath = file.path;
+  row.appendChild(queueDotFor(file.path));
+  const name = document.createElement('span');
+  name.className = 'code-tl-rowname';
+  name.textContent = file.path;
+  name.title = file.path;
+  row.appendChild(name);
+  const age = fmtAge(file.mtime);
+  if (age) {
+    const span = document.createElement('span');
+    span.className = `code-ln-age ${age.cls}`;
+    span.textContent = age.text;
+    row.appendChild(span);
+    if (age.cls === 'is-stale') row.classList.add('is-stale-row');
+  }
+  const stats = diffLineCounts(file.diff);
+  row.appendChild(countsSpan(stats.add, stats.del));
+  const stage = document.createElement('button');
+  stage.type = 'button';
+  stage.className = 'code-ln-stage';
+  stage.textContent = state.staged.has(file.path) ? '↩' : '✓';
+  stage.title = state.staged.has(file.path) ? 'Unstage' : 'Stage for commit';
+  stage.addEventListener('click', (event) => {
+    event.stopPropagation();
+    toggleStage(file.path);
+  });
+  row.appendChild(stage);
+  row.appendChild(queueRowActions(file.path));
+  const open = () => openQueueReview(file.path);
+  row.addEventListener('click', open);
+  row.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); }
+  });
+  return row;
+}
+
+function laneCard(run, files) {
+  const meta = run?.meta && typeof run.meta === 'object' ? run.meta : {};
+  const status = run?.status || 'manual';
+  const card = document.createElement('div');
+  card.className = `code-am-card is-${status === 'manual' ? 'aborted' : status}`;
+  const row1 = document.createElement('div');
+  row1.className = 'code-am-row1';
+  const pulse = document.createElement('span');
+  pulse.className = `code-am-pulse is-${status === 'manual' ? 'aborted' : status}`;
+  const title = document.createElement('span');
+  title.className = 'code-tl-rowname';
+  title.textContent = run ? (runPreview(run.instruction) || run.id) : 'manual / unattributed';
+  title.title = run?.instruction || 'changes no run explains';
+  const engine = document.createElement('span');
+  engine.className = 'code-am-engine';
+  engine.textContent = run ? agentEngineTag(meta) : 'no run explains these';
+  row1.append(pulse, title, engine);
+  const totals = files.reduce((acc, f) => {
+    const s = diffLineCounts(f.diff);
+    return { add: acc.add + s.add, del: acc.del + s.del };
+  }, { add: 0, del: 0 });
+  row1.appendChild(countsSpan(totals.add, totals.del));
+  card.appendChild(row1);
+
+  const metaRow = document.createElement('div');
+  metaRow.className = 'code-ln-meta';
+  if (meta.gate) {
+    const gate = document.createElement('span');
+    gate.className = `code-tl-gate${meta.gate.ok ? '' : ' is-bad'}`;
+    gate.textContent = meta.gate.ok ? 'gate ✓' : 'gate ✕';
+    gate.title = meta.gate.cmd || '';
+    metaRow.appendChild(gate);
+  }
+  if (run?.status === 'running') {
+    const live = document.createElement('span');
+    live.className = 'code-ln-live';
+    const calls = state.lastRun?.runId === run.id ? (state.lastRun.toolCalls || []) : [];
+    const last = calls[calls.length - 1];
+    live.textContent = last
+      ? `${REPLAY_GLYPHS[last.tool] || '·'} ${last.path || last.command || last.tool}`
+      : 'in flight…';
+    metaRow.appendChild(live);
+  } else if (run) {
+    const out = lastOutputLine(run);
+    if (out) {
+      const line = document.createElement('span');
+      line.className = 'code-ln-out';
+      line.textContent = `↳ ${out}`;
+      line.title = out;
+      metaRow.appendChild(line);
+    }
+  }
+  if (metaRow.childElementCount) card.appendChild(metaRow);
+
+  const list = document.createElement('div');
+  list.className = 'code-am-tail';
+  for (const file of files) list.appendChild(laneFileRow(file));
+  card.appendChild(list);
+
+  const actions = document.createElement('div');
+  actions.className = 'code-ln-actions';
+  const rev = document.createElement('button');
+  rev.type = 'button';
+  rev.className = 'code-ln-rev';
+  rev.textContent = '⊚ REVIEW';
+  rev.title = 'Send a read-only review agent over this lane';
+  rev.addEventListener('click', () =>
+    dispatchLaneReview(title.textContent, files.map((f) => f.path)));
+  actions.appendChild(rev);
+  const stageAll = document.createElement('span');
+  stageAll.className = 'code-sb-lk';
+  stageAll.textContent = 'stage all ✓✓';
+  stageAll.setAttribute('role', 'button');
+  stageAll.tabIndex = 0;
+  stageAll.addEventListener('click', () => {
+    for (const f of files) state.staged.add(f.path);
+    scanChanges({ quiet: true });
+  });
+  actions.appendChild(stageAll);
+  if (run) {
+    const replay = document.createElement('span');
+    replay.className = 'code-sb-lk';
+    replay.textContent = 'replay ›';
+    replay.setAttribute('role', 'button');
+    replay.tabIndex = 0;
+    replay.addEventListener('click', () => {
+      state.pendingExpandRun = run.id;
+      state.thisRun = false;
+      updateCheckpointControls();
+      setRunsOpen(true);
+      loadRuns();
+    });
+    actions.appendChild(replay);
+  }
+  card.appendChild(actions);
+  return card;
+}
+
+function renderChangesLanes(files, runs) {
+  queueUiUpdaters = [];
+  mergeReviewQueue(files);
+  const byPath = new Map(files.map((f) => [f.path, f]));
+  const q = state.reviewQueue;
+  q.runByPath = {};
+  const claimed = new Set();
+  const lanes = [];
+  for (const run of runs) {
+    const laneFiles = [];
+    for (const f of run.meta?.diffstat?.files || []) {
+      if (byPath.has(f.path) && !claimed.has(f.path)) {
+        claimed.add(f.path);
+        q.runByPath[f.path] = run.id;
+        laneFiles.push(byPath.get(f.path));
+      }
+    }
+    if (laneFiles.length) lanes.push({ run, files: laneFiles });
+  }
+  const manual = files.filter((f) => !claimed.has(f.path));
+  q.order = [...lanes.flatMap((l) => l.files.map((f) => f.path)), ...manual.map((f) => f.path)];
+
+  refs.diffCards.replaceChildren();
+  // Sumline + queue bar (conductor vocabulary).
+  const sum = document.createElement('div');
+  sum.className = 'code-ln-sumline';
+  const label = document.createElement('b');
+  label.textContent = 'CHANGES';
+  const info = document.createElement('span');
+  const updateSum = () => {
+    const qc = queueCounts();
+    info.textContent = `${files.length} files · ${qc.reviewed} reviewed`
+      + (state.staged.size ? ` · ${state.staged.size} staged` : '');
+  };
+  updateSum();
+  queueUiUpdaters.push(updateSum);
+  const totals = files.reduce((acc, f) => {
+    const s = diffLineCounts(f.diff);
+    return { add: acc.add + s.add, del: acc.del + s.del };
+  }, { add: 0, del: 0 });
+  sum.append(label, info, countsSpan(totals.add, totals.del));
+  refs.diffCards.appendChild(sum);
+  refs.diffCards.appendChild(conductorQueueBar());
+
+  // STAGED zone (2a): the one commit being built.
+  const stagedFiles = files.filter((f) => state.staged.has(f.path));
+  if (stagedFiles.length) {
+    const zone = document.createElement('div');
+    zone.className = 'code-ln-zone';
+    zone.textContent = `STAGED (${stagedFiles.length}) — commits together`;
+    refs.diffCards.appendChild(zone);
+    const box = document.createElement('div');
+    box.className = 'code-ln-stagebox';
+    for (const f of stagedFiles) box.appendChild(laneFileRow(f));
+    refs.diffCards.appendChild(box);
+  }
+
+  const laneZone = document.createElement('div');
+  laneZone.className = 'code-ln-zone';
+  laneZone.textContent = 'LANES';
+  refs.diffCards.appendChild(laneZone);
+  for (const lane of lanes) {
+    const rest = lane.files.filter((f) => !state.staged.has(f.path));
+    if (rest.length) refs.diffCards.appendChild(laneCard(lane.run, rest));
+  }
+  const manualRest = manual.filter((f) => !state.staged.has(f.path));
+  if (manualRest.length) refs.diffCards.appendChild(laneCard(null, manualRest));
+  if (!files.length) refs.diffCards.appendChild(runMessage('WORKING TREE CLEAN'));
+
+  // Commit bar: staged set takes precedence over apply-all.
+  if (refs.applyAll) {
+    refs.applyAll.textContent = state.staged.size
+      ? `APPLY STAGED (${state.staged.size})` : 'APPLY ALL';
+  }
+}
+
 async function scanChanges({ quiet } = {}) {
   if (!state.rootId) return;
   setRunsOpen(false);
@@ -3689,9 +3949,15 @@ async function scanChanges({ quiet } = {}) {
       state.changedByPath = {};
       for (const file of files) state.changedByPath[file.path] = file.status;
       decorateTreeGitStatus();
-    }
-    for (const file of files) {
-      refs.diffCards.appendChild(diffCard(file));
+      // 5b2a4a v1: provenance lane cards + staged zone + freshness.
+      const runsPayload = await fetchJson(
+        `/api/sntnl/workspace/${encodeURIComponent(state.rootId)}/runs?limit=10&offset=0`
+      ).catch(() => null);
+      renderChangesLanes(files, Array.isArray(runsPayload?.runs) ? runsPayload.runs : []);
+    } else {
+      for (const file of files) {
+        refs.diffCards.appendChild(diffCard(file));
+      }
     }
     refs.applyBar.hidden = files.length === 0;
     if (!quiet) {
@@ -3902,6 +4168,7 @@ function initCodePanel() {
     state.reviewComments = [];
     state.reviewQueue = null;
     state.reviewNavPath = null;
+    state.staged = new Set();
     state.activeChat = null;
     renderChatPill();
     renderReviewStrip();
@@ -3985,7 +4252,11 @@ function initCodePanel() {
   refs.applyAll?.addEventListener('click', () => {
     if (!state.diffPaths.length) return;
     if (state.diffSource === 'worktree') transferWorktreePaths([...state.diffPaths]);
-    else applyPaths(state.diffPaths);
+    else if (state.staged.size) {
+      const staged = [...state.staged];
+      state.staged = new Set();
+      applyPaths(staged);
+    } else applyPaths(state.diffPaths);
   });
   refs.rejectAll?.addEventListener('click', () => {
     if (state.diffSource === 'worktree') discardWorktree();
@@ -4007,6 +4278,15 @@ function initCodePanel() {
       event.preventDefault();
       saveFile();
     }
+    // Desk verdict keys: only while the center review walk is open and the
+    // operator isn't typing somewhere.
+    const reviewOpen = !document.getElementById('code-review-view')?.hidden;
+    const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '');
+    if (!reviewOpen || typing || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === 'a') { event.preventDefault(); queueNavApply(); }
+    else if (event.key === 'r') { event.preventDefault(); queueNavReject(); }
+    else if (event.key === 'j') { event.preventDefault(); queueNavStep(1); }
+    else if (event.key === 'k') { event.preventDefault(); queueNavStep(-1); }
   });
   document.addEventListener('pointerdown', (event) => {
     if (

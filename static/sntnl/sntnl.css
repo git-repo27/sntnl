@@ -3235,6 +3235,67 @@ button.code-touched-item:hover { color: var(--accent); background: var(--panel-s
 .code-am-row2 .code-sb-lk { flex: 0 0 auto; font-size: 11px; }
 .code-am-detail { margin-top: 4px; color: var(--text-lo); font-size: 11.5px; }
 .code-am-links { display: flex; gap: 10px; margin-top: 4px; font-size: 11px; flex-wrap: wrap; align-items: baseline; }
+
+/* ── CHANGES lanes (5b2a4a v1) ── */
+.code-ln-sumline {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 4px 9px;
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--accent);
+  border-radius: 3px;
+  background: var(--panel-soft);
+  font-size: 12px;
+  color: var(--text-lo);
+  letter-spacing: 0.06em;
+}
+.code-ln-sumline b { color: var(--accent); font-weight: 600; }
+.code-ln-zone { color: var(--text-dim); font-size: 10.5px; letter-spacing: 0.18em; margin: 10px 0 5px; }
+.code-ln-stagebox {
+  border: 1px solid var(--accent-line);
+  border-radius: 3px;
+  background: var(--accent-soft);
+  padding: 4px 6px;
+}
+.code-ln-meta {
+  display: flex;
+  gap: 10px;
+  margin-top: 3px;
+  align-items: baseline;
+  min-width: 0;
+  font-size: 11.5px;
+}
+.code-ln-live { color: var(--accent); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.code-ln-out { color: var(--text-dim); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.code-ln-age { flex: 0 0 auto; color: var(--text-dim); font-size: 10.5px; }
+.code-ln-age.is-hot { color: var(--accent); }
+.code-ln-age.is-stale { color: var(--warn); }
+.code-tl-row.is-stale-row { opacity: 0.7; }
+.code-ln-stage {
+  flex: 0 0 auto;
+  border: 0;
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  padding: 0 2px;
+}
+.code-ln-stage:hover { color: var(--good); }
+.code-ln-actions { display: flex; gap: 12px; margin-top: 5px; align-items: baseline; font-size: 11px; }
+.code-ln-rev {
+  border: 1px solid var(--accent-line);
+  border-radius: 3px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: inherit;
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  padding: 1px 8px;
+  cursor: pointer;
+}
+.code-ln-rev:hover { background: var(--panel-soft); }
 .code-am-cov { color: var(--text-dim); font-size: 11px; }
 .code-sb-mo.is-inferred::before { border-style: dashed; background: transparent; }
 .code-am-register { margin-top: 10px; }
