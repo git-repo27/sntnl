@@ -780,10 +780,12 @@ function setCenterTab(tab) {
     btn?.setAttribute('aria-selected', key === name ? 'true' : 'false');
   }
   const editor = name === 'editor';
+  // Close the review FIRST — closeDiffReviewView restores the editor's
+  // visibility (its in-tab contract), which must not undo the hide below.
+  if (!editor) closeDiffReviewView();
   if (refs.editorMount) refs.editorMount.hidden = !editor;
   if (refs.fileLabel) refs.fileLabel.hidden = !editor;
   if (refs.save) refs.save.hidden = !editor;
-  if (!editor) closeDiffReviewView();
   if (refs.terminalView) refs.terminalView.hidden = name !== 'terminal';
   if (refs.causemapView) refs.causemapView.hidden = name !== 'causemap';
   try { localStorage.setItem(CENTER_TAB_KEY, name); } catch (_) { /* private mode */ }
@@ -927,12 +929,270 @@ function openTerminalTab() {
   else activateCodeTerm(codeTerm.active >= 0 ? codeTerm.active : 0);
 }
 
-function renderCauseMap() {
-  if (refs.causemapCanvas && !refs.causemapCanvas.childElementCount) {
-    const m = document.createElement('div');
-    m.className = 'code-term-empty';
-    m.textContent = '⊚ CAUSE MAP — landing after the terminal chunk';
-    refs.causemapCanvas.appendChild(m);
+// ── CAUSE MAP (the loom): every change pinned to its cause ──
+// Knots (left) = recent instructions + red gates + open decisions; leaves
+// (right) = current changed files claimed newest-run-wins; threads carry
+// churn as width and repair as red. Orphans hang frayed at the bottom.
+// GUIDE ON adds one plain-words sentence per node; OFF collapses to ⓘ.
+const GUIDE_KEY = 'sntnl-code-guide';
+
+function guideOn() {
+  try { return localStorage.getItem(GUIDE_KEY) !== '0'; } catch (_) { return true; }
+}
+
+const SVGNS = 'http://www.w3.org/2000/svg';
+
+function svgEl(tag, attrs, text) {
+  const el = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) el.setAttribute(k, v);
+  if (text != null) el.textContent = text;
+  return el;
+}
+
+async function renderCauseMap() {
+  if (!refs.causemapCanvas || !state.rootId) return;
+  refs.causemapCanvas.replaceChildren(runMessage('WEAVING…'));
+  try {
+    const rootId = state.rootId;
+    const [diffPayload, runsPayload, needsPayload] = await Promise.all([
+      fetchJson(api('/diff')).catch(() => null),
+      fetchJson(`/api/sntnl/workspace/${encodeURIComponent(rootId)}/runs?limit=20&offset=0`).catch(() => null),
+      fetchJson(`/api/sntnl/workspace/${encodeURIComponent(rootId)}/needs-you`).catch(() => null)
+    ]);
+    if (state.centerTab !== 'causemap' || state.rootId !== rootId) return;
+    const files = diffPayload?.git ? diffPayload.files || [] : [];
+    mergeReviewQueue(files);
+    const byPath = new Map(files.map((f) => [f.path, f]));
+    const runs = (runsPayload?.runs || []).filter((r) => r.instruction);
+    const decisions = (needsPayload?.items || []).filter((i) => i.kind === 'decision').slice(0, 2);
+
+    // Claim: newest run wins each changed path.
+    const claim = new Map();
+    for (const run of runs) {
+      for (const f of run.meta?.diffstat?.files || []) {
+        if (byPath.has(f.path) && !claim.has(f.path)) claim.set(f.path, run);
+      }
+    }
+    const orphans = files.filter((f) => !claim.has(f.path));
+    // Knots: runs that explain at least one current leaf, or are running.
+    const knotRuns = runs.filter((r) =>
+      r.status === 'running'
+      || (r.meta?.diffstat?.files || []).some((f) => claim.get(f.path) === r)
+    ).slice(0, 6);
+
+    const leaves = files.filter((f) => claim.has(f.path));
+    const guide = guideOn();
+    const W = Math.max(860, refs.causemapCanvas.clientWidth - 8);
+    const leafX = W - 356;
+    const knotH = guide ? 96 : 76;
+    const leafGap = 44;
+    const H = Math.max(
+      70 + knotRuns.length * (knotH + 26) + decisions.length * 70,
+      70 + (leaves.length + orphans.length) * leafGap + (orphans.length ? 70 : 0),
+      380
+    );
+
+    refs.causemapCanvas.replaceChildren();
+    const bar = document.createElement('div');
+    bar.className = 'code-cm-bar';
+    const barLabel = document.createElement('span');
+    barLabel.className = 'code-cm-label';
+    barLabel.textContent = 'THE LOOM — click a leaf to dock its diff';
+    const guideBtn = document.createElement('button');
+    guideBtn.type = 'button';
+    guideBtn.className = `hud-mini-button${guide ? ' code-cm-guide-on' : ''}`;
+    guideBtn.textContent = guide ? 'GUIDE ON' : 'GUIDE OFF';
+    guideBtn.addEventListener('click', () => {
+      try { localStorage.setItem(GUIDE_KEY, guide ? '0' : '1'); } catch (_) { /* private mode */ }
+      renderCauseMap();
+    });
+    const refresh = document.createElement('button');
+    refresh.type = 'button';
+    refresh.className = 'hud-mini-button';
+    refresh.textContent = '↻';
+    refresh.title = 'Re-weave from the current tree';
+    refresh.addEventListener('click', () => renderCauseMap());
+    bar.append(barLabel, guideBtn, refresh);
+    refs.causemapCanvas.appendChild(bar);
+
+    const svg = svgEl('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}` });
+    svg.appendChild(svgEl('text', { x: 24, y: 30, class: 'code-cm-eyebrow' }, 'INTENT — WHAT WAS ASKED'));
+    svg.appendChild(svgEl('text', { x: leafX, y: 30, class: 'code-cm-eyebrow' }, 'EFFECT — WHAT CHANGED'));
+
+    // Leaf positions first (threads need them).
+    const leafPos = new Map();
+    leaves.forEach((f, i) => leafPos.set(f.path, 52 + i * leafGap));
+
+    let y = 52;
+    const knotBottoms = [];
+    for (const run of knotRuns) {
+      const mine = (run.meta?.diffstat?.files || []).filter((f) => claim.get(f.path) === run);
+      const failedGate = run.meta?.gate && run.meta.gate.ok === false;
+      const running = run.status === 'running';
+      // threads
+      for (const f of mine) {
+        const ly = leafPos.get(f.path);
+        if (ly == null) continue;
+        const churn = (f.add || 0) + (f.del || 0);
+        const width = Math.min(5, 1.5 + churn / 24);
+        svg.appendChild(svgEl('path', {
+          d: `M 300 ${y + 28} C ${300 + (leafX - 300) * 0.55} ${y + 28} ${leafX - 90} ${ly + 14} ${leafX} ${ly + 14}`,
+          class: `code-cm-thread${failedGate ? ' is-repair' : ''}`,
+          'stroke-width': width
+        }));
+      }
+      // knot
+      const knot = svgEl('g', { class: 'code-cm-knot', tabindex: 0, role: 'button' });
+      knot.appendChild(svgEl('rect', {
+        x: 24, y, width: 276, height: 56, rx: 3,
+        class: `code-cm-knotbox${running ? ' is-live' : ''}${failedGate ? ' is-gate' : ''}`
+      }));
+      knot.appendChild(svgEl('text', { x: 38, y: y + 18, class: 'code-cm-meta' },
+        `${running ? '◍ RUNNING' : 'YOU'} · ${runTime(run.started_at)}${failedGate ? ' · GATE ✕' : ''}`));
+      const words = runPreview(run.instruction) || run.id;
+      knot.appendChild(svgEl('text', { x: 38, y: y + 36, class: 'code-cm-words' }, words.slice(0, 38)));
+      if (words.length > 38) svg.appendChild(svgEl('text', { x: 38, y: y + 50, class: 'code-cm-words' }, words.slice(38, 76)));
+      knot.addEventListener('click', () => {
+        state.pendingExpandRun = run.id;
+        state.thisRun = false;
+        setCenterTab('editor');
+        updateCheckpointControls();
+        setRunsOpen(true);
+        loadRuns();
+      });
+      svg.appendChild(knot);
+      if (guide) {
+        const sentence = running
+          ? '↳ this wish is being woven right now.'
+          : failedGate
+            ? '↳ the gate caught a break — the red threads are the repair.'
+            : `↳ ${mine.length ? `these words became ${mine.length} change${mine.length === 1 ? '' : 's'}.` : 'no pending changes remain from this run.'}`;
+        svg.appendChild(svgEl('text', { x: 38, y: y + 74, class: 'code-cm-guide' }, sentence));
+      } else {
+        svg.appendChild(svgEl('text', { x: 286, y: y + 18, class: 'code-cm-info' }, 'ⓘ'));
+      }
+      knotBottoms.push(y + knotH);
+      y += knotH + 26;
+    }
+    for (const item of decisions) {
+      svg.appendChild(svgEl('rect', { x: 24, y, width: 276, height: 40, rx: 3, class: 'code-cm-knotbox is-decision' }));
+      svg.appendChild(svgEl('text', { x: 38, y: y + 17, class: 'code-cm-meta' }, '? DECISION — YOURS'));
+      svg.appendChild(svgEl('text', { x: 38, y: y + 33, class: 'code-cm-words' }, String(item.text || '').slice(0, 36)));
+      y += 70;
+    }
+
+    // Leaves
+    for (const f of leaves) {
+      const ly = leafPos.get(f.path);
+      const entry = queueEntry(f.path);
+      const settled = entry && entry.status !== 'pending' && entry.status !== 'viewed';
+      const leaf = svgEl('g', { class: 'code-cm-leaf', tabindex: 0, role: 'button' });
+      leaf.appendChild(svgEl('rect', {
+        x: leafX, y: ly, width: 330, height: 30, rx: 3,
+        class: `code-cm-leafbox${settled ? ' is-settled' : ''}`
+      }));
+      const stats = diffLineCounts(f.diff);
+      leaf.appendChild(svgEl('text', { x: leafX + 12, y: ly + 20, class: 'code-cm-leaftext' },
+        f.path.length > 34 ? `…${f.path.slice(-33)}` : f.path));
+      leaf.appendChild(svgEl('text', { x: leafX + 268, y: ly + 20, class: 'code-cm-counts' },
+        `+${stats.add}${stats.del ? `/-${stats.del}` : ''}`));
+      leaf.addEventListener('click', () => dockCauseLeaf(f.path, claim.get(f.path)));
+      leaf.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); dockCauseLeaf(f.path, claim.get(f.path)); }
+      });
+      svg.appendChild(leaf);
+    }
+
+    // Orphans — frayed
+    if (orphans.length) {
+      let oy = 52 + leaves.length * leafGap + 40;
+      svg.appendChild(svgEl('path', {
+        d: `M ${leafX} ${oy + 14} C ${leafX - 44} ${oy + 14} ${leafX - 66} ${oy + 26} ${leafX - 82} ${oy + 40}`,
+        class: 'code-cm-thread is-frayed'
+      }));
+      for (const f of orphans) {
+        const leaf = svgEl('g', { class: 'code-cm-leaf', tabindex: 0, role: 'button' });
+        leaf.appendChild(svgEl('rect', { x: leafX, y: oy, width: 330, height: 30, rx: 3, class: 'code-cm-leafbox is-orphan' }));
+        leaf.appendChild(svgEl('text', { x: leafX + 12, y: oy + 20, class: 'code-cm-leaftext is-orphan' },
+          `${f.path.length > 26 ? `…${f.path.slice(-25)}` : f.path} · ORPHAN`));
+        leaf.addEventListener('click', () => dockCauseLeaf(f.path, null));
+        svg.appendChild(leaf);
+        oy += leafGap;
+      }
+      if (guide) {
+        svg.appendChild(svgEl('text', { x: leafX, y: oy + 8, class: 'code-cm-guide' },
+          '↳ nothing on the loom explains these changes.'));
+      }
+    }
+    refs.causemapCanvas.appendChild(svg);
+  } catch (error) {
+    refs.causemapCanvas.replaceChildren(runMessage(`CAUSE MAP: ${error.message}`, true));
+  }
+}
+
+// Bottom dock: the C2 mechanic — a leaf's diff with its cause chain and
+// live verdict buttons, without leaving the map.
+function dockCauseLeaf(path, run) {
+  if (!refs.causemapDock) return;
+  const entry = queueEntry(path);
+  refs.causemapDock.hidden = false;
+  refs.causemapDock.replaceChildren();
+  const head = document.createElement('div');
+  head.className = 'code-cm-dockhead';
+  const title = document.createElement('b');
+  title.textContent = path;
+  const cause = document.createElement('span');
+  cause.className = 'code-cm-meta-inline';
+  const failedGate = run?.meta?.gate && run.meta.gate.ok === false;
+  cause.textContent = run
+    ? ` · because ${runPreview(run.instruction)}${failedGate ? ' · GATE ✕ → REPAIR' : ''}`
+    : ' · ORPHAN — no run explains this change';
+  head.append(title, cause);
+  const actions = document.createElement('span');
+  actions.className = 'code-cm-dockactions';
+  const apply = document.createElement('button');
+  apply.type = 'button';
+  apply.className = 'hud-mini-button';
+  apply.textContent = 'APPLY';
+  apply.addEventListener('click', async () => {
+    await queueApply(path, run?.id);
+    renderCauseMap();
+    refs.causemapDock.hidden = true;
+  });
+  const reject = document.createElement('button');
+  reject.type = 'button';
+  reject.className = 'hud-mini-button is-danger';
+  reject.textContent = 'REJECT';
+  reject.addEventListener('click', async () => {
+    await queueReject(path);
+    renderCauseMap();
+    refs.causemapDock.hidden = true;
+  });
+  const openEditor = document.createElement('button');
+  openEditor.type = 'button';
+  openEditor.className = 'hud-mini-button';
+  openEditor.textContent = 'OPEN IN EDITOR';
+  openEditor.addEventListener('click', () => openQueueReview(path));
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'hud-mini-button';
+  close.textContent = '×';
+  close.setAttribute('aria-label', 'Close dock');
+  close.addEventListener('click', () => { refs.causemapDock.hidden = true; });
+  actions.append(apply, reject, openEditor, close);
+  head.appendChild(actions);
+  refs.causemapDock.appendChild(head);
+  const pre = document.createElement('pre');
+  pre.className = 'code-review-body code-cm-dockdiff';
+  renderDiffInto(pre, entry?.diff || '(no pending diff — file already settled)', path);
+  refs.causemapDock.appendChild(pre);
+  if (guideOn()) {
+    const note = document.createElement('div');
+    note.className = 'code-cm-guide-note';
+    note.textContent = run
+      ? '↳ APPLY commits exactly this file; REJECT restores it. The thread above is why it exists.'
+      : '↳ a hand edit or another session left this. Investigate before applying.';
+    refs.causemapDock.appendChild(note);
   }
 }
 
@@ -2867,6 +3127,61 @@ async function queueNavReject() {
   if (queueEntry(path)?.status === 'rejected') queueNavAdvance();
 }
 
+// ── FUEL: codex/anthropic usage remaining + reset (operator spec) ──
+let fuelCache = { at: 0, payload: null };
+
+async function conductorFuel() {
+  const box = document.createElement('div');
+  box.className = 'code-cd-fuel';
+  try {
+    if (!fuelCache.payload || Date.now() - fuelCache.at > 300000) {
+      fuelCache = { at: Date.now(), payload: await fetchJson('/api/sntnl/fuel') };
+    }
+  } catch (_) {
+    return null;
+  }
+  const fuel = fuelCache.payload;
+  if (!fuel?.codex && !fuel?.anthropic) return null;
+  const title = document.createElement('div');
+  title.className = 'code-cd-fuel-t';
+  title.textContent = 'FUEL — USAGE REMAINING';
+  box.appendChild(title);
+  const addRow = (label, win) => {
+    const row = document.createElement('div');
+    row.className = 'code-cd-fuel-row';
+    const name = document.createElement('span');
+    name.textContent = `${label} · ${win.label}`;
+    const rst = document.createElement('span');
+    rst.className = 'code-cd-fuel-rst';
+    if (win.resets_at) {
+      const mins = Math.max(0, Math.round((win.resets_at * 1000 - Date.now()) / 60000));
+      rst.textContent = mins > 1440 ? `resets ${Math.round(mins / 1440)}d` : mins > 60 ? `resets ${Math.floor(mins / 60)}h${mins % 60}m` : `resets ${mins}m`;
+    }
+    row.append(name, rst);
+    box.appendChild(row);
+    const left = Math.max(0, 100 - (win.used_percent || 0));
+    const bar = document.createElement('div');
+    bar.className = 'code-cd-fuel-bar';
+    const fill = document.createElement('i');
+    fill.style.width = `${left}%`;
+    fill.className = left > 50 ? '' : left > 20 ? 'is-mid' : 'is-low';
+    bar.appendChild(fill);
+    box.appendChild(bar);
+    const pct = document.createElement('div');
+    pct.className = 'code-cd-fuel-pct';
+    pct.textContent = `${Math.round(left)}% left`;
+    box.appendChild(pct);
+  };
+  for (const win of fuel?.codex?.windows || []) addRow('codex', win);
+  if (!fuel?.anthropic) {
+    const na = document.createElement('div');
+    na.className = 'code-cd-fuel-row is-na';
+    na.textContent = 'anthropic — no local telemetry';
+    box.appendChild(na);
+  }
+  return box;
+}
+
 function conductorQueueBar() {
   const bar = document.createElement('div');
   bar.className = 'code-cd-qbar';
@@ -3245,6 +3560,8 @@ async function loadRuns() {
     refs.diffCards.appendChild(conductorHeader(runs, liveTop, Number(payload.total) || null));
     refs.diffCards.appendChild(conductorQueueBar());
     refs.diffCards.appendChild(conductorStats(runs));
+    const fuelBox = await conductorFuel();
+    if (fuelBox && state.runsOpen && state.rootId === rootId) refs.diffCards.appendChild(fuelBox);
     const attn = conductorNeedsYou(runs, Array.isArray(needsPayload?.items) ? needsPayload.items : []);
     if (attn) refs.diffCards.appendChild(attn);
 

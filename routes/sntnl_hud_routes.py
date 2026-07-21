@@ -1717,6 +1717,71 @@ def setup_sntnl_hud_routes(task_scheduler=None) -> APIRouter:
         except WorkspaceError as exc:
             raise HTTPException(400, str(exc))
 
+    _fuel_cache: dict = {"at": 0.0, "payload": None}
+
+    @router.get("/api/sntnl/fuel")
+    async def sntnl_fuel(request: Request):
+        """Usage fuel for the CODE conductor: the codex CLI's own rate-limit
+        telemetry, read from the newest session rollout log (local file,
+        no network). Anthropic has no local seam — reported as absent, the
+        UI renders it honestly rather than inventing numbers."""
+        require_user(request)
+        import glob
+        import time as _time
+
+        now = _time.time()
+        if _fuel_cache["payload"] is not None and now - _fuel_cache["at"] < 60:
+            return _fuel_cache["payload"]
+        windows = []
+        try:
+            pattern = os.path.expanduser("~/.codex/sessions/*/*/*/*.jsonl")
+            files = sorted(glob.glob(pattern), key=os.path.getmtime, reverse=True)[:3]
+            fragment = None
+            for path in files:
+                with open(path, "rb") as f:
+                    f.seek(0, os.SEEK_END)
+                    size = f.tell()
+                    f.seek(max(0, size - 262144))
+                    tail = f.read().decode("utf-8", errors="replace")
+                for line in reversed(tail.splitlines()):
+                    if '"rate_limits"' not in line:
+                        continue
+                    try:
+                        obj = json.loads(line)
+                    except ValueError:
+                        continue
+                    stack = [obj]
+                    while stack:
+                        node = stack.pop()
+                        if isinstance(node, dict):
+                            if "rate_limits" in node and isinstance(node["rate_limits"], dict):
+                                fragment = node["rate_limits"]
+                                break
+                            stack.extend(node.values())
+                        elif isinstance(node, list):
+                            stack.extend(node)
+                    if fragment:
+                        break
+                if fragment:
+                    break
+            for key in ("primary", "secondary"):
+                win = fragment.get(key) if isinstance(fragment, dict) else None
+                if not isinstance(win, dict):
+                    continue
+                minutes = int(win.get("window_minutes") or 0)
+                label = "weekly" if minutes >= 5000 else (f"{max(1, round(minutes / 60))}h" if minutes else "window")
+                windows.append({
+                    "label": label,
+                    "used_percent": float(win.get("used_percent") or 0.0),
+                    "resets_at": int(win.get("resets_at") or 0) or None,
+                })
+        except OSError:
+            windows = []
+        payload = {"codex": {"windows": windows} if windows else None, "anthropic": None}
+        _fuel_cache["at"] = now
+        _fuel_cache["payload"] = payload
+        return payload
+
     @router.get("/api/sntnl/term/targets")
     async def sntnl_term_targets(request: Request):
         _workspace_guards(request)
