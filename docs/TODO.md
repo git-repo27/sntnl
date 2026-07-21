@@ -124,6 +124,15 @@ Last updated: 2026-07-20 — CONDUCTOR P1-P3 COMPLETE + view-iteration round
       · W1b-3 DENSE STRIP (attention block first, zero blank lines) ·
       W1b-4 LOGBOOK (each task's last output line rides beneath it) ·
       W1b-5 FOLD-OPEN (selection unfolds in place, editor-fold style).
+      THE DESK (designer's answer, full freedom) on changes-the-desk.html
+      (+preview): one rail, three attention-weighted bands — NOW (one
+      judgment at a time, inbox mechanics, a/r/s + ⊚ keys, agent story +
+      final output leads, queue auto-advances), MOVING (live agents w/
+      SSE stream tails ticking in place; finished work rises into NOW),
+      LEDGER (W1b mono whisper of everything else; empty queue collapses
+      the tab to one calm sentence). Rationale: prior rounds sorted
+      state; the operator loop is notice→judge→act — the tab needed a
+      focal point, real liveness, and narration.
 - Superseded first-round sheet AWAITING PICK note:
       (`screenshot-refs/changes-tab-iterations.html` + preview):
       1 = QUEUE TREE (pre-approved: folder groups + tallies, queue bar,
