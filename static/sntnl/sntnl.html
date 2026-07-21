@@ -421,9 +421,11 @@
           <div class="code-settings-keys" aria-label="Keyboard shortcuts">
             <span>CTRL+P</span><span>open file</span>
             <span>CTRL+SHIFT+F</span><span>search project</span>
-            <span>CTRL+B · CTRL+ALT+B</span><span>fold sidebars</span>
-            <span>A / R · J / K</span><span>verdicts · walk review</span>
-            <span>ARROWS ON SASHES</span><span>resize panes</span>
+            <span>CTRL+B</span><span>fold explorer</span>
+            <span>CTRL+ALT+B</span><span>fold agent pane</span>
+            <span>A / R</span><span>apply / reject</span>
+            <span>J / K</span><span>walk the review</span>
+            <span>SASH ARROWS</span><span>resize panes</span>
           </div>
         </div>
       </div>
@@ -459,7 +461,7 @@
             <button id="code-ctab-causemap" class="code-side-tab" type="button" role="tab" aria-selected="false"
               title="Why each file changed — instructions woven to their effects">&#8858; CAUSE MAP</button>
           </div>
-          <span id="code-file-label">NO FILE OPEN — pick a file, or RUN AGENT and review the diffs</span>
+          <span id="code-file-label">NO FILE OPEN — pick a file (CTRL+P) or RUN AGENT</span>
           <button id="code-split-v" class="hud-mini-button" type="button" title="Split right">⫽</button>
           <button id="code-split-h" class="hud-mini-button" type="button" title="Split down">⫟</button>
           <button id="code-split-close" class="hud-mini-button" type="button" title="Close split" hidden>✕ SPLIT</button>
@@ -505,7 +507,7 @@
           <select id="code-model" class="code-model-select" aria-label="Agent model">
             <option value="">MODEL: AUTO</option>
           </select>
-          <span>AGENT EDIT</span><span class="section-tag">DIFF.REVIEW</span>
+          <span>AGENT</span><span class="section-tag">RUN · REVIEW</span>
           <button id="code-rail-side" class="hud-mini-button" type="button" title="Move agent pane to the other side">⇄</button>
         </div>
         <div id="code-chat-pill" class="code-chat-pill" hidden></div>

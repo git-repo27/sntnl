@@ -1204,12 +1204,20 @@ function newCodeTerminal() {
   const el = document.createElement('div');
   el.className = 'code-term-instance';
   refs.termMount.appendChild(el);
+  // Terminal colors follow the active HUD theme (amber/cyan) instead of
+  // hardcoding amber — cyan operators were getting amber text and cursor.
+  const rootStyle = getComputedStyle(document.documentElement);
+  const themeColor = (name, fallback) => rootStyle.getPropertyValue(name).trim() || fallback;
   const term = new Terminal({
     fontFamily: '"Fira Code", monospace',
     fontSize: 14,
     cursorBlink: true,
     allowTransparency: true,
-    theme: { background: 'rgba(0,0,0,0)', foreground: '#d9c49e', cursor: '#e8a33d' }
+    theme: {
+      background: 'rgba(0,0,0,0)',
+      foreground: themeColor('--text', '#d9c49e'),
+      cursor: themeColor('--accent', '#e8a33d')
+    }
   });
   const fit = new FitAddon();
   term.loadAddon(fit);
@@ -2473,7 +2481,7 @@ function closeGroupTab(group, path) {
       state.dirty = false;
       refs.save.disabled = true;
       state.editor?.setValue('');
-      refs.fileLabel.textContent = 'NO FILE OPEN — pick a file, or RUN AGENT and review the diffs';
+      refs.fileLabel.textContent = 'NO FILE OPEN — pick a file (CTRL+P) or RUN AGENT';
     } else if (state.split) {
       state.split.path = '';
       state.split.dirty = false;
@@ -3956,8 +3964,11 @@ function runRow(run) {
   if (Array.isArray(meta.skills) && meta.skills.length) metaParts.push(`skills: ${meta.skills.join(', ')}`);
   if (metaParts.length) {
     const metaLine = document.createElement('div');
-    metaLine.className = 'code-run-meta';
+    // One line, ellipsized — a model id broken mid-token reads worse than
+    // a cut with the full text on hover.
+    metaLine.className = 'code-run-meta code-run-metaline';
     metaLine.textContent = metaParts.join(' · ');
+    metaLine.title = metaParts.join(' · ');
     detail.appendChild(metaLine);
   }
 
@@ -3969,21 +3980,28 @@ function runRow(run) {
   }
 
   const statFiles = Array.isArray(stat?.files) ? stat.files : null;
-  if (statFiles) {
+  // Empty sections are noise, not information — a run that changed nothing
+  // and called no tools says it once, in words, not as three (0) headers.
+  if (statFiles && statFiles.length) {
     const total = stat.total ?? statFiles.length;
     const countText = total > statFiles.length
       ? `${total} · showing ${statFiles.length}` : String(statFiles.length);
     detail.appendChild(tlSection('CHANGES', countText, tlFileRows(run, statFiles)));
     const folders = tlFolderRows(statFiles);
-    detail.appendChild(tlSection('FOLDERS', String(folders.count), folders.body));
+    if (folders.count) detail.appendChild(tlSection('FOLDERS', String(folders.count), folders.body));
   } else if (Array.isArray(run.files_touched) && run.files_touched.length) {
     // pre-summary runs: touched paths without per-file counts
     detail.appendChild(tlSection(
       'CHANGES', String(run.files_touched.length),
       tlFileRows(run, run.files_touched.map((p) => ({ path: p })))
     ));
+  } else if (statFiles) {
+    const noChanges = document.createElement('div');
+    noChanges.className = 'code-run-meta';
+    noChanges.textContent = 'no file changes';
+    detail.appendChild(noChanges);
   }
-  if (meta.tools) {
+  if (meta.tools && toolCallTotal(meta.tools) > 0) {
     detail.appendChild(tlSection('TOOLS', String(toolCallTotal(meta.tools)), tlToolsBody(meta.tools)));
   }
 
@@ -4011,7 +4029,11 @@ function runRow(run) {
 
   const actions = document.createElement('div');
   actions.className = 'code-run-actions';
-  if (run.ckpt_before && run.ckpt_after) {
+  // A checkpoint pair with a recorded zero-change diffstat has nothing to
+  // show — offering FULL DIFF there is a dead click. Unknown diffstat
+  // (older runs) keeps the button: there may be a diff to see.
+  const knownEmpty = statFiles && statFiles.length === 0;
+  if (run.ckpt_before && run.ckpt_after && !knownEmpty) {
     const showDiff = document.createElement('button');
     showDiff.type = 'button';
     showDiff.className = 'hud-mini-button';
@@ -4511,7 +4533,7 @@ function conductorHeader(runs, liveTop, totalRuns = null) {
     // Honest window: the view holds the latest N of the root's total runs.
     const runsLabel = totalRuns && totalRuns > runs.length
       ? `${runs.length} of ${totalRuns} runs` : `${runs.length} runs`;
-    info.textContent = `${runsLabel} · ${commits} commits`
+    info.textContent = `${runsLabel} · ${commits} commit${commits === 1 ? '' : 's'}`
       + (qc.total ? ` · ${qc.reviewed}/${qc.total} reviewed` : '');
   };
   updateInfo();
@@ -6511,7 +6533,7 @@ function initCodePanel() {
     setRunsOpen(false);
     renderTouchedFiles();
     updateCheckpointControls();
-    refs.fileLabel.textContent = 'NO FILE OPEN — pick a file, or RUN AGENT and review the diffs';
+    refs.fileLabel.textContent = 'NO FILE OPEN — pick a file (CTRL+P) or RUN AGENT';
     state.editor?.setValue('');
     await renderTree();
     await scanChanges({ quiet: true });
