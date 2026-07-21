@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Campaign-mining mockups — 6 candidate features</title>
+<style>
+  :root {
+    --bg: #041012; --panel: #06181b; --panel-soft: rgba(63,212,230,0.06);
+    --border: rgba(63,212,230,0.25); --hairline: rgba(63,212,230,0.14);
+    --text: #c7eef2; --text-hi: #eafcff; --text-lo: #8fb8bd; --text-dim: #5d8388;
+    --accent: #3fd4e6; --accent-soft: rgba(63,212,230,0.12);
+    --good: #58d68d; --danger: #ff6d57; --warn: #e8b34a;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body {
+    background: var(--bg); color: var(--text);
+    font: 13.5px/1.5 "Fira Code", ui-monospace, monospace;
+    padding: 34px; letter-spacing: 0.02em;
+  }
+  h1 { font-size: 15px; color: var(--text-hi); letter-spacing: 0.18em; margin-bottom: 6px; }
+  .sub { color: var(--text-dim); font-size: 12px; margin-bottom: 28px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(430px, 1fr)); gap: 26px; }
+  .mock {
+    border: 1px solid var(--border); border-radius: 6px;
+    background: var(--panel); padding: 16px;
+  }
+  .mock h2 { font-size: 12px; color: var(--accent); letter-spacing: 0.14em; margin-bottom: 4px; }
+  .mock .why { color: var(--text-dim); font-size: 11.5px; margin-bottom: 13px; }
+  .note { color: var(--text-dim); font-size: 11px; margin-top: 10px; }
+  .btn {
+    display: inline-block; padding: 2px 9px; border: 1px solid var(--border);
+    border-radius: 3px; color: var(--text-lo); font-size: 11.5px; letter-spacing: 0.08em;
+  }
+  .btn.primary { color: #04252b; background: var(--accent); border-color: var(--accent); font-weight: 600; }
+  .btn.danger { color: var(--danger); border-color: rgba(255,109,87,0.4); }
+  .chip { display: inline-block; padding: 1px 7px; border-radius: 3px; font-size: 10.5px; letter-spacing: 0.08em; }
+  .chip.warn { color: var(--warn); border: 1px solid rgba(232,179,74,0.45); }
+  .chip.good { color: var(--good); border: 1px solid rgba(88,214,141,0.4); }
+  .chip.bad { color: var(--danger); border: 1px solid rgba(255,109,87,0.4); }
+  .dim { color: var(--text-dim); }
+  .lo { color: var(--text-lo); }
+  .hi { color: var(--text-hi); }
+  .g { color: var(--good); } .r { color: var(--danger); } .w { color: var(--warn); } .a { color: var(--accent); }
+
+  /* diff mock */
+  .diff { border: 1px solid var(--hairline); border-radius: 4px; background: #071417; padding: 8px 10px; font-size: 12px; }
+  .diff .fn { color: var(--accent); font-size: 11px; letter-spacing: 0.1em; margin: 8px 0 3px; }
+  .diff .fn:first-child { margin-top: 0; }
+  .dl { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+  .dl.add { color: var(--good); background: rgba(88,214,141,0.07); }
+  .dl.del { color: var(--danger); background: rgba(255,109,87,0.07); }
+  .fold {
+    color: var(--text-dim); font-size: 11px; padding: 2px 6px; margin: 6px 0;
+    border: 1px dashed var(--hairline); border-radius: 3px; cursor: pointer;
+  }
+
+  /* lane mock */
+  .lane { border-left: 2px solid var(--accent); padding: 6px 0 6px 10px; margin-bottom: 8px; }
+  .lane .t { color: var(--text-hi); font-weight: 600; }
+  .lane .meta { font-size: 11px; color: var(--text-dim); margin-top: 3px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .drift-detail { margin-top: 6px; border: 1px solid rgba(232,179,74,0.3); border-radius: 3px; padding: 6px 9px; font-size: 11.5px; color: var(--text-lo); }
+  .drift-detail b { color: var(--warn); font-weight: 400; }
+
+  /* meter mock */
+  .meter { height: 14px; border-radius: 3px; overflow: hidden; display: flex; border: 1px solid var(--hairline); margin: 6px 0 4px; }
+  .meter i { display: block; height: 100%; }
+  .legend { display: flex; gap: 12px; font-size: 10.5px; color: var(--text-dim); flex-wrap: wrap; }
+  .legend b { font-weight: 400; }
+  .sw { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
+
+  /* table mock */
+  table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+  th { text-align: left; color: var(--text-dim); font-weight: 400; letter-spacing: 0.1em; font-size: 10px; padding: 2px 8px 4px 0; border-bottom: 1px solid var(--hairline); }
+  td { padding: 3px 8px 3px 0; color: var(--text-lo); border-bottom: 1px solid rgba(63,212,230,0.06); }
+  td.hi { color: var(--text-hi); }
+
+  /* terminal confirm mock */
+  .term { border: 1px solid var(--hairline); border-radius: 4px; background: #020a0c; padding: 10px 12px; font-size: 12px; }
+  .term .ps { color: var(--good); }
+  .riskbox { border: 1px solid rgba(255,109,87,0.5); border-left: 3px solid var(--danger); border-radius: 3px; padding: 8px 10px; margin-top: 8px; font-size: 12px; }
+  .riskbox .head { color: var(--danger); letter-spacing: 0.1em; font-size: 11px; margin-bottom: 4px; }
+  .riskbox input { background: #071417; border: 1px solid var(--hairline); border-radius: 3px; color: var(--text-hi); font: inherit; padding: 2px 8px; width: 130px; }
+
+  /* harvest mock */
+  .hv { border: 1px solid var(--hairline); border-radius: 4px; padding: 7px 10px; margin-bottom: 6px; background: var(--panel-soft); }
+  .hv .row1 { display: flex; gap: 10px; align-items: baseline; }
+  .hv .rank { color: var(--accent); }
+  .hv .branch { color: var(--text-hi); font-weight: 600; }
+  .hv .row2 { display: flex; gap: 10px; font-size: 11px; color: var(--text-dim); margin-top: 3px; flex-wrap: wrap; align-items: center; }
+  .hv .acts { margin-left: auto; display: flex; gap: 6px; }
+</style>
+</head>
+<body>
+  <h1>CAMPAIGN-MINING MOCKUPS — 6 CANDIDATE FEATURES</h1>
+  <div class="sub">from 70-Knowledge/github-campaign-mining-2026-07-21.md · tier-1 picks with visual surfaces · cyan idiom · nothing built</div>
+
+  <div class="grid">
+
+    <div class="mock">
+      <h2>1 · BEHAVIORAL DIFF — cosmetic noise folded away</h2>
+      <div class="why">Review lanes classify every hunk: behavioral changes stay open,
+      cosmetic ones (reflow, import order, renames) collapse to one dashed fold.
+      Each function gets a one-line "what changed".</div>
+      <div class="diff">
+        <div class="fn">login_handler() — <span class="lo">now locks the account after 5 failed tries</span></div>
+        <div class="dl del">-    if attempts &gt; MAX_RETRIES:</div>
+        <div class="dl add">+    if attempts &gt;= MAX_RETRIES:</div>
+        <div class="dl add">+        lock_account(user, reason="retry-limit")</div>
+        <div class="fold">⌁ 3 cosmetic hunks folded — 41 reformatted lines, 2 import reorders · click to open</div>
+        <div class="fn">session_refresh() — <span class="lo">behavior unchanged (rename only)</span></div>
+        <div class="fold">⌁ rename tok → token across 12 lines · no control-flow change</div>
+      </div>
+      <div class="note">source: difftastic/diffsitter pattern · raw report round08-code-review</div>
+    </div>
+
+    <div class="mock">
+      <h2>2 · SCOPE-DRIFT CHIP — did the run do what was asked?</h2>
+      <div class="why">A deterministic pass diffs the result against the instruction's
+      declared surface. Drift shows on the lane as an amber chip; expanding names
+      each excursion. Never blocks — informs the verdict.</div>
+      <div class="lane">
+        <div class="t">Harden the login rate-limiter <span class="dim" style="font-weight:400">qwen2.5:7b…</span> <span class="g">+38</span> / <span class="r">-6</span></div>
+        <div class="meta">
+          <span class="chip good">gate ✓</span>
+          <span class="chip warn">⚠ SCOPE +2</span>
+          <span class="dim">↳ rate limiter hardened with lockout + tests</span>
+        </div>
+        <div class="drift-detail">
+          <b>outside the asked surface:</b><br>
+          · touched <span class="hi">config/defaults.py</span> — instruction named auth/* only<br>
+          · deleted test <span class="hi">test_login_legacy.py</span> instead of fixing it
+        </div>
+      </div>
+      <div class="note">source: shotgun/OpenSpec pattern · raw report round06-spec-plan-driven</div>
+    </div>
+
+    <div class="mock">
+      <h2>3 · LIVE CONTEXT METER — see the window fill mid-run</h2>
+      <div class="why">A stacked bar above the agent log shows what's eating the model's
+      context window while the run streams. At 75% the oldest history is condensed —
+      announced in the log, never silent.</div>
+      <div style="display:flex; justify-content:space-between; font-size:10.5px;" class="dim">
+        <span>CONTEXT — 6.1k / 8k</span><span class="w">76% · condensing oldest…</span>
+      </div>
+      <div class="meter">
+        <i style="width:14%; background:#2a6a75"></i>
+        <i style="width:18%; background:#3fd4e6"></i>
+        <i style="width:26%; background:#58d68d"></i>
+        <i style="width:18%; background:#e8b34a"></i>
+      </div>
+      <div class="legend">
+        <b><span class="sw" style="background:#2a6a75"></span>system 1.1k</b>
+        <b><span class="sw" style="background:#3fd4e6"></span>repo map 1.4k</b>
+        <b><span class="sw" style="background:#58d68d"></span>files 2.1k</b>
+        <b><span class="sw" style="background:#e8b34a"></span>history 1.5k</b>
+      </div>
+      <div class="note">pairs with the budgeted repo-map (C1) — the map segment IS the 1–2k slice · survey C3</div>
+    </div>
+
+    <div class="mock">
+      <h2>4 · GATE LEDGER — the suite's memory</h2>
+      <div class="why">Every gate run stamps into a local ledger. A GATE panel surfaces
+      what a green run hides: tests that flip without code changes, tests silently
+      getting slower, candidates that never fail.</div>
+      <table>
+        <tr><th>SIGNAL</th><th>TEST</th><th>EVIDENCE</th><th></th></tr>
+        <tr><td><span class="chip warn">FLAKY</span></td><td class="hi">test_pty_tail_drain</td><td>3 flips / 40 runs · no code change between</td><td><span class="btn">QUARANTINE</span></td></tr>
+        <tr><td><span class="chip warn">SLOWING</span></td><td class="hi">test_megolm_rotation</td><td>1.2s → 4.8s over 3 weeks</td><td><span class="btn">WHY</span></td></tr>
+        <tr><td><span class="chip good">NEVER FAILS</span></td><td class="hi">test_theme_default</td><td>0 fails / 412 runs · prune candidate</td><td><span class="btn">REVIEW</span></td></tr>
+      </table>
+      <div class="note">5,248 tests × many runs a day = free history · captain/ctrf pattern · round08-test-frameworks</div>
+    </div>
+
+    <div class="mock">
+      <h2>5 · COMMAND RISK GATE — consequences in plain English</h2>
+      <div class="why">Before a risky command runs (yours in the dock, or an agent's),
+      a tree-sitter parse produces a one-line consequence and demands a typed word.
+      One local ruleset, both audiences, fails closed.</div>
+      <div class="term">
+        <div><span class="ps">operator@dock:~/proj$</span> <span class="hi">rm -rf ./build ../shared</span></div>
+        <div class="riskbox">
+          <div class="head">■ HIGH RISK — DELETES OUTSIDE THE PROJECT</div>
+          <div class="lo">removes ~3,400 files · <span class="w">../shared is OUTSIDE ./proj</span> · no trash, not undoable</div>
+          <div style="margin-top:6px">type <span class="hi">DELETE</span> to run · <span class="dim">Esc aborts · agents cannot type for you</span></div>
+          <div style="margin-top:6px"><input value="DEL▌"></div>
+        </div>
+      </div>
+      <div class="note">source: tirith / sh-guard / dual-audience safety-engine pattern · round07-shell-tooling</div>
+    </div>
+
+    <div class="mock">
+      <h2>6 · HARVEST — the merge queue, ranked by evidence</h2>
+      <div class="why">Finished worktree branches queue up, each carrying its gate result,
+      review verdict, scope check and size. Ranked by evidence, walked with the same
+      a/r/j/k keys as the review desk.</div>
+      <div class="hv">
+        <div class="row1"><span class="rank">1</span><span class="branch">wt/rate-limiter</span><span class="dim">+38/-6 · 2 files</span>
+          <span class="acts"><span class="btn primary">TRANSFER</span><span class="btn">REBASE</span><span class="btn danger">DROP</span></span></div>
+        <div class="row2"><span class="chip good">gate ✓ 5248</span><span class="chip good">⊚ clean overall</span><span class="chip good">scope ✓</span></div>
+      </div>
+      <div class="hv">
+        <div class="row1"><span class="rank">2</span><span class="branch">wt/retry-backoff</span><span class="dim">+104/-12 · 6 files</span>
+          <span class="acts"><span class="btn">REVIEW FIRST</span></span></div>
+        <div class="row2"><span class="chip good">gate ✓</span><span class="chip warn">⊚ one nit: f2 changed</span><span class="chip warn">⚠ SCOPE +1</span></div>
+      </div>
+      <div class="hv" style="opacity:.75">
+        <div class="row1"><span class="rank">3</span><span class="branch">wt/login-copy</span><span class="dim">+9/-9 · 1 file</span>
+          <span class="acts"><span class="btn danger">DROP</span></span></div>
+        <div class="row2"><span class="chip bad">gate ✕ 2 failed</span><span class="chip bad">⊚ regresses lockout test</span></div>
+      </div>
+      <div class="note">review breadth is the ceiling on parallel runs — industrialize the harvest · round12-orchestration</div>
+    </div>
+
+  </div>
+</body>
+</html>
