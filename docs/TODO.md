@@ -4,6 +4,24 @@ Last updated: 2026-07-21 (late) — service RESTARTED onto 73014a9 with
 operator go (per-run token deltas LIVE); IDE-LAYOUT ARC STARTED, chunk 1
 SHIPPED @ 5da59f8 (gate 5242/4/0). hud-shell == main.
 
+## QA SWEEP 2026-07-21 (cabc686..a44e250) — CLEAN @ gate 5248/4/0
+
+- Findings: P0 none. P1 (both FIXED in-sweep): latent NameError in the
+  utcnow migration (email_routes pending_30d/stale_30d untested branches
+  — caught by an AST all-scopes import audit, now clean) + new API
+  routes had no contract tests (6 added: auth on files/search/fuel/
+  explain, heavy-dir pruning + truncation flags, search line-match/
+  binary-skip/query bounds, explain 404, require_gate validate+persist+
+  preserve, fuel shape). P2: search total-I/O now bounded at 64MB
+  (fixed); badge poll on an expired session follows the app's standard
+  login redirect (accepted); remaining 54 warnings are test-side
+  (starlette per-request cookies, one monkeypatch coroutine) or
+  third-party — none in production code.
+- Skips (4) reviewed: all legitimate environment guards (ripgrep
+  fast-path, Windows-only Ollama guard, python-docx, libmagic).
+- utcnow deprecation retired: 78 prod sites + 6 test files → 191→54
+  warnings.
+
 ## Post-completion enhancements 2026-07-21 (operator-picked 1-6) — ALL SHIPPED
 
 - [x] Arc A "control & confidence" @ 1411e71: ■ STOP beside RUN AGENT

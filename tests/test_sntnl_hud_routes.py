@@ -1533,3 +1533,102 @@ def test_brain_search_route_requires_auth():
     client = TestClient(app_module.app, follow_redirects=False)
     response = client.get("/api/sntnl/brain/search", params={"q": "amber"})
     assert response.status_code in (307, 401, 403)
+
+
+# ── 2026-07-21 QA sweep: contract tests for the enhancement-pass routes ──
+
+def test_workspace_files_and_search_require_auth(monkeypatch):
+    if not app_module.AUTH_ENABLED:
+        pytest.skip("auth middleware was disabled when app.py was imported")
+    monkeypatch.setattr(
+        app_module.auth_manager,
+        "_config",
+        {"users": {"alice": {"password_hash": "hash", "is_admin": True}}},
+    )
+    monkeypatch.setattr(app_module.auth_manager, "_sessions", {})
+    client = TestClient(app_module.app, follow_redirects=False)
+    assert client.get("/api/sntnl/workspace/r1/files").status_code in (302, 401, 403)
+    assert client.get("/api/sntnl/workspace/r1/search", params={"q": "abc"}).status_code in (302, 401, 403)
+    assert client.get("/api/sntnl/fuel").status_code in (302, 401, 403)
+    assert client.post("/api/sntnl/workspace/runs/x1/explain").status_code in (302, 401, 403)
+
+
+def test_workspace_files_lists_and_prunes_heavy_dirs(monkeypatch, authenticated_client, tmp_path):
+    (tmp_path / "a.txt").write_text("alpha\n")
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "b.py").write_text("beta\n")
+    (tmp_path / "node_modules").mkdir()
+    (tmp_path / "node_modules" / "junk.js").write_text("nope\n")
+    monkeypatch.setattr(
+        hud_routes,
+        "list_roots",
+        lambda: {"r1": {"id": "r1", "label": "R1", "path": str(tmp_path)}},
+    )
+    resp = authenticated_client.get("/api/sntnl/workspace/r1/files")
+    assert resp.status_code == 200
+    payload = resp.json()
+    assert "a.txt" in payload["files"]
+    assert "sub/b.py" in payload["files"]
+    assert all("node_modules" not in f for f in payload["files"])
+    assert payload["truncated"] is False
+
+
+def test_workspace_search_finds_line_and_validates_query(monkeypatch, authenticated_client, tmp_path):
+    (tmp_path / "notes.txt").write_text("first line\nthe amber needle here\nlast\n")
+    (tmp_path / "blob.bin").write_bytes(b"\x00\x01needle")
+    monkeypatch.setattr(
+        hud_routes,
+        "list_roots",
+        lambda: {"r1": {"id": "r1", "label": "R1", "path": str(tmp_path)}},
+    )
+    resp = authenticated_client.get("/api/sntnl/workspace/r1/search", params={"q": "Amber Needle"})
+    assert resp.status_code == 200
+    matches = resp.json()["matches"]
+    assert {"path": "notes.txt", "line": 2, "text": "the amber needle here"} in matches
+    # binary files never match
+    assert all(m["path"] != "blob.bin" for m in matches)
+    # bounds: too-short query rejected
+    assert authenticated_client.get(
+        "/api/sntnl/workspace/r1/search", params={"q": "a"}
+    ).status_code == 400
+
+
+def test_run_explain_guards(monkeypatch, authenticated_client, workspace_run_db):
+    resp = authenticated_client.post("/api/sntnl/workspace/runs/nope404/explain")
+    assert resp.status_code == 404
+
+
+def test_autopilot_require_gate_persists_and_validates(
+    monkeypatch, authenticated_client, workspace_run_db
+):
+    from core.database import WorkspaceChat
+    session = workspace_run_db()
+    try:
+        session.merge(WorkspaceChat(id="qagate1", root_id="r1", kind="chat", title="qa"))
+        session.commit()
+    finally:
+        session.close()
+    bad = authenticated_client.post(
+        "/api/sntnl/workspace/chats/qagate1/autopilot",
+        json={"on": True, "require_gate": "yes"},
+    )
+    assert bad.status_code == 400
+    ok = authenticated_client.post(
+        "/api/sntnl/workspace/chats/qagate1/autopilot",
+        json={"on": True, "require_gate": True},
+    )
+    assert ok.status_code == 200
+    assert ok.json()["meta"]["autopilot"]["require_gate"] is True
+    # omitting require_gate preserves the previous value
+    keep = authenticated_client.post(
+        "/api/sntnl/workspace/chats/qagate1/autopilot", json={"on": False}
+    )
+    assert keep.status_code == 200
+    assert keep.json()["meta"]["autopilot"]["require_gate"] is True
+
+
+def test_fuel_shape(monkeypatch, authenticated_client):
+    resp = authenticated_client.get("/api/sntnl/fuel")
+    assert resp.status_code == 200
+    payload = resp.json()
+    assert "codex" in payload and "anthropic" in payload

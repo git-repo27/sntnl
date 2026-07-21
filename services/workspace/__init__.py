@@ -102,6 +102,7 @@ def list_dir(root_path: str, rel_path: str = "") -> List[Dict[str, Any]]:
 MAX_FLAT_FILES = 8000
 MAX_SEARCH_MATCHES = 200
 MAX_SEARCH_FILE_BYTES = 512 * 1024
+MAX_SEARCH_TOTAL_BYTES = 64 * 1024 * 1024
 
 
 def _walk_files(root_path: str):
@@ -133,13 +134,21 @@ def search_content(root_path: str, query: str) -> Dict[str, Any]:
     needle = query.lower()
     matches: List[Dict[str, Any]] = []
     scanned = 0
+    scanned_bytes = 0
     truncated = False
     for rel in _walk_files(root_path):
         scanned += 1
         full = os.path.join(root_path, rel)
         try:
-            if os.path.getsize(full) > MAX_SEARCH_FILE_BYTES:
+            size = os.path.getsize(full)
+            if size > MAX_SEARCH_FILE_BYTES:
                 continue
+            # Total-I/O bound: a giant root can't turn one request into
+            # gigabytes of reads.
+            if scanned_bytes + size > MAX_SEARCH_TOTAL_BYTES:
+                truncated = True
+                break
+            scanned_bytes += size
             with open(full, "rb") as fh:
                 raw = fh.read()
         except OSError:
