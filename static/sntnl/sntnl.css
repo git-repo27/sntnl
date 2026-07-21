@@ -2620,7 +2620,8 @@ body.is-code-resizing { user-select: none; cursor: col-resize; }
   text-align: center;
 }
 .code-attn-badge.is-live { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
-.code-cd-gatefirst { font-size: 10px; }
+.code-cd-gatefirst { font-size: 10px; white-space: nowrap; }
+.code-cd-pause { white-space: nowrap; margin-left: auto; }
 /* ── command palette ── */
 .code-palette {
   position: absolute;
@@ -2642,7 +2643,9 @@ body.is-code-resizing { user-select: none; cursor: col-resize; }
   color: var(--text-hi);
   font: inherit;
   font-size: 15px;
+  outline: none;
 }
+.code-palette-input:focus-visible { border-color: var(--accent); }
 .code-palette-list {
   width: min(680px, 80vw);
   max-height: 50vh;
@@ -2650,8 +2653,8 @@ body.is-code-resizing { user-select: none; cursor: col-resize; }
   border: 1px solid var(--hairline-strong);
   border-top: 0;
   border-radius: 0 0 4px 4px;
-  background: var(--shade-soft);
-  backdrop-filter: blur(4px);
+  /* Solid ground: the view behind must not bleed through the rows. */
+  background: var(--bg-panel, #100b04);
 }
 .code-palette-row {
   display: flex;
@@ -2826,6 +2829,38 @@ body.is-code-resizing { user-select: none; cursor: col-resize; }
 /* Center tabs hide the editor with [hidden] — it must actually collapse
    (its flex rule would otherwise win over the UA hidden style). */
 .code-editor[hidden], #code-file-label[hidden], #code-save[hidden] { display: none; }
+/* Pane-head polish: the file label reads as a path (never shouted),
+   fills the middle with an ellipsis, and the split/save controls sit as
+   one calm right-aligned group. */
+#code-file-label {
+  text-transform: none;
+  letter-spacing: normal;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+#code-split-v { margin-left: auto; }
+#code-split-v, #code-split-h { padding: 1px 7px; }
+/* Narrow side-pane strip: three tabs + controls must fit 280px. */
+.code-tree-pane .code-side-tab { padding: 2px 5px; letter-spacing: 0.02em; font-size: 11px; }
+.code-tree-pane .code-pane-head { gap: 4px; padding: 0 5px; }
+/* Terminal tabs: the close lives inside the tab's frame, not beside it. */
+.code-term-tabwrap {
+  border: 1px solid var(--hairline);
+  border-radius: 3px;
+  overflow: hidden;
+}
+.code-term-tabwrap.is-active,
+.code-term-tabwrap:has(.code-side-tab.is-active) { border-color: var(--accent-line); }
+.code-term-tabwrap .code-side-tab { border: 0; border-radius: 0; }
+/* Selects focus in theme, not the UA ring. */
+.code-host-select:focus-visible, #code-root:focus-visible, #code-model:focus-visible {
+  outline: 1px solid var(--accent-line);
+  outline-offset: 0;
+}
 .code-editor .CodeMirror {
   height: 100%;
   color: var(--text);
@@ -3252,7 +3287,8 @@ button.code-touched-item:hover { color: var(--accent); background: var(--panel-s
 /* ── CONDUCTOR (design 6): trust header + needs-you + chapters ── */
 .code-cd-mode {
   display: flex;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 4px 8px;
   align-items: center;
   padding: 5px 9px;
   margin-bottom: 6px;
