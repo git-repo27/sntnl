@@ -56,17 +56,27 @@ delayed hover highlight, correct cursors). Reference:
   dblclick restores; Ctrl+B/Ctrl+Alt+B toggle; reload restores all;
   contract pins updated. Gate green.
 
-### Chunk 2: Sidebar placement — either side, both sides
-- Layout model `{left: [paneIds…], right: [paneIds…]}` for the two panes
-  (`explorer`, `agent`); grid columns computed from the model (stacked
-  panes on one side share that side's column, vertically split with their
-  own horizontal sash + collapse per pane).
-- Gesture: a ⇄ button in each pane's header (command, not drag — VS Code
-  does the same) cycling left/right; when both land on one side they stack
-  (order = move-time, newest below); persistence in the same layout JSON.
-- Acceptance: all arrangements render and resize (L/R default, swapped,
-  both-left, both-right); collapse works per pane in stacked mode; reload
-  restores. Gate green.
+### Chunk 2: Tabbed view containers (OPERATOR DIRECTIVE 2026-07-21)
+- Operator: "all windows tabable — multiple layouts like file explorer or
+  sidebar iterations as tabs, tab between them; same with center console,
+  think cursor function." The core primitive becomes the VS Code model:
+  a PANE is a tab CONTAINER; a VIEW is a tab that lives in some container.
+- Views v1: `files`, `projects` (already tabs in the left pane — migrate to
+  the generic system), `agent` (today's right rail), and future views
+  (`cause-map`, `guide`, flow-visibility layouts) register the same way.
+  Center = editor group containers whose tabs are FILES (Cursor-style file
+  tabs, chunk 4 extends to splits); bottom panel container hosts terminals
+  (chunk 3).
+- Moving a view = moving its tab to another container (⇄ header command
+  v1; drag-tab v2) — this SUBSUMES sidebar side-switching: left/right/
+  both-on-one-side are just tab arrangements. Empty container's column
+  collapses to its sash.
+- Persistence: containers + their tab lists + active tab in the layout
+  JSON (chunk 1's keys fold in).
+- Acceptance: explorer+projects+agent movable between left/right
+  containers as tabs (incl. all three in ONE sidebar, tab-switched);
+  center shows per-file tabs with close buttons; reload restores the full
+  arrangement; sashes + collapse from chunk 1 still work. Gate green.
 
 ### Chunk 3: Bottom panel + integrated terminal
 - Center gains a bottom panel (grid row) hosting xterm on `/api/sntnl/term`
