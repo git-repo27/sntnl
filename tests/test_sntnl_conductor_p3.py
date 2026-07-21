@@ -288,7 +288,8 @@ def test_autopilot_capture_and_auto_apply_guards():
     # Captured at launch, sub-chats inherit the parent grant.
     assert "const runAutopilot = chatAutopilotFor(state.activeChat)" in src
     # Auto-apply only for a finished, non-isolated edit run.
-    assert "runAutopilot && runStatus === 'done' && !runIsolated && runMode === 'edit'" in src
+    # 2026-07-21 polish: early-stopped runs (budget/rounds) never auto-commit.
+    assert "runAutopilot && runStatus === 'done' && !runStoppedEarly && !runIsolated && runMode === 'edit'" in src
     # Scoped commit, attributed to the run, never a blanket apply.
     apply_fn = src[src.index("async function autopilotApply(") : src.index("function openQueueReview(")]
     assert "JSON.stringify({ paths, message: `auto: ${runPreview(instruction)}` })" in apply_fn

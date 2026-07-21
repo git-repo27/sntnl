@@ -2807,11 +2807,18 @@ body.is-code-resizing { user-select: none; cursor: col-resize; }
 
 .code-agent-log {
   flex: 0 0 auto;
-  max-height: 180px;
   margin-top: 10px;
   overflow: auto;
   font-size: calc(var(--code-read-px, 17px) - 2px);
   color: var(--text-lo);
+}
+/* With content: same 180px default, but the corner handle lets the
+   operator pull the log taller (or shorter) while a run streams. */
+.code-agent-log:not(:empty) {
+  height: 180px;
+  min-height: 60px;
+  max-height: 65vh;
+  resize: vertical;
 }
 .code-log-line { padding: 1px 0; overflow-wrap: anywhere; }
 .code-log-line.is-instruction { color: var(--text-hi); }

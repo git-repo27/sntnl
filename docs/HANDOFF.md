@@ -17,7 +17,14 @@ agent run in one invocation). Later same session: W1b mono skin SHIPPED
 (lanes = borderless mono ledger + rail, scoped by `code-ln-card`) and
 the model-pick-on-reuse P2 FIXED (explicit pick PATCHes the chat
 session; AUTO leaves it alone) — both harness-verified, gate 5242/4/0.
-The CODE cockpit backlog is EMPTY.
+THEN (operator-directed): RIGHT-SIDEBAR DEEP POLISH — button-by-button
+browser audit of every sidebar control + a READ-ONLY sol-ultra second
+auditor (~40 findings; prompt/log codex/scratch/sidebar-audit-*).
+Fix wave 1 shipped (~14 fixes, worst: SSE error events invisible → failed
+runs persisted done and autopilot could commit them; CHANGES stuck in
+THIS RUN; APPLY-ALL stale-window committing the previous view's paths).
+Full fixed/deferred ledger: docs/TODO.md top. Gate 5242/4/0; static
+JS/CSS — live on reload.
 
 ## CODE cockpit — CONDUCTOR sidebar (CURRENT WORK)
 

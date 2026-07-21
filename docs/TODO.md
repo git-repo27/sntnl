@@ -1,8 +1,66 @@
 # S.N.T.N.L — TODO
 
-Last updated: 2026-07-21 — LIVE SMOKE session (model-plugged, 4070 qwen via
-:17012): ALL 5 smoke items GREEN, 6 real bugs found+fixed, gate 5242/4/0.
-hud-shell == main; fixes are static JS — live on reload, NO restart needed.
+Last updated: 2026-07-21 — SIDEBAR DEEP POLISH (button-by-button audit +
+sol-ultra second auditor) after the LIVE SMOKE session. Gate green.
+hud-shell == main; all fixes static JS/CSS — live on reload, NO restart.
+
+## Right-sidebar deep audit 2026-07-21 — COMPLETE (fix wave 1 shipped)
+
+- Method: hands-on browser pass over EVERY sidebar control (census → toggles
+  → picker/pills → staging → walk/keys → row verdicts → comments strip →
+  conductor → monitor → register → restore) + parallel READ-ONLY sol ultra
+  audit (prompt/log: codex/scratch/sidebar-audit-{prompt.txt,codex-run.log},
+  ~40 findings, git verified clean after).
+- [x] FIXED (wave 1, all browser-verified):
+      · SSE `event: error` lines were invisible to the client — failed runs
+        persisted as done and AUTOPILOT COULD COMMIT THEM; budget_exceeded /
+        rounds_exhausted now log + mark "stopped early" (autopilot withheld);
+        fallback/model_actual logged; workspace_rejected now fails the run.
+      · CHANGES now always exits THIS RUN (the old checkpoint-diff fallback
+        silently kept rendering the last run's diff; vestigial branch gone).
+      · APPLY/REJECT-ALL stale-window guard (click mid-scan used to commit
+        the PREVIOUS view's paths — reproduced live before fixing).
+      · Staged-set hygiene: pruned against the live tree, row verdicts drop
+        their path, selection survives a failed commit, in-flight double-
+        click guard, bulk APPLY/REJECT settle queue entries like row ones.
+      · Sumline says "N files · x/y reviewed" (same denominators as header).
+      · "viewed" resets to pending when a file's diff changes.
+      · Conductor claiming covers ALL runs — a file explained by any run no
+        longer duplicates into "unattributed changes".
+      · REGISTER CODEX RUN now also renders in CONDUCTOR (was unreachable
+        on a fresh page — THIS RUN needs an in-session checkpoint pair).
+      · ⊚ REVIEW inlines the actual diffs (PLAN mode strips bash so the old
+        "run git diff" instruction was impossible), forces non-isolated,
+        preserves the operator's draft + run mode, notes omitted files.
+      · DELETE disabled on running runs; post-run CHANGED FILES rows fall
+        back to the queue walk (old flat-card target was dead); Enter/Space
+        on nested stage/APPLY/REJECT no longer hijacked by the row.
+      · Run summary persisted+awaited BEFORE re-render (runs no longer show
+        as manual until reload); isolated runs finishing under CONDUCTOR
+        get a real worktree diffstat (was zero).
+      · Lane attribution fetches 50 runs (was 10); conductor header says
+        "20 of N runs"; agent log user-resizable; phases detect bash/python
+        writes (all-EXPLORE bug); instruction/comment textareas resizable.
+- [ ] DEFERRED LEDGER (sol audit, unfixed — file:line cites in
+      codex/scratch/sidebar-audit-codex-run.log final report):
+      P1-backend: monitor tokens are cumulative session totals, not per-run
+        (finish route needs a delta; restart). P1-design: browser disconnect
+        treated as completion — server detaches runs; needs /stream_status
+        resume. P2: ask_user event unrendered in CODE; center review
+        survives root/source switch w/ stale a/r actions; scanChanges lacks
+        a root-generation guard; historical FULL DIFF renders live
+        APPLY/REJECT diffCards; autopilot grant captured but chat_id can
+        drift mid-launch; AUTO on reused session records resolved model in
+        meta while the session's old model runs; 100-file diffstat cap /
+        256KB diff truncation / 100-call tool cap silently understate;
+        NEEDS YOU renders 10 of 50; TOUCHED misses edit_file (backend
+        `path` field); projectChats 30s staleness + stale chat-row closures;
+        q.order re-append on failed /diff; detached queue entry after
+        rescan; REJECT ignores route's reverted subset; cascade chat delete
+        leaves the pill; pendingExpandRun 300ms wait. P3: keyboard access
+        for synthetic links; divider pointercancel; manual-lane verdict key
+        collision; queue bar 99.5%→100% rounding; sparkline 8% floor;
+        monitor fetches 6 shows 5.
 
 ## Live smoke 2026-07-21 — COMPLETE (all flows on real qwen runs)
 

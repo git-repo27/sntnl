@@ -1524,6 +1524,7 @@ async function runAgent() {
   }
 
   let runStatus = 'done';
+  let runStoppedEarly = '';
   try {
     // chat_stream rejects unknown session ids, so create a bare session per
     // run (same skip_validation fallback the main chat compose uses); the
@@ -1627,6 +1628,11 @@ async function runAgent() {
     const decoder = new TextDecoder();
     let buffer = '';
     let textTail = '';
+    // SSE event name for the NEXT data line — the server sends terminal
+    // failures as `event: error` + data payload; ignoring event lines used
+    // to persist failed runs as done (and let autopilot commit them).
+    let sseEvent = '';
+    let streamFailed = false;
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
@@ -1634,11 +1640,17 @@ async function runAgent() {
       const lines = buffer.split('\n');
       buffer = lines.pop();
       for (const line of lines) {
-        if (!line.startsWith('data: ')) continue;
+        if (line.startsWith('event: ')) { sseEvent = line.slice(7).trim(); continue; }
+        if (!line.startsWith('data: ')) { if (!line.trim()) sseEvent = ''; continue; }
         let chunk = null;
         try {
           chunk = JSON.parse(line.slice(6));
         } catch (_) {
+          continue;
+        }
+        if (sseEvent === 'error') {
+          streamFailed = true;
+          logLine(`✕ ${chunk.error || chunk.message || 'agent error'}`, 'is-error');
           continue;
         }
         if (chunk.delta) {
@@ -1655,15 +1667,32 @@ async function runAgent() {
         } else if (chunk.type === 'tool_output') {
           settleWorkEntry(chunk, workspacePath);
         } else if (chunk.type === 'workspace_rejected') {
+          streamFailed = true;
           logLine('✕ workspace rejected by server', 'is-error');
+        } else if (chunk.type === 'budget_exceeded' || chunk.type === 'rounds_exhausted') {
+          runStoppedEarly = chunk.type === 'budget_exceeded' ? 'tool budget exhausted' : 'round cap reached';
+          logLine(`◌ stopped early — ${runStoppedEarly}`, 'is-error');
+        } else if (chunk.type === 'fallback' || chunk.type === 'model_actual') {
+          const name = chunk.model || chunk.actual || '';
+          if (name) logLine(`▸ model in effect: ${name}`);
         } else if (chunk.type === 'error') {
+          streamFailed = true;
           logLine(`✕ ${chunk.message || 'agent error'}`, 'is-error');
         }
       }
     }
     if (textTail.trim()) logLine(textTail.trim());
-    logLine('■ run complete', 'is-done');
-    setStatus('RUN COMPLETE');
+    if (streamFailed) {
+      runStatus = 'error';
+      logLine('✕ run failed', 'is-error');
+      setStatus('AGENT FAILED', true);
+    } else if (runStoppedEarly) {
+      logLine(`■ run stopped early (${runStoppedEarly})`, 'is-error');
+      setStatus('RUN STOPPED EARLY', true);
+    } else {
+      logLine('■ run complete', 'is-done');
+      setStatus('RUN COMPLETE');
+    }
   } catch (error) {
     runStatus = 'error';
     logLine(`✕ ${error.message}`, 'is-error');
@@ -1693,7 +1722,7 @@ async function runAgent() {
     refs.isolated.disabled = false;
     updateCheckpointControls();
     let summarized = false;
-    if (runAutopilot && runStatus === 'done' && !runIsolated && runMode === 'edit') {
+    if (runAutopilot && runStatus === 'done' && !runStoppedEarly && !runIsolated && runMode === 'edit') {
       // Autopilot: summarize the run's OWN diff (checkpoint pair) before the
       // commit erases it from the working tree, then auto-apply those paths.
       let runFiles = [];
@@ -1707,6 +1736,24 @@ async function runAgent() {
       summarized = true;
       await autopilotApply(runId, instruction, paths);
     }
+    if (!summarized) {
+      // Summarize the run's OWN diff (checkpoint pair; isolated runs read
+      // their worktree) — persisted and AWAITED before the views re-render,
+      // otherwise the fresh render reads meta without a diffstat and the
+      // run shows as manual/unattributed until the next reload.
+      let sumFiles = [];
+      if (!runIsolated && state.lastRun.beforeRef && afterRef) {
+        const sumQuery = new URLSearchParams({ from_ref: state.lastRun.beforeRef, to_ref: afterRef });
+        const sumPayload = await fetchJson(api(`/checkpoint-diff?${sumQuery}`)).catch(() => null);
+        if (Array.isArray(sumPayload?.files)) sumFiles = sumPayload.files;
+      } else if (runIsolated) {
+        const wtPayload = await fetchJson(
+          api(`/worktree/${encodeURIComponent(runId)}/changes`)
+        ).catch(() => null);
+        if (Array.isArray(wtPayload?.files)) sumFiles = wtPayload.files;
+      }
+      await persistTurnSummary(runId, sumFiles);
+    }
     let finalFiles = [];
     if (state.runsOpen) await loadRuns();
     else if (runIsolated) {
@@ -1715,18 +1762,6 @@ async function runAgent() {
     } else {
       finalFiles = (await scanChanges({ quiet: false })) || [];
       appendChangedFilesEntry(finalFiles);
-    }
-    if (!summarized) {
-      // Summarize the run's OWN diff (checkpoint pair) — the working tree
-      // includes every pre-existing change, which triple-counted ± totals
-      // and painted pending reviews onto every run.
-      let sumFiles = finalFiles;
-      if (!runIsolated && state.lastRun.beforeRef && afterRef) {
-        const sumQuery = new URLSearchParams({ from_ref: state.lastRun.beforeRef, to_ref: afterRef });
-        const sumPayload = await fetchJson(api(`/checkpoint-diff?${sumQuery}`)).catch(() => null);
-        if (Array.isArray(sumPayload?.files)) sumFiles = sumPayload.files;
-      }
-      persistTurnSummary(runId, sumFiles);
     }
     if (state.openPath && !runIsolated) {
       // refresh the open file — the agent may have edited it
@@ -2120,6 +2155,12 @@ function runRow(run) {
   remove.type = 'button';
   remove.className = 'hud-mini-button is-danger';
   remove.textContent = 'DELETE';
+  // A live run must finish or abort first — deleting it strands the agent's
+  // finish persistence (404) and can drop checkpoint refs mid-flight.
+  if (run.status === 'running') {
+    remove.disabled = true;
+    remove.title = 'Run is still in flight';
+  }
   remove.addEventListener('click', async () => {
     if (!window.confirm('Delete this run and its checkpoint refs?')) return;
     try {
@@ -2161,8 +2202,11 @@ function mergeReviewQueue(files) {
   for (const f of files) {
     const counts = diffLineCounts(f.diff);
     const kept = prev[f.path];
+    // "viewed" only survives while the diff is byte-identical — a file
+    // edited again after being looked at goes back to pending.
+    const stillViewed = kept?.status === 'viewed' && kept.diff === f.diff;
     byPath[f.path] = {
-      status: kept?.status === 'viewed' ? 'viewed' : 'pending',
+      status: stillViewed ? 'viewed' : 'pending',
       gitStatus: f.status,
       diff: f.diff,
       add: counts.add,
@@ -2288,6 +2332,7 @@ function queueFileRow(path) {
   const open = () => openQueueReview(path);
   row.addEventListener('click', open);
   row.addEventListener('keydown', (event) => {
+    if (event.target !== row) return; // nested APPLY/REJECT keep native keys
     if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); }
   });
   return row;
@@ -2320,6 +2365,7 @@ async function queueApply(path, runId = null) {
     });
     recordCommitRev(result.rev, runId || state.lastRun?.runId);
     entry.status = 'applied';
+    state.staged.delete(path);
     if (state.changedByPath) { delete state.changedByPath[path]; decorateTreeGitStatus(); }
     refreshQueueUi();
     flashStatus(`APPLIED ${result.rev || ''}`.trim());
@@ -2338,6 +2384,7 @@ async function queueReject(path) {
       body: JSON.stringify({ paths: [path] })
     });
     entry.status = 'rejected';
+    state.staged.delete(path);
     if (state.changedByPath) { delete state.changedByPath[path]; decorateTreeGitStatus(); }
     refreshQueueUi();
     flashStatus('REVERTED');
@@ -2470,7 +2517,7 @@ function conductorQueueBar() {
 
 // ── CONDUCTOR (design 6, plan 2026-07-20-conductor-sidebar.md P1) ──
 
-function conductorHeader(runs, liveTop) {
+function conductorHeader(runs, liveTop, totalRuns = null) {
   const head = document.createElement('div');
   head.className = 'code-cd-mode';
   const autopilotOn = !!liveTop?.meta?.autopilot?.on;
@@ -2484,7 +2531,10 @@ function conductorHeader(runs, liveTop) {
   const commits = runs.filter((r) => r.meta?.commit_rev).length;
   const updateInfo = () => {
     const qc = queueCounts();
-    info.textContent = `${runs.length} runs · ${commits} commits`
+    // Honest window: the view holds the latest N of the root's total runs.
+    const runsLabel = totalRuns && totalRuns > runs.length
+      ? `${runs.length} of ${totalRuns} runs` : `${runs.length} runs`;
+    info.textContent = `${runsLabel} · ${commits} commits`
       + (qc.total ? ` · ${qc.reviewed}/${qc.total} reviewed` : '');
   };
   updateInfo();
@@ -2800,15 +2850,16 @@ async function loadRuns() {
     const unfiledLive = !liveTop && chapters.size === 0;
 
     // Sidebar walking order: live-chapter runs claim their queue-tracked
-    // files first (newest run wins a contested path); everything left is the
-    // live chapter's PENDING REVIEW group.
+    // files first (newest run wins a contested path), then every other
+    // run claims its own — a file explained by ANY run must not fall into
+    // "unattributed changes". Whatever no run explains forms that chapter.
     const q = state.reviewQueue;
     const liveRuns = liveTop
       ? chapters.get(liveTop.id)?.runs || []
       : (unfiledLive ? unfiled : []);
     const claimed = new Set();
     q.runByPath = {};
-    for (const run of liveRuns) {
+    const claimFrom = (run) => {
       for (const f of run.meta?.diffstat?.files || []) {
         if (q.byPath[f.path] && !claimed.has(f.path)) {
           claimed.add(f.path);
@@ -2816,11 +2867,13 @@ async function loadRuns() {
           q.runByPath[f.path] = run.id;
         }
       }
-    }
+    };
+    for (const run of liveRuns) claimFrom(run);
+    for (const run of runs) claimFrom(run);
     const queueExtras = Object.keys(q.byPath).filter((p) => !claimed.has(p));
     q.order.push(...queueExtras);
 
-    refs.diffCards.appendChild(conductorHeader(runs, liveTop));
+    refs.diffCards.appendChild(conductorHeader(runs, liveTop, Number(payload.total) || null));
     refs.diffCards.appendChild(conductorQueueBar());
     refs.diffCards.appendChild(conductorStats(runs));
     const attn = conductorNeedsYou(runs, Array.isArray(needsPayload?.items) ? needsPayload.items : []);
@@ -2848,6 +2901,9 @@ async function loadRuns() {
       );
     }
     if (!runs.length) refs.diffCards.appendChild(runMessage('NO SAVED RUNS'));
+    // Reachable without an in-session run: THIS RUN needs a live checkpoint
+    // pair, so a fresh page could never register a codex run before this.
+    refs.diffCards.appendChild(registerCodexForm());
 
     if (state.pendingExpandRun) {
       const target = state.pendingExpandRun;
@@ -2953,6 +3009,15 @@ async function renderThisRunView() {
 // Template-derived phases (no LLM): reads before any write = EXPLORE, writes
 // = BUILD (REPAIR after a red gate), gate commands = VERIFY, other commands
 // after a red gate = DEBUG. Hover swaps the row's timestamp for its phase.
+// Script calls that plainly mutate files count as writes — local models do
+// most of their writing through bash/python, not write_file. Redirection
+// only counts in bash (python "x > 3" is a comparison, not a redirect).
+const SHELL_WRITE_RE = /(?:^|[^\d>])>{1,2}(?!>)\s*[^\s\d=<>|&]|\bsed\s+(?:-\S+\s+)*-i|\btee\s|\bwrite_file\b|\bedit_file\b/;
+const PY_WRITE_RE = /\bopen\([^)]*["'][wax]b?\+?["']|\.write\(|\bwrite_file\b|\bedit_file\b/;
+const writeIntent = (tool, text) =>
+  (tool === 'bash' && SHELL_WRITE_RE.test(text.replace(/>{1,2}\s*\/dev\/\S+/g, '')))
+  || (tool === 'python' && PY_WRITE_RE.test(text));
+
 function derivePhases(calls) {
   let wrote = false;
   let redGate = false;
@@ -2962,11 +3027,10 @@ function derivePhases(calls) {
       redGate = c.ok === false;
       return 'VERIFY';
     }
-    if (c.t === 'write_file' || c.t === 'edit_file') {
+    if (c.t === 'write_file' || c.t === 'edit_file' || writeIntent(c.t, text)) {
       wrote = true;
       return redGate ? 'REPAIR' : 'BUILD';
     }
-    if (c.t === 'bash' || c.t === 'python') return redGate ? 'DEBUG' : (wrote ? 'BUILD' : 'EXPLORE');
     return redGate ? 'DEBUG' : (wrote ? 'BUILD' : 'EXPLORE');
   });
 }
@@ -3479,6 +3543,12 @@ function expandCardFor(path) {
     card.scrollIntoView({ block: 'nearest' });
     return true;
   }
+  // The lanes view has no flat cards — open the file in the center review
+  // walk instead (post-run CHANGED FILES rows land here).
+  if (queueEntry(path)) {
+    openQueueReview(path);
+    return true;
+  }
   return false;
 }
 
@@ -3759,21 +3829,43 @@ let pendingReviewOf = null;
 
 function dispatchLaneReview(title, paths, laneRunId) {
   if (!refs.instruction || state.running) {
-    if (state.running) flashStatus('AGENT BUSY — review queued behind it', true);
+    if (state.running) flashStatus('AGENT BUSY — finish or stop the run, then dispatch the review', true);
     return;
   }
   pendingReviewOf = laneRunId || 'manual';
-  const list = paths.slice(0, 20).join(', ');
+  // PLAN mode strips bash/python server-side, so the agent cannot run git
+  // itself — inline the actual diffs (capped) instead of instructing it to.
+  const shown = paths.slice(0, 20);
+  const omitted = paths.length - shown.length;
+  let diffBudget = 24000;
+  const sections = [];
+  for (const path of shown) {
+    const entry = queueEntry(path);
+    const diff = (entry?.diff || '').slice(0, Math.max(0, diffBudget));
+    diffBudget -= diff.length;
+    sections.push(`--- ${path} ---\n${diff || '(diff unavailable — read the file)'}`);
+  }
+  // The operator's draft and run mode are restored after launch (runAgent
+  // captures both synchronously at entry).
+  const draft = refs.instruction.value;
+  const mode = state.runMode;
   refs.instruction.value =
-    `Review the current working-tree changes for: ${list}. ` +
-    `Read each diff (git diff HEAD -- <path>; untracked files read whole). ` +
-    `Assess correctness and risk. Report findings as a numbered list with ` +
-    `file:line references and one-line severity words (nit/concern). ` +
-    `If clean, say so plainly. Do not modify anything.`;
+    `Review these working-tree changes for correctness and risk. ` +
+    `Report findings as a numbered list with file:line references and ` +
+    `one-line severity words (nit/concern). If clean, say so plainly. ` +
+    `Do not modify anything.` +
+    (omitted > 0 ? ` NOTE: ${omitted} more changed file${omitted === 1 ? '' : 's'} not shown.` : '') +
+    `\n\n${sections.join('\n\n')}`;
   setRunMode('plan');
+  // Reviews read the real working tree — never a clean isolated worktree.
+  const wasIsolated = state.isolated;
+  setIsolated(false);
   flashStatus(`⊚ REVIEW DISPATCHED — ${title}`);
   runAgent();
   pendingReviewOf = null;
+  refs.instruction.value = draft;
+  setRunMode(mode);
+  setIsolated(wasIsolated);
 }
 
 function laneFileRow(file) {
@@ -3812,6 +3904,7 @@ function laneFileRow(file) {
   const open = () => openQueueReview(file.path);
   row.addEventListener('click', open);
   row.addEventListener('keydown', (event) => {
+    if (event.target !== row) return; // nested stage/APPLY/REJECT keep native keys
     if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); }
   });
   return row;
@@ -3943,6 +4036,11 @@ function renderChangesLanes(files, runs) {
   queueUiUpdaters = [];
   mergeReviewQueue(files);
   const byPath = new Map(files.map((f) => [f.path, f]));
+  // Staged paths that left the working tree (committed elsewhere, reverted,
+  // deleted externally) must not linger in the staged count or APPLY set.
+  for (const path of [...state.staged]) {
+    if (!byPath.has(path)) state.staged.delete(path);
+  }
   const q = state.reviewQueue;
   q.runByPath = {};
   const claimed = new Set();
@@ -4002,7 +4100,9 @@ function renderChangesLanes(files, runs) {
   const info = document.createElement('span');
   const updateSum = () => {
     const qc = queueCounts();
-    info.textContent = `${files.length} files · ${qc.reviewed} reviewed`
+    // Same denominator pair as the conductor header — "N files" is the
+    // current tree, "x/y reviewed" is the session board (incl. settled).
+    info.textContent = `${files.length} files · ${qc.reviewed}/${qc.total} reviewed`
       + (state.staged.size ? ` · ${state.staged.size} staged` : '');
   };
   updateSum();
@@ -4051,17 +4151,18 @@ function renderChangesLanes(files, runs) {
 async function scanChanges({ quiet } = {}) {
   if (!state.rootId) return;
   setRunsOpen(false);
+  // CHANGES is the working tree, full stop — it must exit THIS RUN (the
+  // old checkpoint-diff fallback here silently kept rendering the last
+  // run's diff after clicking CHANGES).
+  state.thisRun = false;
+  updateCheckpointControls();
   setDiffSource('tree');
+  // Stale-window guard: while the fresh diff is in flight, APPLY/REJECT ALL
+  // must have nothing to act on — a click mid-fetch used to commit the
+  // PREVIOUS view's paths (e.g. THIS RUN's file list).
+  state.diffPaths = [];
   try {
-    let path = '/diff';
-    if (state.thisRun && state.lastRun?.beforeRef && state.lastRun?.afterRef) {
-      const query = new URLSearchParams({
-        from_ref: state.lastRun.beforeRef,
-        to_ref: state.lastRun.afterRef
-      });
-      path = `/checkpoint-diff?${query}`;
-    }
-    const payload = await fetchJson(api(path));
+    const payload = await fetchJson(api('/diff'));
     refs.diffCards.replaceChildren();
     state.diffPaths = [];
     if (!payload.git) {
@@ -4071,20 +4172,16 @@ async function scanChanges({ quiet } = {}) {
     }
     const files = payload.files || [];
     state.diffPaths = files.map((f) => f.path);
-    if (path === '/diff') {
-      state.changedByPath = {};
-      for (const file of files) state.changedByPath[file.path] = file.status;
-      decorateTreeGitStatus();
-      // 5b2a4a v1: provenance lane cards + staged zone + freshness.
-      const runsPayload = await fetchJson(
-        `/api/sntnl/workspace/${encodeURIComponent(state.rootId)}/runs?limit=10&offset=0`
-      ).catch(() => null);
-      renderChangesLanes(files, Array.isArray(runsPayload?.runs) ? runsPayload.runs : []);
-    } else {
-      for (const file of files) {
-        refs.diffCards.appendChild(diffCard(file));
-      }
-    }
+    state.changedByPath = {};
+    for (const file of files) state.changedByPath[file.path] = file.status;
+    decorateTreeGitStatus();
+    // 5b2a4a v1: provenance lane cards + staged zone + freshness. limit=50
+    // so lane attribution sees past the newest handful of runs (a file
+    // owned by run 11+ used to fall into the manual lane).
+    const runsPayload = await fetchJson(
+      `/api/sntnl/workspace/${encodeURIComponent(state.rootId)}/runs?limit=50&offset=0`
+    ).catch(() => null);
+    renderChangesLanes(files, Array.isArray(runsPayload?.runs) ? runsPayload.runs : []);
     refs.applyBar.hidden = files.length === 0;
     if (!quiet) {
       const clean = state.thisRun ? 'NO CHANGES THIS RUN' : 'WORKING TREE CLEAN';
@@ -4242,6 +4339,16 @@ function recordCommitRev(rev, runId = state.lastRun?.runId) {
   }).catch(() => { /* attribution is best-effort */ });
 }
 
+// Bulk verdicts settle the board like per-file ones: mark each queue entry
+// and drop it from the staged set, so session tallies/dots stay honest.
+function settleQueuePaths(paths, status) {
+  for (const path of paths) {
+    const entry = queueEntry(path);
+    if (entry) entry.status = status;
+    state.staged.delete(path);
+  }
+}
+
 async function applyPaths(paths) {
   try {
     const result = await fetchJson(api('/apply'), {
@@ -4252,6 +4359,7 @@ async function applyPaths(paths) {
     setStatus(`COMMITTED ${result.rev || ''}`.trim());
     recordCommitRev(result.rev);
     refs.commitMsg.value = '';
+    settleQueuePaths(paths, 'applied');
     await scanChanges({ quiet: true });
   } catch (error) {
     setStatus(`APPLY: ${error.message}`, true);
@@ -4266,6 +4374,7 @@ async function rejectPaths(paths) {
       body: JSON.stringify({ paths })
     });
     setStatus('REVERTED');
+    settleQueuePaths(paths, 'rejected');
     await scanChanges({ quiet: true });
     if (state.openPath && paths.includes(state.openPath)) {
       const active = refs.tree.querySelector('.code-tree-row.is-active');
@@ -4375,14 +4484,18 @@ function initCodePanel() {
     else await scanChanges({ quiet: false });
   });
   refs.restorePreRun?.addEventListener('click', restorePreRun);
-  refs.applyAll?.addEventListener('click', () => {
-    if (!state.diffPaths.length) return;
-    if (state.diffSource === 'worktree') transferWorktreePaths([...state.diffPaths]);
-    else if (state.staged.size) {
-      const staged = [...state.staged];
-      state.staged = new Set();
-      applyPaths(staged);
-    } else applyPaths(state.diffPaths);
+  refs.applyAll?.addEventListener('click', async () => {
+    if (!state.diffPaths.length || refs.applyAll.disabled) return;
+    refs.applyAll.disabled = true;
+    try {
+      if (state.diffSource === 'worktree') await transferWorktreePaths([...state.diffPaths]);
+      // Selection survives a failed commit: settleQueuePaths clears staged
+      // paths only after the request succeeds.
+      else if (state.staged.size) await applyPaths([...state.staged]);
+      else await applyPaths(state.diffPaths);
+    } finally {
+      refs.applyAll.disabled = false;
+    }
   });
   refs.rejectAll?.addEventListener('click', () => {
     if (state.diffSource === 'worktree') discardWorktree();

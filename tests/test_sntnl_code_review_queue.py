@@ -50,7 +50,10 @@ def test_changes_lanes_seams():
     assert "function renderChangesLanes(files, runs)" in src
     assert "laneCard(null, manualRest, runs)" in src
     # Staged set commits before apply-all.
-    assert "state.staged.size" in src and "applyPaths(staged)" in src
+    # 2026-07-21 polish: selection survives a failed commit — staged paths
+    # are cleared by settleQueuePaths only after the apply succeeds.
+    assert "state.staged.size" in src and "applyPaths([...state.staged])" in src
+    assert "function settleQueuePaths" in src
     # One-click review agent = PLAN-mode run, read-only by instruction.
     assert "setRunMode('plan')" in src and "Do not modify anything." in src
     # Freshness rides real mtimes from the server.
