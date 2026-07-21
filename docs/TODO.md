@@ -34,7 +34,21 @@ Last updated: 2026-07-20 — CONDUCTOR P1-P3 COMPLETE + view-iteration round
       dash-ringed inferred moments, REGISTER CODEX RUN form). Plan:
       docs/superpowers/plans/2026-07-20-codex-bridge.md. Needs service
       restart; live local-fill smoke rides the model-plugged smoke.
-- [ ] CHANGES-tab iteration — 3-up candidate sheet AWAITING PICK
+- [ ] CHANGES-tab FINALIST round (operator kept 2 stager / 4 freshness /
+      5 provenance) — 3 variants each, AWAITING PICK:
+      · changes-2-stager-iterations.html — 2a as pitched · 2b MULTI-SLICE
+        (parallel named slices, each w/ own draft + APPLY) · 2c
+        STAGE-BY-LANE (one-click chips stage an agent run's files, draft
+        seeded from its instruction, rev attributed).
+      · changes-4-freshness-iterations.html — 4a lanes · 4b DECAY
+        GRADIENT (freshness bars drain w/ age, dashed DEBT line) · 4c
+        TRIAGE BANDS (ACTIVE hands-off / READY walk / DEBT bulk verbs
+        incl snooze).
+      · changes-5-provenance-iterations.html — 5a flat lanes · 5b LANE
+        CARDS (monitor-language cards w/ gate, APPLY LANE, doc links) ·
+        5c TIMELINE BRAID (chronological segments by producer).
+      All +preview PNGs.
+- Superseded first-round sheet AWAITING PICK note:
       (`screenshot-refs/changes-tab-iterations.html` + preview):
       1 = QUEUE TREE (pre-approved: folder groups + tallies, queue bar,
       dots, ‹ › tree-order walk, commit bar), 2 = COMMIT STAGER (✓ stages
