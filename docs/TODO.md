@@ -4,6 +4,20 @@ Last updated: 2026-07-21 (presentation round @ 3076ad0) — two polish
 batches today (gate 5248/4/0 both); all static JS/CSS/HTML, live on
 reload.
 
+## UX additions 2026-07-21 (@ 7bbead0) — 3 unrequested features
+
+Operator invited 3 features; mockups first
+(screenshot-refs/ux-additions-mockups.html), then built + verified:
+1) QUEUE NEXT — turn-scheduled follow-ups: chips under the launch bar,
+   clean finish launches the next, anything else PAUSES the queue
+   (RESUME/CLEAR); race-guarded (finalize-vs-queue race found live);
+   session-only, local RUN AGENT path only.
+2) ACTIONS PALETTE — '>' in Ctrl+P or F1: fuzzy-run splits, dock, tabs,
+   folds, views, rescan, guide/lens, settings, reset layout.
+3) INSTRUCTION HISTORY — ↑ in an empty box recalls last 50 per root,
+   Esc restores draft, arrows free inside a draft.
+KEYS grid updated; debug seam grew runQueue/renderRunQueue.
+
 ## Worktree round 2026-07-21 (@ 535ff03) — the Termic-worktrees answer
 
 Isolation was already sound at the service layer (12 worktree tests
