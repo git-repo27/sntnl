@@ -34,7 +34,16 @@ Last updated: 2026-07-20 — CONDUCTOR P1-P3 COMPLETE + view-iteration round
       dash-ringed inferred moments, REGISTER CODEX RUN form). Plan:
       docs/superpowers/plans/2026-07-20-codex-bridge.md. Needs service
       restart; live local-fill smoke rides the model-plugged smoke.
-- [ ] CHANGES-tab FINALIST round (operator kept 2 stager / 4 freshness /
+- [x] CHANGES TAB BUILT @ d722a6f (gate 5242/4/0): 5b2a4a v1 —
+      provenance lane cards (conductor aesthetic; engine tag, gate chip,
+      final-output line from log tail, live action while running) +
+      manual lane; shared dots; real mtime ages (stale dims); ✓ staging
+      into a STAGED zone, commit bar = APPLY STAGED (n); ⊚ REVIEW =
+      one-click PLAN-mode review agent per lane; desk keys a/r/j/k in
+      the center walk. Worktree view keeps flat cards. Frontend live on
+      reload; mtime change needs restart. NEXT candidates: verdict chips
+      when review runs land; W1b mono skin; vitals strip.
+- [ ] (superseded) CHANGES-tab FINALIST round (operator kept 2 stager / 4 freshness /
       5 provenance) — 3 variants each, AWAITING PICK:
       · changes-2-stager-iterations.html — 2a as pitched · 2b MULTI-SLICE
         (parallel named slices, each w/ own draft + APPLY) · 2c
