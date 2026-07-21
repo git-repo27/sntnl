@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>S.N.T.N.L — CAUSE MAP IN THE COCKPIT — 3 ITERATIONS</title>
+<style>
+  :root {
+    --bg: #0a0703; --bg-panel: #100b04; --shade: rgba(20,13,4,.72);
+    --accent: #e8a33d; --accent-soft: rgba(232,163,61,.12); --accent-line: rgba(232,163,61,.38);
+    --hairline: rgba(232,163,61,.16); --hair-strong: rgba(232,163,61,.26);
+    --text-hi: #f5e7cf; --text: #d9c49e; --text-lo: #a08a63; --text-dim: #6d5c40;
+    --good: #9be67f; --danger: #ff745f; --warn: #e6cf65; --guide: #8fb8d8;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 26px 22px 80px; background: #050302; color: var(--text);
+    font-family: "Fira Code", Consolas, monospace; font-size: 13px; line-height: 1.5; }
+  h1 { font-size: 17px; letter-spacing: .22em; color: var(--text-hi); margin: 0 0 6px; }
+  .intro { color: var(--text-dim); max-width: 1100px; margin-bottom: 30px; }
+  .intro b { color: var(--accent); }
+  h2 { font-size: 13px; letter-spacing: .18em; color: var(--accent); margin: 44px 0 4px; }
+  .why { color: var(--text-lo); max-width: 1100px; margin: 0 0 14px; }
+  .frame { width: 1880px; background: var(--bg); border: 1px solid var(--hair-strong);
+    border-radius: 4px; overflow: hidden; margin-bottom: 10px; }
+  .topbar { display: flex; align-items: center; gap: 12px; padding: 9px 14px;
+    border-bottom: 1px solid var(--hairline); color: var(--text-hi); }
+  .topbar .logo { letter-spacing: .3em; font-weight: 700; }
+  .chip { border: 1px solid var(--hairline); border-radius: 3px; padding: 1px 9px;
+    color: var(--text-lo); font-size: 11px; white-space: nowrap; }
+  .chip.on { border-color: var(--accent-line); color: var(--accent); background: var(--accent-soft); }
+  .guide-sw { display: inline-flex; border: 1px solid var(--accent-line); border-radius: 3px; overflow: hidden; margin-left: auto; }
+  .guide-sw span { padding: 1px 10px; font-size: 11px; color: var(--text-dim); }
+  .guide-sw span.on { background: var(--accent-soft); color: var(--guide); font-weight: 600; }
+  .cols { display: grid; min-height: 780px; }
+  .pane-h { font-size: 10px; letter-spacing: .2em; color: var(--text-dim); padding: 8px 12px 4px; }
+  .rail { border-right: 1px solid var(--hairline); padding-bottom: 14px; min-width: 0; }
+  .rail-r { border-left: 1px solid var(--hairline); border-right: 0; }
+  .row { display: flex; gap: 7px; align-items: baseline; padding: 2px 12px; font-size: 12px; color: var(--text-lo); }
+  .row b { color: var(--text-hi); font-weight: 600; }
+  .add { color: var(--good); } .del { color: var(--danger); }
+  .dim { color: var(--text-dim); } .wa { color: var(--warn); } .ac { color: var(--accent); }
+  .gd { color: var(--guide); } .gnote { color: var(--guide); font-size: 11px; }
+  .attn { margin: 8px 10px; border: 1px solid rgba(230,207,101,.4); border-left: 2px solid var(--warn);
+    border-radius: 3px; background: rgba(230,207,101,.06); padding: 6px 9px; font-size: 11.5px; }
+  .qbar { height: 3px; background: var(--hairline); margin: 6px 12px; border-radius: 2px; overflow: hidden; }
+  .qbar i { display: block; height: 100%; width: 38%; background: var(--accent); }
+  .tint-m { color: var(--warn); } .tint-u { color: var(--good); }
+  svg text { font-family: "Fira Code", monospace; }
+  .dockdiff { border-top: 1px solid var(--hair-strong); background: var(--bg-panel); padding: 8px 16px; font-size: 12px; }
+  .dockdiff .dl { color: var(--text-dim); white-space: pre; }
+  .dockdiff .dp { color: var(--good); white-space: pre; }
+  .dockdiff .dm { color: var(--danger); white-space: pre; }
+  .tabs { display: inline-flex; gap: 0; border: 1px solid var(--hairline); border-radius: 3px; overflow: hidden; }
+  .tabs span { padding: 1px 10px; font-size: 11px; color: var(--text-dim); border-left: 1px solid var(--hairline); }
+  .tabs span:first-child { border-left: 0; }
+  .tabs span.on { background: var(--accent-soft); color: var(--accent); }
+</style>
+</head>
+<body>
+<h1>CAUSE MAP IN THE COCKPIT — 3 ITERATIONS</h1>
+<div class="intro">Operator pick 2026-07-21: <b>the cause map</b> (loom lineage), now seated in the real
+cockpit — FILE EXPLORER left, <b>CONDUCTOR</b> right, map in the center as a tab (per the new
+tabbable-windows model: CAUSE MAP is a center tab beside EDITOR, and every view here is a movable
+tab). Three treatments of the center differ in what the map IS: a weave to read (C1), a desk that
+opens diffs in place (C2), a live instrument while agents work (C3).</div>
+
+<!-- ══════════ C1 · LOOM CLASSIC ══════════ -->
+<h2>C1 · LOOM CLASSIC — the weave reads, the CONDUCTOR traces</h2>
+<p class="why">The map is a calm reading surface; ALL detail lives in the CONDUCTOR, which gains a
+TRACE section — select any knot or leaf and the right rail tells its story (chain, gate output,
+guide sentence), exactly where run detail already lives today. Explorer rows carry the same review
+dots as the map leaves: one vocabulary, three panes. GUIDE ON here = blue voice under knots only.</p>
+<div class="frame">
+  <div class="topbar"><span class="logo">CODE</span><span class="chip">THINKPAD ▾</span><span class="chip">STRIPE ▾</span>
+    <span class="tabs"><span class="on">◈ CAUSE MAP</span><span>EDITOR</span><span>TERMINAL</span></span>
+    <span class="guide-sw"><span class="on">GUIDE ON</span><span>OFF</span></span><span class="chip">CLOSE</span></div>
+  <div class="cols" style="grid-template-columns: 240px 1fr 360px;">
+    <div class="rail">
+      <div class="pane-h">FILES · <span class="dim">PROJECTS</span></div>
+      <div class="row dim">▸ .git</div>
+      <div class="row dim">▸ deeply</div>
+      <div class="row"><span class="add">●</span><span>code.js</span><span class="tint-m" style="margin-left:auto;">M</span></div>
+      <div class="row"><span class="ac">◌</span><span>test_review_queue.py</span><span class="tint-u" style="margin-left:auto;">U</span></div>
+      <div class="row"><span class="del" style="opacity:.75;">◌</span><span>sntnl.css</span><span class="tint-m" style="margin-left:auto;">M</span></div>
+      <div class="row"><span class="add">●</span><span>hud_routes.py</span><span class="tint-m" style="margin-left:auto;">M</span></div>
+      <div class="row dim">smoke_note.txt</div>
+      <div class="row dim" style="margin-top:8px;">dots = review state, same as the map.</div>
+    </div>
+    <div>
+      <svg width="1270" height="740" viewBox="0 0 1270 740">
+        <defs>
+          <linearGradient id="w1" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0" stop-color="rgba(232,163,61,.55)"/><stop offset="1" stop-color="rgba(232,163,61,.2)"/>
+          </linearGradient>
+          <linearGradient id="w1r" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0" stop-color="rgba(255,116,95,.6)"/><stop offset="1" stop-color="rgba(255,116,95,.25)"/>
+          </linearGradient>
+        </defs>
+        <text x="56" y="46" fill="#6d5c40" font-size="10" letter-spacing="3">INTENT</text>
+        <text x="880" y="46" fill="#6d5c40" font-size="10" letter-spacing="3">EFFECT</text>
+        <path d="M 320 112 C 560 112 620 92 880 92" fill="none" stroke="url(#w1)" stroke-width="3"/>
+        <path d="M 320 112 C 560 122 620 148 880 148" fill="none" stroke="url(#w1)" stroke-width="2"/>
+        <path d="M 320 234 C 560 234 620 204 880 204" fill="none" stroke="url(#w1)" stroke-width="2"/>
+        <path d="M 320 234 C 500 244 540 366 596 378" fill="none" stroke="rgba(232,163,61,.3)" stroke-width="1.5" stroke-dasharray="5 4"/>
+        <path d="M 672 382 C 780 386 800 288 880 282" fill="none" stroke="url(#w1r)" stroke-width="3.5"/>
+        <path d="M 672 382 C 780 392 800 344 880 340" fill="none" stroke="url(#w1r)" stroke-width="4.5"/>
+        <path d="M 880 560 C 840 560 812 572 794 588" fill="none" stroke="rgba(255,116,95,.5)" stroke-width="1.6" stroke-dasharray="3 5"/>
+        <path d="M 790 592 l -8 6 M 794 598 l -10 3 M 788 585 l -9 -2" stroke="rgba(255,116,95,.45)" stroke-width="1.2"/>
+        <g>
+          <rect x="56" y="82" width="264" height="60" rx="3" fill="rgba(20,13,4,.9)" stroke="rgba(232,163,61,.4)"/>
+          <text x="70" y="101" fill="#6d5c40" font-size="10">YOU · 14:02</text>
+          <text x="70" y="118" fill="#f5e7cf" font-size="12">"failed runs must never</text>
+          <text x="70" y="133" fill="#f5e7cf" font-size="12">look done"</text>
+          <text x="70" y="160" fill="#8fb8d8" font-size="11">↳ you asked for honesty when a run breaks.</text>
+        </g>
+        <g>
+          <rect x="56" y="204" width="264" height="60" rx="3" fill="rgba(20,13,4,.9)" stroke="rgba(232,163,61,.3)"/>
+          <text x="70" y="223" fill="#6d5c40" font-size="10">AGENT · DECISION · 14:06</text>
+          <text x="70" y="240" fill="#d9c49e" font-size="12">budget-stops read "stopped</text>
+          <text x="70" y="255" fill="#d9c49e" font-size="12">early", never failure</text>
+          <text x="70" y="282" fill="#8fb8d8" font-size="11">↳ a softer word chosen on purpose.</text>
+        </g>
+        <g>
+          <rect x="536" y="356" width="136" height="50" rx="25" fill="rgba(255,116,95,.08)" stroke="rgba(255,116,95,.6)" stroke-width="1.6"/>
+          <text x="558" y="378" fill="#ff745f" font-size="12" font-weight="bold">GATE ✕ 14:21</text>
+          <text x="558" y="393" fill="#a08a63" font-size="10.5">2 tests failed</text>
+          <text x="536" y="428" fill="#8fb8d8" font-size="11">↳ the net caught it before you did.</text>
+        </g>
+        <g font-size="12">
+          <rect x="880" y="76" width="336" height="32" rx="3" fill="rgba(20,13,4,.9)" stroke="rgba(155,230,127,.35)"/>
+          <circle cx="896" cy="92" r="4" fill="#9be67f"/><text x="910" y="96" fill="#d9c49e">code.js — "stopped early" surface</text><text x="1168" y="96" fill="#9be67f">+38</text>
+          <rect x="880" y="132" width="336" height="32" rx="3" fill="rgba(20,13,4,.9)" stroke="rgba(155,230,127,.35)"/>
+          <circle cx="896" cy="148" r="4" fill="#9be67f"/><text x="910" y="152" fill="#d9c49e">code.js — withhold autopilot</text><text x="1168" y="152" fill="#9be67f">+14</text>
+          <rect x="880" y="188" width="336" height="32" rx="3" fill="rgba(20,13,4,.9)" stroke="rgba(155,230,127,.35)"/>
+          <circle cx="896" cy="204" r="4" fill="#9be67f"/><text x="910" y="208" fill="#d9c49e">hud_routes.py — stream status</text><text x="1168" y="208" fill="#9be67f">+11</text>
+          <rect x="880" y="266" width="336" height="32" rx="3" fill="rgba(20,13,4,.95)" stroke="rgba(232,163,61,.65)" stroke-width="1.5"/>
+          <circle cx="896" cy="282" r="4" fill="none" stroke="#e8a33d"/><text x="910" y="286" fill="#f5e7cf">code.js — freeze view epoch</text><text x="1150" y="286" fill="#e8a33d">review</text>
+          <rect x="880" y="324" width="336" height="32" rx="3" fill="rgba(20,13,4,.95)" stroke="rgba(232,163,61,.65)" stroke-width="1.5"/>
+          <circle cx="896" cy="340" r="4" fill="none" stroke="#e8a33d"/><text x="910" y="344" fill="#f5e7cf">test_review_queue.py — pin guard</text><text x="1150" y="344" fill="#e8a33d">review</text>
+          <rect x="880" y="544" width="336" height="32" rx="3" fill="rgba(20,13,4,.9)" stroke="rgba(255,116,95,.5)" stroke-dasharray="4 3"/>
+          <text x="896" y="565" fill="#ff745f">sntnl.css — 2 hunks · ORPHAN</text>
+          <text x="880" y="598" fill="#8fb8d8" font-size="11">↳ nothing on the loom explains this change.</text>
+        </g>
+      </svg>
+    </div>
+    <div class="rail rail-r">
+      <div class="row" style="padding-top:10px;"><b>IDLE</b><span class="dim">20 of 24 runs · 2 commits · 3/11 reviewed</span><span class="chip" style="margin-left:auto;">▶ AUTOPILOT</span></div>
+      <div class="qbar"><i></i></div>
+      <div class="attn">⚠ NEEDS YOU (3)<br><span class="dim">✕ run failed: create smoke_note…</span><br><span class="dim">◉ 2 repair diffs awaiting verdict</span><br><span class="dim">? keep 48h room history?</span></div>
+      <div class="pane-h">TRACE — SELECTED · gate ✕ 14:21</div>
+      <div class="row"><span class="dim">CHAIN</span><span class="ac">INSTR #1 → BUILD → GATE ✕ → REPAIR</span></div>
+      <div class="row"><span class="dim">FAILED</span><span>test_queue_verdict_advances ·  test_stale_window_guard</span></div>
+      <div class="row gnote" style="display:block; padding-right:14px; margin-top:4px;">The agent's change broke
+        two promises the code had made. It noticed, and repaired itself — the two amber leaves are that
+        repair, waiting on you.</div>
+      <div class="row" style="margin-top:6px;"><span class="chip on">WALK PENDING (2)</span><span class="chip">open diff ›</span></div>
+      <div class="pane-h" style="margin-top:12px;">CHAPTERS</div>
+      <div class="row"><b>▾ sidebar polish</b><span class="ac" style="margin-left:auto;">live</span></div>
+      <div class="row dim" style="padding-left:24px;">14 runs · 7 files · gates 1✓ 1✕</div>
+      <div class="row"><span>▸ unfiled work</span><span class="dim" style="margin-left:auto;">44m</span></div>
+      <div class="row"><span>▸ unattributed changes</span><span class="del" style="margin-left:auto;">+17</span></div>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════ C2 · LOOM DESK ══════════ -->
+<h2>C2 · LOOM DESK — leaves open their diff in place, verdicts on the map</h2>
+<p class="why">The map is also the review desk: selecting an amber leaf docks its diff (with the i4
+plain-words note) at the bottom of the center — APPLY / REJECT without leaving the map; the walked
+thread stays lit above so cause never scrolls away. a/r/j/k desk keys work here. GUIDE shown OFF:
+every guide sentence collapsed to a quiet ⓘ — proof the map stays calm for the senior.</p>
+<div class="frame">
+  <div class="topbar"><span class="logo">CODE</span><span class="chip">THINKPAD ▾</span><span class="chip">STRIPE ▾</span>
+    <span class="tabs"><span class="on">◈ CAUSE MAP</span><span>EDITOR</span><span>TERMINAL</span></span>
+    <span class="guide-sw"><span>GUIDE ON</span><span class="on" style="color:var(--text-dim);">OFF</span></span><span class="chip">CLOSE</span></div>
+  <div class="cols" style="grid-template-columns: 240px 1fr 360px;">
+    <div class="rail">
+      <div class="pane-h">FILES · <span class="dim">PROJECTS</span></div>
+      <div class="row"><span class="add">●</span><span>code.js</span><span class="tint-m" style="margin-left:auto;">M</span></div>
+      <div class="row" style="background:var(--accent-soft); border-left:2px solid var(--accent);"><span class="ac">◌</span><b>test_review_queue.py</b><span class="tint-u" style="margin-left:auto;">U</span></div>
+      <div class="row"><span class="del" style="opacity:.75;">◌</span><span>sntnl.css</span><span class="tint-m" style="margin-left:auto;">M</span></div>
+      <div class="row"><span class="add">●</span><span>hud_routes.py</span><span class="tint-m" style="margin-left:auto;">M</span></div>
+    </div>
+    <div style="display:flex; flex-direction:column;">
+      <svg width="1270" height="430" viewBox="0 0 1270 430" style="flex:0 0 auto;">
+        <path d="M 300 96 C 520 96 580 82 850 82" fill="none" stroke="rgba(232,163,61,.35)" stroke-width="2.5"/>
+        <path d="M 300 96 C 500 104 540 260 592 270" fill="none" stroke="rgba(232,163,61,.28)" stroke-width="1.5" stroke-dasharray="5 4"/>
+        <path d="M 664 274 C 760 278 780 210 850 206" fill="none" stroke="rgba(255,116,95,.45)" stroke-width="3"/>
+        <path d="M 664 274 C 760 282 780 262 850 258" fill="none" stroke="rgba(255,116,95,.7)" stroke-width="5"/>
+        <g>
+          <rect x="52" y="66" width="248" height="58" rx="3" fill="rgba(20,13,4,.9)" stroke="rgba(232,163,61,.4)"/>
+          <text x="66" y="85" fill="#6d5c40" font-size="10">YOU · 14:02 <tspan fill="#8fb8d8">ⓘ</tspan></text>
+          <text x="66" y="102" fill="#f5e7cf" font-size="12">"failed runs must never</text>
+          <text x="66" y="117" fill="#f5e7cf" font-size="12">look done"</text>
+        </g>
+        <g>
+          <rect x="532" y="248" width="132" height="48" rx="24" fill="rgba(255,116,95,.08)" stroke="rgba(255,116,95,.6)" stroke-width="1.6"/>
+          <text x="552" y="269" fill="#ff745f" font-size="12" font-weight="bold">GATE ✕ 14:21</text>
+          <text x="552" y="284" fill="#a08a63" font-size="10.5">2 failed <tspan fill="#8fb8d8">ⓘ</tspan></text>
+        </g>
+        <g font-size="12">
+          <rect x="850" y="66" width="330" height="32" rx="3" fill="rgba(20,13,4,.9)" stroke="rgba(155,230,127,.35)"/>
+          <circle cx="866" cy="82" r="4" fill="#9be67f"/><text x="880" y="86" fill="#d9c49e">code.js — 3 applied effects ✓</text><text x="1128" y="86" fill="#9be67f">+63</text>
+          <rect x="850" y="190" width="330" height="32" rx="3" fill="rgba(20,13,4,.95)" stroke="rgba(232,163,61,.5)"/>
+          <circle cx="866" cy="206" r="4" fill="none" stroke="#e8a33d"/><text x="880" y="210" fill="#d9c49e">code.js — freeze view epoch</text><text x="1112" y="210" fill="#e8a33d">review</text>
+          <rect x="850" y="242" width="330" height="32" rx="3" fill="rgba(232,163,61,.1)" stroke="#e8a33d" stroke-width="2"/>
+          <circle cx="866" cy="258" r="4" fill="none" stroke="#e8a33d"/><text x="880" y="262" fill="#f5e7cf" font-weight="bold">review_queue.py — pin guard</text><text x="1126" y="262" fill="#e8a33d">1 of 2</text>
+        </g>
+        <text x="52" y="34" fill="#6d5c40" font-size="10" letter-spacing="3">THE LOOM — selected leaf docks below · ‹ › walk follows thread order</text>
+      </svg>
+      <div class="dockdiff" style="flex:1;">
+        <div class="row" style="padding:0 0 6px;"><b>test_review_queue.py — pin the stale-window guard</b><span class="dim">· because GATE ✕ 14:21 · REPAIR</span>
+          <span class="chip on" style="margin-left:auto;">APPLY (a)</span><span class="chip" style="color:var(--danger); border-color:rgba(255,116,95,.4);">REJECT (r)</span><span class="chip">next › (j)</span></div>
+        <div class="dl">@@ -0,0 +1,21 @@ def test_stale_window_guard():</div>
+        <div class="dp">+    state = seed_review_state(epoch=3)</div>
+        <div class="dp">+    rescan(state)                      # epoch → 4</div>
+        <div class="dp">+    assert not apply_all(state)        # frozen view must refuse</div>
+        <div class="dl">     …</div>
+        <div class="row" style="padding:6px 0 0;"><span class="dim">ⓘ guide is off — turn it on for the plain-words note.</span></div>
+      </div>
+    </div>
+    <div class="rail rail-r">
+      <div class="row" style="padding-top:10px;"><b>IDLE</b><span class="dim">20 of 24 runs · 2 commits · 3/11 reviewed</span><span class="chip" style="margin-left:auto;">▶ AUTOPILOT</span></div>
+      <div class="qbar"><i style="width:52%;"></i></div>
+      <div class="attn">⚠ NEEDS YOU (2) — you are walking them now</div>
+      <div class="pane-h">WALK — thread order</div>
+      <div class="row"><span class="ac">1 · freeze view epoch</span><span class="dim" style="margin-left:auto;">next</span></div>
+      <div class="row"><b>2 · pin guard test</b><span class="ac" style="margin-left:auto;">● open</span></div>
+      <div class="pane-h" style="margin-top:12px;">CHAPTERS</div>
+      <div class="row"><b>▾ sidebar polish</b><span class="ac" style="margin-left:auto;">live</span></div>
+      <div class="row dim" style="padding-left:24px;">14 runs · 7 files · gates 1✓ 1✕</div>
+      <div class="row"><span>▸ unattributed changes</span><span class="del" style="margin-left:auto;">+17</span></div>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════ C3 · LIVE LOOM ══════════ -->
+<h2>C3 · LIVE LOOM — the map as an instrument while agents work</h2>
+<p class="why">The loom during a run: the working thread is being drawn NOW — a breathing shuttle node
+carries the agent's current action along the thread; finished effects crystallize behind it; the
+explorer row it is touching glows in sympathy. The CONDUCTOR keeps its monitor role (live tail,
+tokens ticking). When the run lands, the shuttle dissolves and the leaf takes its place. One
+animation in the whole system, and it is this.</p>
+<div class="frame">
+  <div class="topbar"><span class="logo">CODE</span><span class="chip">THINKPAD ▾</span><span class="chip">STRIPE ▾</span>
+    <span class="tabs"><span class="on">◈ CAUSE MAP</span><span>EDITOR</span><span>TERMINAL</span></span>
+    <span class="guide-sw"><span class="on">GUIDE ON</span><span>OFF</span></span><span class="chip">CLOSE</span></div>
+  <div class="cols" style="grid-template-columns: 240px 1fr 360px;">
+    <div class="rail">
+      <div class="pane-h">FILES · <span class="dim">PROJECTS</span></div>
+      <div class="row"><span class="add">●</span><span>code.js</span><span class="tint-m" style="margin-left:auto;">M</span></div>
+      <div class="row" style="background:rgba(232,163,61,.08);"><span class="ac">◍</span><b>hud_routes.py</b><span class="ac" style="margin-left:auto;">✎ now</span></div>
+      <div class="row"><span class="dim">◌</span><span>sntnl.css</span><span class="tint-m" style="margin-left:auto;">M</span></div>
+      <div class="row dim" style="margin-top:8px;">the file under the shuttle glows.</div>
+    </div>
+    <div>
+      <svg width="1270" height="740" viewBox="0 0 1270 740">
+        <path d="M 300 110 C 520 110 580 96 860 96" fill="none" stroke="rgba(232,163,61,.5)" stroke-width="2.5"/>
+        <!-- live thread: drawn to the shuttle only -->
+        <path d="M 300 110 C 480 118 540 210 640 224" fill="none" stroke="rgba(232,163,61,.75)" stroke-width="3"/>
+        <path d="M 640 224 C 700 232 730 238 760 242" fill="none" stroke="rgba(232,163,61,.35)" stroke-width="2" stroke-dasharray="2 5"/>
+        <g>
+          <rect x="52" y="80" width="248" height="58" rx="3" fill="rgba(20,13,4,.9)" stroke="rgba(232,163,61,.45)"/>
+          <text x="66" y="99" fill="#6d5c40" font-size="10">YOU · 14:31 · RUN LIVE</text>
+          <text x="66" y="116" fill="#f5e7cf" font-size="12">"surface the fallback model</text>
+          <text x="66" y="131" fill="#f5e7cf" font-size="12">in the run header"</text>
+          <text x="66" y="158" fill="#8fb8d8" font-size="11">↳ this wish is being woven right now.</text>
+        </g>
+        <g font-size="12">
+          <rect x="860" y="80" width="330" height="32" rx="3" fill="rgba(20,13,4,.9)" stroke="rgba(155,230,127,.35)"/>
+          <circle cx="876" cy="96" r="4" fill="#9be67f"/><text x="890" y="100" fill="#d9c49e">code.js — header slot ✓ landed</text><text x="1138" y="100" fill="#9be67f">+9</text>
+        </g>
+        <!-- shuttle -->
+        <g>
+          <circle cx="640" cy="224" r="11" fill="rgba(232,163,61,.16)" stroke="#e8a33d" stroke-width="1.6"/>
+          <circle cx="640" cy="224" r="20" fill="none" stroke="rgba(232,163,61,.25)"/>
+          <text x="662" y="219" fill="#f5e7cf" font-size="12">$ editing hud_routes.py</text>
+          <text x="662" y="236" fill="#6d5c40" font-size="11">model_actual → run header · 41s · 12.4k tokens</text>
+        </g>
+        <text x="662" y="262" fill="#8fb8d8" font-size="11">↳ the shuttle is the agent's current action —</text>
+        <text x="662" y="276" fill="#8fb8d8" font-size="11">  watch the thread arrive where it will land.</text>
+        <!-- ghost landing slot -->
+        <rect x="860" y="226" width="330" height="32" rx="3" fill="none" stroke="rgba(232,163,61,.3)" stroke-dasharray="4 4"/>
+        <text x="876" y="247" fill="#6d5c40" font-size="12">hud_routes.py — landing…</text>
+        <text x="52" y="44" fill="#6d5c40" font-size="10" letter-spacing="3">THE LOOM — LIVE · 1 working · shuttle breathes, nothing else moves</text>
+      </svg>
+    </div>
+    <div class="rail rail-r">
+      <div class="row" style="padding-top:10px;"><b class="ac">RUNNING</b><span class="dim">21 of 25 runs · 2 commits</span><span class="chip" style="margin-left:auto;">⏸ PAUSE</span></div>
+      <div class="qbar"><i style="width:38%;"></i></div>
+      <div class="pane-h">AGENTS — LIVE TAIL</div>
+      <div class="row"><span class="ac">◍</span><b>surface the fallback model…</b><span class="dim" style="margin-left:auto;">qwen2.5:7b</span></div>
+      <div class="row dim" style="padding-left:24px;">⌕ read hud_routes.py</div>
+      <div class="row dim" style="padding-left:24px;">✎ code.js — header slot</div>
+      <div class="row" style="padding-left:24px;"><span class="ac">$ editing hud_routes.py</span></div>
+      <div class="row dim" style="padding-left:24px;">tokens 12.4k in / 810 out · 41s</div>
+      <div class="pane-h" style="margin-top:12px;">CHAPTERS</div>
+      <div class="row"><b>▾ sidebar polish</b><span class="ac" style="margin-left:auto;">live · weaving</span></div>
+      <div class="row dim" style="padding-left:24px;">15 runs · 8 files · gates 1✓ 1✕</div>
+      <div class="row"><span>▸ unattributed changes</span><span class="del" style="margin-left:auto;">+17</span></div>
+      <div class="attn" style="margin-top:10px;">⚠ NEEDS YOU (2) — waiting behind the live run</div>
+    </div>
+  </div>
+</div>
+</body>
+</html>
