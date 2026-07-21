@@ -2512,6 +2512,17 @@ body.is-code-resizing { user-select: none; cursor: col-resize; }
   flex-direction: column;
 }
 .code-terminal-view[hidden], .code-causemap-view[hidden] { display: none; }
+/* Bottom-docked terminal: a fixed-height strip under whatever the center
+   shows, ordered last in the pane. */
+.code-terminal-view.is-docked {
+  flex: 0 0 var(--term-dock-h, 240px);
+  order: 99;
+  border-top: 1px solid var(--hairline-strong);
+  min-height: 120px;
+  max-height: 60vh;
+  resize: vertical;
+  overflow: auto;
+}
 .code-term-bar {
   display: flex;
   gap: 8px;
@@ -2549,6 +2560,13 @@ body.is-code-resizing { user-select: none; cursor: col-resize; }
 .code-cm-thread.is-repair { stroke: rgba(255,116,95,0.55); }
 .code-cm-thread.is-frayed { stroke: rgba(255,116,95,0.5); stroke-width: 1.5; stroke-dasharray: 3 5; }
 .code-cm-knot, .code-cm-leaf { cursor: pointer; outline: none; }
+.code-cm-ring { stroke: var(--hairline-strong); stroke-dasharray: 2 6; }
+.code-cm-star { fill: var(--good); }
+.code-cm-star.is-orphan { fill: none; stroke: var(--danger); stroke-dasharray: 2 2; }
+.code-cm-orbit { fill: var(--shade-soft); stroke: var(--accent-line); stroke-width: 1.5; }
+.code-cm-orbit.is-live { stroke: var(--accent); animation: cm-breathe 2.4s ease-in-out infinite; }
+.code-cm-orbit.is-gate { fill: rgba(255,116,95,0.1); stroke: rgba(255,116,95,0.6); }
+.code-cm-core { fill: var(--accent-soft); stroke: var(--accent-line); stroke-width: 1.5; }
 .code-cm-knot:focus-visible rect, .code-cm-leaf:focus-visible rect {
   stroke: var(--accent);
   stroke-width: 2;
@@ -2674,6 +2692,39 @@ body.is-code-resizing { user-select: none; cursor: col-resize; }
 .code-tree-row.is-open.is-git-dirty-dir { color: var(--accent); }
 
 .code-editor { flex: 1; min-height: 0; }
+/* ── center split: two editor groups sharing the surface ── */
+.code-editor-split { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.code-editor-split[hidden] { display: none; }
+.code-editor-split.is-v,
+.code-editor-split.is-h { display: grid; }
+.code-editor-split.is-v {
+  grid-template-columns: calc(var(--split-ratio, 0.5) * 100%) 4px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.code-editor-split.is-h {
+  grid-template-rows: calc(var(--split-ratio, 0.5) * 100%) 4px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+}
+.code-editor-split.is-v .code-editor, .code-editor-split.is-h .code-editor { min-width: 0; min-height: 0; }
+.code-split-divider { display: none; }
+.code-editor-split.is-v .code-split-divider { display: block; cursor: col-resize; }
+.code-editor-split.is-h .code-split-divider { display: block; cursor: row-resize; }
+.code-editor2 { border-left: 1px solid var(--hairline); }
+.code-editor-split.is-h .code-editor2 { border-left: 0; border-top: 1px solid var(--hairline); }
+/* 5-zone drop overlay: the tinted half IS the affordance (VS Code style). */
+.code-editor-split { position: relative; }
+.code-drop-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  z-index: 5;
+}
+.code-drop-overlay[data-zone="right"] { left: 50%; }
+.code-drop-overlay[data-zone="left"] { right: 50%; }
+.code-drop-overlay[data-zone="bottom"] { top: 50%; }
+.code-drop-overlay[data-zone="top"] { bottom: 50%; }
 /* Center tabs hide the editor with [hidden] — it must actually collapse
    (its flex rule would otherwise win over the UA hidden style). */
 .code-editor[hidden], #code-file-label[hidden], #code-save[hidden] { display: none; }

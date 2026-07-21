@@ -44,9 +44,17 @@ const refs = {
   status: document.getElementById('code-status'),
   tree: document.getElementById('code-tree'),
   treeRefresh: document.getElementById('code-tree-refresh'),
+  treeSide: document.getElementById('code-tree-side'),
+  railSide: document.getElementById('code-rail-side'),
   fileLabel: document.getElementById('code-file-label'),
   save: document.getElementById('code-save'),
   editorMount: document.getElementById('code-editor'),
+  editorSplit: document.getElementById('code-editor-split'),
+  editorMount2: document.getElementById('code-editor2'),
+  splitDivider: document.getElementById('code-split-divider'),
+  splitV: document.getElementById('code-split-v'),
+  splitH: document.getElementById('code-split-h'),
+  splitClose: document.getElementById('code-split-close'),
   instruction: document.getElementById('code-instruction'),
   skillPills: document.getElementById('code-skill-pills'),
   skillPicker: document.getElementById('code-skill-picker'),
@@ -88,6 +96,7 @@ const refs = {
   terminalView: document.getElementById('code-terminal-view'),
   termTabs: document.getElementById('code-term-tabs'),
   termNew: document.getElementById('code-term-new'),
+  termDock: document.getElementById('code-term-dock'),
   termTarget: document.getElementById('code-term-target'),
   termMount: document.getElementById('code-term-mount'),
   causemapView: document.getElementById('code-causemap-view'),
@@ -580,6 +589,73 @@ function autoModel() {
 // the 4px sash stays grabbable at the edge, and dragging back out past the
 // same threshold snaps it open at min, then tracks. No animation anywhere.
 
+// ── sidebar placement: each pane picks a side; both may share one ──
+// The 5 grid tracks stay; `order` decides which element occupies which
+// track, and the template maps widths to the right positions.
+const SIDES_KEY = 'sntnl-code-sides';
+
+function sidebarSides() {
+  try {
+    const saved = JSON.parse(storeGet(SIDES_KEY) || 'null');
+    if (saved && ['left', 'right'].includes(saved.tree) && ['left', 'right'].includes(saved.rail)) {
+      return saved;
+    }
+  } catch (_) { /* default */ }
+  return { tree: 'left', rail: 'right' };
+}
+
+function paneIsLeftOfDivider(which) {
+  const sides = sidebarSides();
+  if (sides.tree === 'left' && sides.rail === 'right') return which === 'tree';
+  if (sides.tree === 'right' && sides.rail === 'left') return which === 'rail' ? true : false;
+  if (sides.tree === 'left' && sides.rail === 'left') return true;
+  return false; // both right: both panes sit right of their dividers
+}
+
+function applySidebarLayout() {
+  const main = document.querySelector('.code-main');
+  if (!main) return;
+  const sides = sidebarSides();
+  const tree = document.querySelector('.code-tree-pane');
+  const rail = document.querySelector('.code-agent-pane');
+  const center = document.querySelector('.code-editor-pane');
+  const divL = refs.dividerLeft;
+  const divR = refs.dividerRight;
+  if (!tree || !rail || !center || !divL || !divR) return;
+  const treeW = 'var(--code-tree-w, 280px)';
+  const railW = 'var(--code-rail-w, 380px)';
+  let cols;
+  let orderMap;
+  if (sides.tree === 'left' && sides.rail === 'right') {
+    cols = `${treeW} 4px minmax(0, 1fr) 4px ${railW}`;
+    orderMap = [[tree, 1], [divL, 2], [center, 3], [divR, 4], [rail, 5]];
+  } else if (sides.tree === 'right' && sides.rail === 'left') {
+    cols = `${railW} 4px minmax(0, 1fr) 4px ${treeW}`;
+    orderMap = [[rail, 1], [divR, 2], [center, 3], [divL, 4], [tree, 5]];
+  } else if (sides.tree === 'left' && sides.rail === 'left') {
+    cols = `${treeW} 4px ${railW} 4px minmax(0, 1fr)`;
+    orderMap = [[tree, 1], [divL, 2], [rail, 3], [divR, 4], [center, 5]];
+  } else {
+    cols = `minmax(0, 1fr) 4px ${treeW} 4px ${railW}`;
+    orderMap = [[center, 1], [divL, 2], [tree, 3], [divR, 4], [rail, 5]];
+  }
+  main.style.gridTemplateColumns = cols;
+  for (const [el, order] of orderMap) el.style.order = String(order);
+  // Border sides follow placement so hairlines sit between panes.
+  tree.style.borderRight = sides.tree === 'left' ? '' : '0';
+  tree.style.borderLeft = sides.tree === 'right' ? '1px solid var(--hairline-strong)' : '';
+  rail.style.borderLeft = sides.rail === 'right' ? '' : '0';
+  rail.style.borderRight = sides.rail === 'left' ? '1px solid var(--hairline-strong)' : '';
+}
+
+function togglePaneSide(which) {
+  const sides = sidebarSides();
+  sides[which] = sides[which] === 'left' ? 'right' : 'left';
+  storeSet(SIDES_KEY, JSON.stringify(sides));
+  applySidebarLayout();
+  flashStatus(`${which === 'tree' ? 'EXPLORER' : 'AGENT PANE'} → ${sides[which].toUpperCase()}`);
+}
+
 function paneCollapseKey(which) { return `${PANE_LIMITS[which].key}-collapsed`; }
 
 function paneCollapsed(which) {
@@ -667,8 +743,9 @@ function initPaneResizer(divider, which) {
     document.body.classList.add('is-code-resizing');
     const startX = event.clientX;
     const startW = paneWidthOf(which);
+    const growsRight = paneIsLeftOfDivider(which);
     const onMove = (move) => {
-      const delta = which === 'tree' ? move.clientX - startX : startX - move.clientX;
+      const delta = growsRight ? move.clientX - startX : startX - move.clientX;
       const raw = startW + delta;
       // Snap zone: below half-min the pane is closed; crossing back out
       // reopens at min and then tracks the pointer. Live during the drag.
@@ -871,10 +948,13 @@ function setCenterTab(tab) {
   // Close the review FIRST — closeDiffReviewView restores the editor's
   // visibility (its in-tab contract), which must not undo the hide below.
   if (!editor) closeDiffReviewView();
+  if (refs.editorSplit) refs.editorSplit.hidden = !editor;
   if (refs.editorMount) refs.editorMount.hidden = !editor;
   if (refs.fileLabel) refs.fileLabel.hidden = !editor;
   if (refs.save) refs.save.hidden = !editor;
-  if (refs.terminalView) refs.terminalView.hidden = name !== 'terminal';
+  for (const btn of [refs.splitV, refs.splitH]) { if (btn) btn.hidden = !editor; }
+  if (refs.splitClose) refs.splitClose.hidden = !editor || !state.split;
+  if (refs.terminalView) refs.terminalView.hidden = termDocked() ? false : name !== 'terminal';
   if (refs.causemapView) refs.causemapView.hidden = name !== 'causemap';
   try { localStorage.setItem(CENTER_TAB_KEY, name); } catch (_) { /* private mode */ }
   if (editor) state.editor?.refresh();
@@ -886,7 +966,35 @@ function setCenterTab(tab) {
 // Same PTY protocol as the HUD dock (term.js): WS /api/sntnl/term?target=,
 // JSON frames {input|output|resize}. Server caps 4 concurrent sessions.
 const CODE_TERM_MAX = 4;
+const TERM_DOCK_KEY = 'sntnl-code-term-dock';
 const codeTerm = { sessions: [], active: -1, targetsLoaded: false };
+
+// Bottom-dock: the terminal rides under the editor (VS Code panel style)
+// instead of owning the whole center as a tab.
+function termDocked() { return storeGet(TERM_DOCK_KEY) === '1'; }
+
+function applyTermDock() {
+  const view = refs.terminalView;
+  if (!view) return;
+  const docked = termDocked();
+  view.classList.toggle('is-docked', docked);
+  if (refs.termDock) refs.termDock.textContent = docked ? '⇱ TAB' : '⇓ DOCK';
+  if (refs.ctabTerminal) refs.ctabTerminal.hidden = docked;
+  if (docked) {
+    view.hidden = false;
+    if (state.centerTab === 'terminal') setCenterTab('editor');
+    openTerminalTab();
+  } else {
+    view.hidden = state.centerTab !== 'terminal';
+  }
+  const session = codeTerm.sessions[codeTerm.active];
+  if (session) requestAnimationFrame(() => { try { session.fit.fit(); } catch (_) { /* hidden */ } });
+}
+
+function toggleTermDock() {
+  storeSet(TERM_DOCK_KEY, termDocked() ? '0' : '1');
+  applyTermDock();
+}
 
 async function loadCodeTermTargets() {
   if (codeTerm.targetsLoaded || !refs.termTarget) return;
@@ -1080,6 +1188,9 @@ async function openTerminalTab() {
 // churn as width and repair as red. Orphans hang frayed at the bottom.
 // GUIDE ON adds one plain-words sentence per node; OFF collapses to ⓘ.
 const GUIDE_KEY = 'sntnl-code-guide';
+const CM_LENS_KEY = 'sntnl-code-cm-lens';
+
+function causeLens() { return storeGet(CM_LENS_KEY) === 'constellation' ? 'constellation' : 'loom'; }
 
 // One attribution truth for every surface: a run's paths come from its
 // persisted diffstat, with the in-session live run falling back to its
@@ -1157,7 +1268,18 @@ async function renderCauseMap() {
     bar.className = 'code-cm-bar';
     const barLabel = document.createElement('span');
     barLabel.className = 'code-cm-label';
-    barLabel.textContent = 'THE LOOM — click a leaf to dock its diff';
+    barLabel.textContent = causeLens() === 'loom'
+      ? 'THE LOOM — click a leaf to dock its diff'
+      : 'THE CONSTELLATION — the session as a radial map';
+    const lensBtn = document.createElement('button');
+    lensBtn.type = 'button';
+    lensBtn.className = 'hud-mini-button';
+    lensBtn.textContent = causeLens() === 'loom' ? '✦ CONSTELLATION' : '☰ LOOM';
+    lensBtn.title = 'Switch cause-map lens';
+    lensBtn.addEventListener('click', () => {
+      storeSet(CM_LENS_KEY, causeLens() === 'loom' ? 'constellation' : 'loom');
+      renderCauseMap();
+    });
     const guideBtn = document.createElement('button');
     guideBtn.type = 'button';
     guideBtn.className = `hud-mini-button${guide ? ' code-cm-guide-on' : ''}`;
@@ -1172,11 +1294,17 @@ async function renderCauseMap() {
     refresh.textContent = '↻';
     refresh.title = 'Re-weave from the current tree';
     refresh.addEventListener('click', () => renderCauseMap());
-    bar.append(barLabel, guideBtn, refresh);
+    bar.append(barLabel, lensBtn, guideBtn, refresh);
     refs.causemapCanvas.appendChild(bar);
 
     if (!files.length && !knotRuns.length) {
       refs.causemapCanvas.appendChild(runMessage('WORKING TREE CLEAN — NO EFFECTS TO WEAVE'));
+      return;
+    }
+    if (causeLens() === 'constellation') {
+      refs.causemapCanvas.appendChild(
+        renderConstellation({ W, knotRuns, claim, leaves, orphans, guide })
+      );
       return;
     }
     const svg = svgEl('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}` });
@@ -1297,6 +1425,108 @@ async function renderCauseMap() {
   } catch (error) {
     refs.causemapCanvas.replaceChildren(runMessage(`CAUSE MAP: ${error.message}`, true));
   }
+}
+
+// M2 lens: the session as a constellation — the chapter is the center
+// star, instructions orbit as gravity, files are outer leaves, a red gate
+// is a pulsar bending its branch, orphans drift outside the boundary ring.
+function renderConstellation({ W, knotRuns, claim, leaves, orphans, guide }) {
+  const H = 640;
+  const cx = W / 2;
+  const cy = H / 2 - 20;
+  const svg = svgEl('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}` });
+  svg.appendChild(svgEl('circle', {
+    cx, cy, r: 265, fill: 'none', class: 'code-cm-ring'
+  }));
+  const spread = Math.PI * 1.5;
+  const start = -Math.PI * 0.75;
+  const angleFor = (i, n) => start + (n <= 1 ? 0 : (i / (n - 1)) * spread);
+  knotRuns.forEach((run, i) => {
+    const angle = angleFor(i, knotRuns.length);
+    const kx = cx + Math.cos(angle) * 130;
+    const ky = cy + Math.sin(angle) * 130;
+    const failedGate = run.meta?.gate && run.meta.gate.ok === false;
+    const running = run.status === 'running';
+    svg.appendChild(svgEl('line', {
+      x1: cx, y1: cy, x2: kx, y2: ky,
+      class: `code-cm-thread${failedGate ? ' is-repair' : ''}`, 'stroke-width': 2
+    }));
+    const mine = pathsForRun(run).filter((path) => claim.get(path) === run);
+    mine.forEach((path, j) => {
+      const leafAngle = angle + (j - (mine.length - 1) / 2) * 0.18;
+      const lx = cx + Math.cos(leafAngle) * 235;
+      const ly = cy + Math.sin(leafAngle) * 235;
+      svg.appendChild(svgEl('line', {
+        x1: kx, y1: ky, x2: lx, y2: ly,
+        class: `code-cm-thread${failedGate ? ' is-repair' : ''}`, 'stroke-width': 1.3
+      }));
+      const leaf = svgEl('g', { class: 'code-cm-leaf', tabindex: 0, role: 'button' });
+      leaf.appendChild(svgEl('circle', { cx: lx, cy: ly, r: 5, class: 'code-cm-star' }));
+      const anchor = Math.cos(leafAngle) < 0 ? 'end' : 'start';
+      const label = path.length > 26 ? `…${path.slice(-25)}` : path;
+      leaf.appendChild(svgEl('text', {
+        x: lx + (anchor === 'end' ? -10 : 10), y: ly + 4,
+        'text-anchor': anchor, class: 'code-cm-leaftext'
+      }, label));
+      const openLeaf = () => dockCauseLeaf(path, run);
+      leaf.addEventListener('click', openLeaf);
+      leaf.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openLeaf(); }
+      });
+      svg.appendChild(leaf);
+    });
+    const knot = svgEl('g', { class: 'code-cm-knot', tabindex: 0, role: 'button' });
+    knot.appendChild(svgEl('circle', {
+      cx: kx, cy: ky, r: 16,
+      class: `code-cm-orbit${running ? ' is-live' : ''}${failedGate ? ' is-gate' : ''}`
+    }));
+    knot.appendChild(svgEl('text', {
+      x: kx, y: ky + 4, 'text-anchor': 'middle', class: 'code-cm-words'
+    }, failedGate ? '✕' : `#${i + 1}`));
+    const anchor = Math.cos(angle) < 0 ? 'end' : 'start';
+    const words = runPreview(run.instruction) || run.id;
+    knot.appendChild(svgEl('text', {
+      x: kx + (anchor === 'end' ? -22 : 22), y: ky - 18,
+      'text-anchor': anchor, class: 'code-cm-leaftext'
+    }, `"${words.slice(0, 30)}${words.length > 30 ? '…' : ''}"`));
+    if (guide) {
+      knot.appendChild(svgEl('text', {
+        x: kx + (anchor === 'end' ? -22 : 22), y: ky + 30,
+        'text-anchor': anchor, class: 'code-cm-guide'
+      }, running ? '↳ weaving now' : failedGate ? '↳ pulsar: gate failed here' : `↳ shaped ${mine.length} file${mine.length === 1 ? '' : 's'}`));
+    }
+    const openKnot = () => {
+      state.pendingExpandRun = run.id;
+      state.thisRun = false;
+      setCenterTab('editor');
+      updateCheckpointControls();
+      setRunsOpen(true);
+      loadRuns();
+    };
+    knot.addEventListener('click', openKnot);
+    knot.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openKnot(); }
+    });
+    svg.appendChild(knot);
+  });
+  // center star
+  svg.appendChild(svgEl('circle', { cx, cy, r: 30, class: 'code-cm-core' }));
+  svg.appendChild(svgEl('text', { x: cx, y: cy + 4, 'text-anchor': 'middle', class: 'code-cm-words' },
+    state.activeChat?.title?.slice(0, 10) || 'session'));
+  // orphans drift outside the ring
+  orphans.forEach((f, i) => {
+    const ox = cx - 320 + i * 24;
+    const oy = H - 46;
+    const leaf = svgEl('g', { class: 'code-cm-leaf', tabindex: 0, role: 'button' });
+    leaf.appendChild(svgEl('circle', { cx: ox, cy: oy, r: 5, class: 'code-cm-star is-orphan' }));
+    if (i === 0) {
+      leaf.appendChild(svgEl('text', { x: ox + 12, y: oy + 4, class: 'code-cm-leaftext is-orphan' },
+        `${orphans.length} orphan${orphans.length === 1 ? '' : 's'} — outside the constellation`));
+    }
+    leaf.addEventListener('click', () => dockCauseLeaf(f.path, null));
+    svg.appendChild(leaf);
+  });
+  return svg;
 }
 
 // Bottom dock: the C2 mechanic — a leaf's diff with its cause chain and
@@ -1821,6 +2051,13 @@ async function expandDir(path, container, depth) {
       });
     } else {
       row.addEventListener('click', () => openFile(entry.path, row));
+      // Drag a file over the editor for the VS Code drop zones: edges
+      // split, center opens in place.
+      row.draggable = true;
+      row.addEventListener('dragstart', (event) => {
+        event.dataTransfer.setData('text/sntnl-path', entry.path);
+        event.dataTransfer.effectAllowed = 'link';
+      });
     }
   }
   if (truncatedNote) {
@@ -1858,10 +2095,216 @@ function ensureEditor() {
   });
 }
 
+// ── center split: two editor groups, vertical or horizontal ──
+// Group 0 is the historical editor (state.editor/openPath aliases stay);
+// group 1 is additive with its own buffer state. The focused group is the
+// target for tree clicks and SAVE.
+const SPLIT_KEY = 'sntnl-code-split';
+
+function ensureEditor2() {
+  if (state.editor2 || !window.CodeMirror) return;
+  state.editor2 = window.CodeMirror(refs.editorMount2, {
+    value: '',
+    lineNumbers: true,
+    matchBrackets: true,
+    styleActiveLine: true,
+    theme: 'default',
+    viewportMargin: 60
+  });
+  document.fonts?.ready?.then(() => state.editor2?.refresh());
+  state.editor2.on('change', () => {
+    if (!state.split?.path) return;
+    state.split.dirty = true;
+    refs.save.disabled = false;
+  });
+  state.editor2.on('focus', () => { state.activeGroup = 1; });
+  state.editor?.on('focus', () => { state.activeGroup = 0; });
+}
+
+function applySplit(dir, ratio = 0.5, persist = true) {
+  if (!refs.editorSplit) return;
+  if (!dir) {
+    state.split = null;
+    state.activeGroup = 0;
+    refs.editorSplit.classList.remove('is-v', 'is-h');
+    refs.editorMount2.hidden = true;
+    refs.splitDivider.hidden = true;
+    refs.splitClose.hidden = true;
+    refs.editorSplit.style.removeProperty('--split-ratio');
+    if (persist) storeRemove(SPLIT_KEY);
+    state.editor?.refresh();
+    return;
+  }
+  ensureEditor();
+  ensureEditor2();
+  state.split = state.split && state.split.dir === dir
+    ? { ...state.split, dir, ratio }
+    : { dir, ratio, path: '', dirty: false, truncated: false };
+  refs.editorSplit.classList.toggle('is-v', dir === 'v');
+  refs.editorSplit.classList.toggle('is-h', dir === 'h');
+  refs.editorSplit.style.setProperty('--split-ratio', String(ratio));
+  refs.editorMount2.hidden = false;
+  refs.splitDivider.hidden = false;
+  refs.splitClose.hidden = false;
+  if (persist) storeSet(SPLIT_KEY, JSON.stringify({ dir, ratio }));
+  state.editor?.refresh();
+  state.editor2?.refresh();
+}
+
+function dropZoneFor(event, rect) {
+  const x = (event.clientX - rect.left) / rect.width;
+  const y = (event.clientY - rect.top) / rect.height;
+  if (x > 0.7) return 'right';
+  if (x < 0.3) return 'left';
+  if (y > 0.7) return 'bottom';
+  if (y < 0.3) return 'top';
+  return 'center';
+}
+
+function initEditorDropZones() {
+  const surface = refs.editorSplit;
+  if (!surface) return;
+  const overlay = document.createElement('div');
+  overlay.className = 'code-drop-overlay';
+  overlay.hidden = true;
+  surface.appendChild(overlay);
+  surface.addEventListener('dragover', (event) => {
+    if (![...event.dataTransfer.types].includes('text/sntnl-path')) return;
+    event.preventDefault();
+    if (state.centerTab && state.centerTab !== 'editor') return;
+    const rect = surface.getBoundingClientRect();
+    const zone = dropZoneFor(event, rect);
+    overlay.hidden = false;
+    overlay.dataset.zone = zone;
+  });
+  surface.addEventListener('dragleave', (event) => {
+    if (event.target === surface || !surface.contains(event.relatedTarget)) overlay.hidden = true;
+  });
+  surface.addEventListener('drop', (event) => {
+    const path = event.dataTransfer.getData('text/sntnl-path');
+    overlay.hidden = true;
+    if (!path) return;
+    event.preventDefault();
+    const zone = dropZoneFor(event, surface.getBoundingClientRect());
+    if (zone === 'right' || zone === 'bottom') {
+      applySplit(zone === 'right' ? 'v' : 'h', state.split?.ratio ?? 0.5);
+      state.activeGroup = 1;
+      openFileInGroup2(path);
+    } else {
+      state.activeGroup = 0;
+      openFile(path, treeRowForPath(path));
+    }
+  });
+}
+
+function initSplitControls() {
+  refs.splitV?.addEventListener('click', () => applySplit('v', state.split?.ratio ?? 0.5));
+  refs.splitH?.addEventListener('click', () => applySplit('h', state.split?.ratio ?? 0.5));
+  refs.splitClose?.addEventListener('click', () => {
+    if (state.split?.dirty
+      && !window.confirm(`Discard unsaved edits to ${state.split.path}?`)) return;
+    applySplit(null);
+  });
+  const divider = refs.splitDivider;
+  if (divider) {
+    divider.addEventListener('pointerdown', (event) => {
+      if (!state.split) return;
+      event.preventDefault();
+      try { divider.setPointerCapture(event.pointerId); } catch (_) { /* stale */ }
+      divider.classList.add('is-dragging');
+      const rect = refs.editorSplit.getBoundingClientRect();
+      const onMove = (move) => {
+        const frac = state.split.dir === 'v'
+          ? (move.clientX - rect.left) / rect.width
+          : (move.clientY - rect.top) / rect.height;
+        const ratio = Math.min(0.85, Math.max(0.15, frac));
+        state.split.ratio = ratio;
+        refs.editorSplit.style.setProperty('--split-ratio', String(ratio));
+      };
+      const onUp = () => {
+        divider.classList.remove('is-dragging');
+        for (const type of ['pointermove', 'pointerup', 'pointercancel', 'lostpointercapture']) {
+          divider.removeEventListener(type, type === 'pointermove' ? onMove : onUp);
+        }
+        storeSet(SPLIT_KEY, JSON.stringify({ dir: state.split.dir, ratio: state.split.ratio }));
+        state.editor?.refresh();
+        state.editor2?.refresh();
+      };
+      divider.addEventListener('pointermove', onMove);
+      divider.addEventListener('pointerup', onUp);
+      divider.addEventListener('pointercancel', onUp);
+      divider.addEventListener('lostpointercapture', onUp);
+    });
+    divider.addEventListener('dblclick', () => {
+      if (!state.split) return;
+      state.split.ratio = 0.5;
+      refs.editorSplit.style.setProperty('--split-ratio', '0.5');
+      storeSet(SPLIT_KEY, JSON.stringify({ dir: state.split.dir, ratio: 0.5 }));
+      state.editor?.refresh();
+      state.editor2?.refresh();
+    });
+  }
+  try {
+    const saved = JSON.parse(storeGet(SPLIT_KEY) || 'null');
+    if (saved?.dir) applySplit(saved.dir, saved.ratio ?? 0.5, false);
+  } catch (_) { /* no saved split */ }
+}
+
+async function openFileInGroup2(path) {
+  ensureEditor2();
+  if (!state.editor2 || !state.split) return;
+  if (state.split.dirty && state.split.path && state.split.path !== path
+    && !window.confirm(`Discard unsaved edits to ${state.split.path}?`)) return;
+  try {
+    const payload = await fetchJson(api(`/file?path=${encodeURIComponent(path)}`));
+    if (payload.binary) { setStatus('BINARY FILE', true); return; }
+    state.split.path = path;
+    state.split.dirty = false;
+    state.split.truncated = !!payload.truncated;
+    state.editor2.setOption('mode', editorMode(path));
+    state.editor2.setOption('readOnly', state.split.truncated);
+    state.editor2.setValue(payload.content);
+    state.editor2.markClean();
+    state.split.dirty = false;
+    setStatus('READY');
+  } catch (error) {
+    setStatus(`OPEN: ${error.message}`, true);
+  }
+}
+
+async function saveGroup2() {
+  if (!state.split?.path || !state.editor2) return;
+  if (state.split.truncated) { setStatus('READ ONLY — file was truncated on open', true); return; }
+  const sentPath = state.split.path;
+  const sentRoot = state.rootId;
+  const sentContent = state.editor2.getValue();
+  try {
+    await fetchJson(rootApi(sentRoot, '/file'), {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: sentPath, content: sentContent })
+    });
+    if (state.rootId === sentRoot && state.split?.path === sentPath
+      && state.editor2.getValue() === sentContent) {
+      state.split.dirty = false;
+      refs.save.disabled = !state.dirty;
+    }
+    setStatus('SAVED');
+    if (state.rootId === sentRoot) await scanChanges({ quiet: true });
+  } catch (error) {
+    setStatus(`SAVE: ${error.message}`, true);
+  }
+}
+
 let openFileSeq = 0;
 
 async function openFile(path, row) {
   if (state.centerTab && state.centerTab !== 'editor') setCenterTab('editor');
+  if (state.split && state.activeGroup === 1) {
+    refs.tree.querySelectorAll('.code-tree-row.is-active').forEach((el) => el.classList.remove('is-active'));
+    row?.classList.add('is-active');
+    return openFileInGroup2(path);
+  }
   // Unsaved edits must not be silently replaced.
   if (state.dirty && state.openPath && state.openPath !== path
     && !window.confirm(`Discard unsaved edits to ${state.openPath}?`)) return;
@@ -1904,6 +2347,7 @@ async function openFile(path, row) {
 }
 
 async function saveFile() {
+  if (state.split && state.activeGroup === 1) return saveGroup2();
   if (!state.openPath || !state.editor) return;
   if (state.openTruncated) {
     setStatus('READ ONLY — file was truncated on open', true);
@@ -2768,10 +3212,14 @@ function flashTreeFolder(folder) {
 function closeDiffReviewView() {
   const view = document.getElementById('code-review-view');
   if (view) view.hidden = true;
-  if (refs.editorMount) refs.editorMount.hidden = false;
+  // Restore the editor surface only while the EDITOR tab owns the center.
+  const editorTab = !state.centerTab || state.centerTab === 'editor';
+  if (refs.editorSplit) refs.editorSplit.hidden = !editorTab;
+  if (refs.editorMount) refs.editorMount.hidden = !editorTab;
   state.reviewNavPath = null;
   queueNavUpdate();
   state.editor?.refresh();
+  state.editor2?.refresh();
 }
 
 function openDiffReviewView(title, diffText, path = '') {
@@ -2784,6 +3232,7 @@ function openDiffReviewView(title, diffText, path = '') {
   // A path makes the diff lines commentable (working-tree queue review);
   // historical checkpoint diffs stay observation-only.
   renderDiffInto(body, diffText || '(no diff)', path);
+  if (refs.editorSplit) refs.editorSplit.hidden = true;
   if (refs.editorMount) refs.editorMount.hidden = true;
   view.hidden = false;
   // Non-queue openers (checkpoint diffs) leave the walk; openQueueReview
@@ -5564,6 +6013,7 @@ function initCodePanel() {
   refs.ctabTerminal?.addEventListener('click', () => setCenterTab('terminal'));
   refs.ctabCausemap?.addEventListener('click', () => setCenterTab('causemap'));
   refs.termNew?.addEventListener('click', newCodeTerminal);
+  refs.termDock?.addEventListener('click', toggleTermDock);
   // Synthetic links/chips (.code-sb-lk, verdict chips, needs-you rows) are
   // spans with role=button — give them all Enter/Space in one place.
   refs.diffCards?.addEventListener('keydown', (event) => {
@@ -5577,6 +6027,12 @@ function initCodePanel() {
   });
   initPaneResizer(refs.dividerLeft, 'tree');
   initPaneResizer(refs.dividerRight, 'rail');
+  initSplitControls();
+  initEditorDropZones();
+  applySidebarLayout();
+  applyTermDock();
+  refs.treeSide?.addEventListener('click', () => togglePaneSide('tree'));
+  refs.railSide?.addEventListener('click', () => togglePaneSide('rail'));
   refs.worktreeDismiss?.addEventListener('click', () => {
     state.worktreeStripDismissed = true;
     refs.worktreeStrip.hidden = true;

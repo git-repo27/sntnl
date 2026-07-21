@@ -45,7 +45,28 @@ completion". Chunks 1-6 SHIPPED (each gate 5242/4/0, harness-verified):
       copy + knot-group text fix; wheel reopens collapsed panes; lane
       review diff-truncation disclosure; blank-saved-tab restore; honest
       ACTIVE heading.
-- [ ] SOL LEDGER — REMAINING (cites in the report): P1: truncated-DIFF
+- [x] SOL LEDGER — FULLY CLOSED 2026-07-21 (all P1/P2/P3 fixed, commit
+      5172404; see that commit message for the complete list). Backend
+      additions: single-run GET sweeps liveness + `active` field, DELETE
+      refuses in-flight runs (409), tree payload carries total/truncated.
+- [x] DEFERRED FEATURES — ALL BUILT (same session, harness-verified):
+      · CENTER SPLITS: ⫽ split right / ⫟ split down — two editor groups,
+        each its own buffer/dirty/truncated state; focused group takes
+        tree clicks + SAVE; draggable sash (dblclick equalizes),
+        persisted direction+ratio; review view coexists.
+      · DRAG-FILE 5-ZONE OVERLAY: drag a tree file over the editor —
+        tinted half previews; right/bottom split-and-open, center/left/
+        top open in place.
+      · SIDEBAR PLACEMENT: ⇄ in each pane header — explorer/agent pane
+        each pick a side, all four arrangements incl. BOTH ON ONE SIDE
+        (grid re-orders, sash grow-direction follows, persisted).
+      · TERMINAL DOCK: ⇓ DOCK pins the terminal as a resizable bottom
+        strip under any center tab (⇱ TAB returns it); center tab hides
+        while docked.
+      · CONSTELLATION LENS: ✦ toggle in CAUSE MAP — the session as a
+        radial map (center star, instruction orbits w/ guide voice, file
+        stars dock their diff, gate pulsars, orphans outside the ring).
+- [ ] (historical) sol ledger detail: P1: truncated-DIFF
       verdict blocking (needs backend flag through queue entries); review
       invalidation when the underlying diff changes mid-view; runAgent
       finalizer lock retention + captured-run finalization; detached-SSE
