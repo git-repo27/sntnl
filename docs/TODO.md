@@ -4,19 +4,66 @@ Last updated: 2026-07-21 (late) — service RESTARTED onto 73014a9 with
 operator go (per-run token deltas LIVE); IDE-LAYOUT ARC STARTED, chunk 1
 SHIPPED @ 5da59f8 (gate 5242/4/0). hud-shell == main.
 
-## IDE-layout arc (CURRENT) — plan: docs/superpowers/plans/2026-07-21-ide-layout-arc.md
+## CAUSE-MAP COMPOSITE arc (CURRENT) — plan: docs/superpowers/plans/2026-07-21-ide-layout-arc.md
 
-- [x] Chunk 1 @ 5da59f8: VS Code-grade sashes — drag past half-min snaps a
-      sidebar closed, sash stays grabbable at the edge, drag-back reveals;
-      Ctrl+B / Ctrl+Alt+B toggles; separate width+collapsed persistence
-      applied before interaction; 300ms-delayed hover highlight, at-limit
-      cursors, zero animation. Harness-verified (synthetic pointer drags +
-      reload restore).
-- [ ] Chunk 2: sidebar placement — either side, both stacked on one side
-      (⇄ header command). Chunk 3: bottom panel + integrated terminal
-      (xterm on /api/sntnl/term, Ctrl+`, maximize, tabs). Chunk 4: center
-      editor splits (command-driven v1, groups grid, per-group CodeMirror).
-      Chunk 5: feel pass vs the research digest MVR lists + QA sweep.
+Operator blessed screenshot-refs/causemap-composite.html → "send it to
+completion". Chunks 1-6 SHIPPED (each gate 5242/4/0, harness-verified):
+- [x] C1 @ 5da59f8: VS Code sashes (snap-collapse/reveal, Ctrl+B/Ctrl+Alt+B,
+      persistence-before-paint, 300ms hover delay, limit cursors).
+- [x] C2-4 @ 8b1d94d: center tabs EDITOR·TERMINAL·⊚CAUSE MAP (persisted;
+      file/review opens auto-switch to EDITOR; hidden editor truly
+      collapses); integrated terminal on the HUD PTY protocol (xterm+fit,
+      4-tab cap, target select, refit observer, tmux-safe Ctrl+B; verified:
+      live bash, echo round-trip, 2 tabs); ACTIVE side tab (session-touched
+      files, shared dots, run attribution, orphans, ✎ now, BY RECENCY,
+      click→queue review).
+- [x] C5-6 @ cabc686: CAUSE MAP loom (intent knots→threads→effect leaves,
+      churn=width, repair=red, breathing live knot = the arc's one
+      animation, frayed orphans, GUIDE toggle w/ template plain-words
+      sentences, leaf→bottom dock w/ real diff + cause chain + live
+      APPLY/REJECT + OPEN IN EDITOR, knot→run in CONDUCTOR); FUEL block
+      (GET /api/sntnl/fuel ← codex CLI's own rate-limit telemetry from its
+      session rollout logs, 60s cache; green→amber→red remaining bars +
+      reset clocks; anthropic honestly 'no local telemetry'). BACKEND —
+      needs production restart to serve /api/sntnl/fuel.
+- [x] C7 DONE: sol ULTRA full-frontend review (378k tokens, ~22 P1/~28 P2;
+      report tail of codex/scratch/code-frontend-review-codex-run.log; git
+      verified clean; NO XSS sinks found — all rendering is textContent).
+      FIX WAVE 1 SHIPPED (~25 findings): stopped-early runs persist as
+      aborted; ask_user reads chunk.data + withholds autopilot;
+      workspace_rejected aborts the stream; model captured at launch;
+      truncated editor buffers are read-only (SAVE refused — was silent
+      data loss); openFile/save request generations + dirty-buffer
+      confirms (file & root switches); root switch resets dock/ACTIVE +
+      re-renders root-scoped tabs; ACTIVE/CAUSE MAP no longer clobber the
+      review-queue walk; loadRuns + scanChanges generation guards; queue
+      verdicts pin their root + busy-guard + finally; terminal LOCAL
+      option + await targets + close-index fix + 1013 tab removal +
+      Enter-to-reconnect + per-session target; FUEL always renders
+      (unavailable ≠ invisible); needs-you dismiss only after persist;
+      cause-map keyboard + focus-visible + empty state + neutral gate
+      copy + knot-group text fix; wheel reopens collapsed panes; lane
+      review diff-truncation disclosure; blank-saved-tab restore; honest
+      ACTIVE heading.
+- [ ] SOL LEDGER — REMAINING (cites in the report): P1: truncated-DIFF
+      verdict blocking (needs backend flag through queue entries); review
+      invalidation when the underlying diff changes mid-view; runAgent
+      finalizer lock retention + captured-run finalization; detached-SSE
+      [DONE] recognition (standing stream-resume item); chat↔root
+      validation at attach; tree render generation; isolated-view
+      diffPaths clear-before-fetch; failed-rescan stale actions. P2:
+      per-surface render sequences (partial), pathsForRun claim helper,
+      diffstat.total in count displays, dir-500 truncation row (backend),
+      queueUiUpdaters pruning, comment-persist serialization, historical
+      openers guard, terminal tablist a11y, overlay dialog focus/inert,
+      sash keyboard resize, guarded-localStorage helper, review-prompt
+      untrusted-data delimiters, commit ownership via runByPath, shared
+      401 handling, panel-close terminal policy. P3: font whitelist
+      validation, run-finalize diff reuse, skills/models fetch caching.
+- DEFERRED (plan): editor group splits + drag-tab overlay; sidebar
+      view-moving ⇄; panel relocation; M2 constellation lens.
+- OPERATOR: FUEL backend needs a production service restart to go live
+      (/api/sntnl/fuel) — everything else is reload-only.
 - [ ] OPERATOR PICK AWAITED: flow-visibility design iterations (Fable
       design agent, 2026-07-21) — 5 full-page redesign mockups in
       screenshot-refs/flow-visibility-i{1..5}.html (+previews): i1 FLIGHT

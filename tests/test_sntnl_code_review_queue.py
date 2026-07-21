@@ -91,7 +91,9 @@ def test_queue_apply_is_single_path_and_attributes_the_run():
 def test_queue_reject_is_single_path_revert():
     src = _src()
     reject = src[src.index("async function queueReject(") : src.index("function openQueueReview(")]
-    assert "api('/revert')" in reject
+    # 2026-07-21 sol-review fix: the verdict pins its root at click time so
+    # a mid-flight root switch can't revert the wrong tree.
+    assert "rootApi(verdictRoot, '/revert')" in reject
     assert "JSON.stringify({ paths: [path] })" in reject
 
 

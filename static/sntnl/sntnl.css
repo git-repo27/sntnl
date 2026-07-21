@@ -2537,7 +2537,11 @@ body.is-code-resizing { user-select: none; cursor: col-resize; }
 .code-cm-thread { fill: none; stroke: var(--accent-line); }
 .code-cm-thread.is-repair { stroke: rgba(255,116,95,0.55); }
 .code-cm-thread.is-frayed { stroke: rgba(255,116,95,0.5); stroke-width: 1.5; stroke-dasharray: 3 5; }
-.code-cm-knot, .code-cm-leaf { cursor: pointer; }
+.code-cm-knot, .code-cm-leaf { cursor: pointer; outline: none; }
+.code-cm-knot:focus-visible rect, .code-cm-leaf:focus-visible rect {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
 .code-cm-knotbox { fill: var(--shade-soft); stroke: var(--accent-line); }
 .code-cm-knotbox.is-live { stroke: var(--accent); animation: cm-breathe 2.4s ease-in-out infinite; }
 .code-cm-knotbox.is-gate { stroke: rgba(255,116,95,0.6); }

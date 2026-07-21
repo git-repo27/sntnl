@@ -629,8 +629,12 @@ function initPaneResizer(divider, which) {
   // Scroll on a divider resizes its pane — no drag precision needed.
   divider.addEventListener('wheel', (event) => {
     event.preventDefault();
-    const current = paneCollapsed(which) ? 0 : paneWidthOf(which);
+    const collapsed = paneCollapsed(which);
     const step = event.deltaY > 0 ? -32 : 32;
+    // From collapsed, an expanding wheel step jumps straight to min —
+    // otherwise every step starts at 0 and instantly re-collapses.
+    if (collapsed && step > 0) { applyPaneWidth(which, cfg.min); localStorage.setItem(cfg.key, String(cfg.min)); return; }
+    const current = collapsed ? 0 : paneWidthOf(which);
     const raw = current + step;
     if (raw < cfg.min / 2) { collapsePane(which); return; }
     const applied = applyPaneWidth(which, raw);
@@ -680,7 +684,9 @@ async function renderActiveFiles() {
     ]);
     if (state.sideTab !== 'active') return;
     const files = diffPayload.git ? diffPayload.files || [] : [];
-    mergeReviewQueue(files);
+    // The primary scan owns the queue; this view only seeds it when absent
+    // (clobbering order/runByPath here broke an open center walk).
+    if (!state.reviewQueue) mergeReviewQueue(files);
     const runs = Array.isArray(runsPayload?.runs) ? runsPayload.runs : [];
     const claim = new Map();
     const runCount = new Map();
@@ -694,10 +700,10 @@ async function renderActiveFiles() {
     refs.activePane.replaceChildren();
     const head = document.createElement('div');
     head.className = 'code-project-empty';
-    head.textContent = `ACTIVE — touched this session · ${files.length} changed`;
+    head.textContent = `ACTIVE — current changed files · ${files.length}`;
     refs.activePane.appendChild(head);
     if (!files.length) {
-      refs.activePane.appendChild(runMessage('WORKING TREE CLEAN'));
+      refs.activePane.appendChild(runMessage('NOTHING ACTIVE — WORKING TREE CLEAN'));
       return;
     }
     for (const file of files) {
@@ -802,16 +808,22 @@ const codeTerm = { sessions: [], active: -1, targetsLoaded: false };
 
 async function loadCodeTermTargets() {
   if (codeTerm.targetsLoaded || !refs.termTarget) return;
-  codeTerm.targetsLoaded = true;
   try {
     const payload = await fetchJson('/api/sntnl/term/targets');
     refs.termTarget.replaceChildren();
+    // LOCAL is always explicit — the selector must never claim an SSH
+    // target while the active shell is the local PTY.
+    const local = document.createElement('option');
+    local.value = '';
+    local.textContent = 'LOCAL';
+    refs.termTarget.appendChild(local);
     for (const target of payload.targets || []) {
       const option = document.createElement('option');
       option.value = target.id;
       option.textContent = String(target.label || target.id).toUpperCase();
       refs.termTarget.appendChild(option);
     }
+    codeTerm.targetsLoaded = true;
   } catch (error) {
     flashStatus(`TERM TARGETS: ${error.message}`, true);
   }
@@ -862,9 +874,17 @@ function closeCodeTerm(index) {
   session.term.dispose();
   session.el.remove();
   codeTerm.sessions.splice(index, 1);
+  // Removing a tab BEFORE the active one shifts the active index left.
+  if (index < codeTerm.active) codeTerm.active -= 1;
   codeTerm.active = Math.min(codeTerm.active, codeTerm.sessions.length - 1);
   renderCodeTermTabs();
   if (codeTerm.active >= 0) activateCodeTerm(codeTerm.active);
+  else if (refs.termMount) {
+    const m = document.createElement('div');
+    m.className = 'code-term-empty';
+    m.textContent = 'NO TERMINALS — press + for a new one';
+    refs.termMount.appendChild(m);
+  }
 }
 
 function newCodeTerminal() {
@@ -886,9 +906,9 @@ function newCodeTerminal() {
   const fit = new FitAddon();
   term.loadAddon(fit);
   term.open(el);
-  const session = { term, fit, el, socket: null };
-  codeTerm.sessions.push(session);
   const target = refs.termTarget?.value || '';
+  const session = { term, fit, el, socket: null, target, dead: false };
+  codeTerm.sessions.push(session);
   const socket = new WebSocket(codeTermWsUrl(target));
   session.socket = socket;
   socket.addEventListener('open', () => {
@@ -901,10 +921,22 @@ function newCodeTerminal() {
     if (frame?.type === 'output' && typeof frame.data === 'string') term.write(frame.data);
   });
   socket.addEventListener('close', (event) => {
-    term.writeln(`\x1b[2m[disconnected${event.code === 4401 ? ' — refused' : ''}]\x1b[0m`);
+    session.dead = true;
+    if (event.code === 1013) {
+      // Server PTY capacity refused this session — drop the tab instead of
+      // keeping a dead one counted against the local cap.
+      term.writeln('\x1b[2m[refused — server terminal capacity reached]\x1b[0m');
+      window.setTimeout(() => closeCodeTerm(codeTerm.sessions.indexOf(session)), 1200);
+      return;
+    }
+    term.writeln(`\x1b[2m[disconnected${event.code === 4401 ? ' — refused' : ''} — press Enter to reconnect]\x1b[0m`);
   });
   term.onData((data) => {
-    if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'input', data }));
+    if (session.socket?.readyState === WebSocket.OPEN) {
+      session.socket.send(JSON.stringify({ type: 'input', data }));
+    } else if (session.dead && data.includes('\r')) {
+      reconnectCodeTerm(session);
+    }
   });
   term.onResize(({ rows, cols }) => {
     if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'resize', rows, cols }));
@@ -912,10 +944,31 @@ function newCodeTerminal() {
   activateCodeTerm(codeTerm.sessions.length - 1);
 }
 
+function reconnectCodeTerm(session) {
+  if (!session || session.socket?.readyState === WebSocket.OPEN) return;
+  session.dead = false;
+  const socket = new WebSocket(codeTermWsUrl(session.target || ''));
+  session.socket = socket;
+  socket.addEventListener('open', () => {
+    session.term.writeln('\x1b[2m[reconnected]\x1b[0m');
+    try { session.fit.fit(); } catch (_) { /* hidden */ }
+    socket.send(JSON.stringify({ type: 'resize', rows: session.term.rows, cols: session.term.cols }));
+  });
+  socket.addEventListener('message', (event) => {
+    let frame = null;
+    try { frame = JSON.parse(event.data); } catch (_) { return; }
+    if (frame?.type === 'output' && typeof frame.data === 'string') session.term.write(frame.data);
+  });
+  socket.addEventListener('close', () => {
+    session.dead = true;
+    session.term.writeln('\x1b[2m[disconnected — press Enter to reconnect]\x1b[0m');
+  });
+}
+
 let codeTermResizeObserver = null;
 
-function openTerminalTab() {
-  loadCodeTermTargets();
+async function openTerminalTab() {
+  await loadCodeTermTargets();
   if (!codeTermResizeObserver && refs.termMount && 'ResizeObserver' in window) {
     codeTermResizeObserver = new ResizeObserver(() => {
       const session = codeTerm.sessions[codeTerm.active];
@@ -961,7 +1014,7 @@ async function renderCauseMap() {
     ]);
     if (state.centerTab !== 'causemap' || state.rootId !== rootId) return;
     const files = diffPayload?.git ? diffPayload.files || [] : [];
-    mergeReviewQueue(files);
+    if (!state.reviewQueue) mergeReviewQueue(files);
     const byPath = new Map(files.map((f) => [f.path, f]));
     const runs = (runsPayload?.runs || []).filter((r) => r.instruction);
     const decisions = (needsPayload?.items || []).filter((i) => i.kind === 'decision').slice(0, 2);
@@ -1015,6 +1068,10 @@ async function renderCauseMap() {
     bar.append(barLabel, guideBtn, refresh);
     refs.causemapCanvas.appendChild(bar);
 
+    if (!files.length && !knotRuns.length) {
+      refs.causemapCanvas.appendChild(runMessage('WORKING TREE CLEAN — NO EFFECTS TO WEAVE'));
+      return;
+    }
     const svg = svgEl('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}` });
     svg.appendChild(svgEl('text', { x: 24, y: 30, class: 'code-cm-eyebrow' }, 'INTENT — WHAT WAS ASKED'));
     svg.appendChild(svgEl('text', { x: leafX, y: 30, class: 'code-cm-eyebrow' }, 'EFFECT — WHAT CHANGED'));
@@ -1024,7 +1081,6 @@ async function renderCauseMap() {
     leaves.forEach((f, i) => leafPos.set(f.path, 52 + i * leafGap));
 
     let y = 52;
-    const knotBottoms = [];
     for (const run of knotRuns) {
       const mine = (run.meta?.diffstat?.files || []).filter((f) => claim.get(f.path) === run);
       const failedGate = run.meta?.gate && run.meta.gate.ok === false;
@@ -1051,27 +1107,30 @@ async function renderCauseMap() {
         `${running ? '◍ RUNNING' : 'YOU'} · ${runTime(run.started_at)}${failedGate ? ' · GATE ✕' : ''}`));
       const words = runPreview(run.instruction) || run.id;
       knot.appendChild(svgEl('text', { x: 38, y: y + 36, class: 'code-cm-words' }, words.slice(0, 38)));
-      if (words.length > 38) svg.appendChild(svgEl('text', { x: 38, y: y + 50, class: 'code-cm-words' }, words.slice(38, 76)));
-      knot.addEventListener('click', () => {
+      if (words.length > 38) knot.appendChild(svgEl('text', { x: 38, y: y + 50, class: 'code-cm-words' }, words.slice(38, 76)));
+      const openKnot = () => {
         state.pendingExpandRun = run.id;
         state.thisRun = false;
         setCenterTab('editor');
         updateCheckpointControls();
         setRunsOpen(true);
         loadRuns();
+      };
+      knot.addEventListener('click', openKnot);
+      knot.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openKnot(); }
       });
       svg.appendChild(knot);
       if (guide) {
         const sentence = running
           ? '↳ this wish is being woven right now.'
           : failedGate
-            ? '↳ the gate caught a break — the red threads are the repair.'
+            ? '↳ the gate failed after this run — its changes need review.'
             : `↳ ${mine.length ? `these words became ${mine.length} change${mine.length === 1 ? '' : 's'}.` : 'no pending changes remain from this run.'}`;
         svg.appendChild(svgEl('text', { x: 38, y: y + 74, class: 'code-cm-guide' }, sentence));
       } else {
         svg.appendChild(svgEl('text', { x: 286, y: y + 18, class: 'code-cm-info' }, 'ⓘ'));
       }
-      knotBottoms.push(y + knotH);
       y += knotH + 26;
     }
     for (const item of decisions) {
@@ -1116,6 +1175,9 @@ async function renderCauseMap() {
         leaf.appendChild(svgEl('text', { x: leafX + 12, y: oy + 20, class: 'code-cm-leaftext is-orphan' },
           `${f.path.length > 26 ? `…${f.path.slice(-25)}` : f.path} · ORPHAN`));
         leaf.addEventListener('click', () => dockCauseLeaf(f.path, null));
+        leaf.addEventListener('keydown', (event) => {
+          if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); dockCauseLeaf(f.path, null); }
+        });
         svg.appendChild(leaf);
         oy += leafGap;
       }
@@ -1537,6 +1599,10 @@ async function loadRoots() {
   await renderTree();
   await scanChanges({ quiet: true });
   await refreshWorktreeStrip(true);
+  // A center tab restored before roots existed rendered blank — it can
+  // weave now that a root is known.
+  if (state.centerTab === 'causemap') renderCauseMap();
+  if (state.sideTab === 'active') renderActiveFiles();
 }
 
 async function refreshWorktreeStrip(resetDismissed = false) {
@@ -1654,47 +1720,75 @@ function ensureEditor() {
   });
 }
 
+let openFileSeq = 0;
+
 async function openFile(path, row) {
   if (state.centerTab && state.centerTab !== 'editor') setCenterTab('editor');
+  // Unsaved edits must not be silently replaced.
+  if (state.dirty && state.openPath && state.openPath !== path
+    && !window.confirm(`Discard unsaved edits to ${state.openPath}?`)) return;
   closeDiffReviewView();
   ensureEditor();
   if (!state.editor) {
     setStatus('EDITOR FAILED TO LOAD', true);
     return;
   }
+  const seq = ++openFileSeq;
+  const openRoot = state.rootId;
   try {
     const payload = await fetchJson(api(`/file?path=${encodeURIComponent(path)}`));
+    // A slower response for a previously-clicked file (or another root)
+    // must not replace what the operator is looking at now.
+    if (seq !== openFileSeq || state.rootId !== openRoot) return;
     if (payload.binary) {
       setStatus('BINARY FILE', true);
       return;
     }
     state.openPath = path;
     state.dirty = false;
+    // A truncated buffer must never be savable — writing it back would
+    // destroy the unseen tail of the file.
+    state.openTruncated = !!payload.truncated;
     refs.save.disabled = true;
-    refs.fileLabel.textContent = path + (payload.truncated ? ' (TRUNCATED)' : '');
+    refs.fileLabel.textContent = path + (payload.truncated ? ' (TRUNCATED — read only)' : '');
     state.editor.setOption('mode', editorMode(path));
+    state.editor.setOption('readOnly', state.openTruncated);
     state.editor.setValue(payload.content);
     state.editor.markClean();
+    state.dirty = false;
+    refs.save.disabled = true;
     refs.tree.querySelectorAll('.code-tree-row.is-active').forEach((el) => el.classList.remove('is-active'));
     row?.classList.add('is-active');
     setStatus('READY');
   } catch (error) {
-    setStatus(`OPEN: ${error.message}`, true);
+    if (seq === openFileSeq) setStatus(`OPEN: ${error.message}`, true);
   }
 }
 
 async function saveFile() {
   if (!state.openPath || !state.editor) return;
+  if (state.openTruncated) {
+    setStatus('READ ONLY — file was truncated on open', true);
+    return;
+  }
+  // Snapshot the exact buffer being sent: completion only clears dirty
+  // state if the operator hasn't opened or edited something else meanwhile.
+  const sentPath = state.openPath;
+  const sentRoot = state.rootId;
+  const sentContent = state.editor.getValue();
   try {
-    await fetchJson(api('/file'), {
+    await fetchJson(rootApi(sentRoot, '/file'), {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path: state.openPath, content: state.editor.getValue() })
+      body: JSON.stringify({ path: sentPath, content: sentContent })
     });
-    state.dirty = false;
-    refs.save.disabled = true;
+    if (state.rootId === sentRoot && state.openPath === sentPath
+      && state.editor.getValue() === sentContent) {
+      state.dirty = false;
+      refs.save.disabled = true;
+    }
     setStatus('SAVED');
-    await scanChanges({ quiet: true });
+    if (state.rootId === sentRoot) await scanChanges({ quiet: true });
   } catch (error) {
     setStatus(`SAVE: ${error.message}`, true);
   }
@@ -2090,6 +2184,10 @@ async function runAgent() {
   // Captured synchronously: dispatchLaneReview nulls pendingReviewOf right
   // after this call returns, long before the first await below resolves.
   const runReviewOf = pendingReviewOf;
+  // Model resolution is part of the launch contract too — changing the
+  // selector while checkpoints are being created must not retarget this run.
+  const runModel = selectedModel() || autoModel();
+  const runModelExplicit = !!selectedModel();
   state.running = true;
   refs.run.disabled = true;
   refs.rootSelect.disabled = true;
@@ -2148,11 +2246,10 @@ async function runAgent() {
     const sessionForm = new FormData();
     sessionForm.append('name', `SNTNL CODE ${new Date().toISOString().slice(0, 16)}`);
     sessionForm.append('skip_validation', 'true');
-    const runModel = selectedModel() || autoModel();
     if (runModel) {
       if (runModel.endpointId) sessionForm.append('endpoint_id', runModel.endpointId);
       sessionForm.append('model', runModel.modelId);
-      if (!selectedModel()) logLine(`▸ auto model: ${runModel.modelId}`);
+      if (!runModelExplicit) logLine(`▸ auto model: ${runModel.modelId}`);
     }
     // Conversation persistence: runs filed under a chat REUSE that chat's
     // session, so follow-up instructions keep full conversational context.
@@ -2285,13 +2382,19 @@ async function runAgent() {
           settleWorkEntry(chunk, workspacePath);
         } else if (chunk.type === 'workspace_rejected') {
           streamFailed = true;
-          logLine('✕ workspace rejected by server', 'is-error');
+          logLine('✕ workspace rejected by server — stopping the run', 'is-error');
+          // Confinement was refused; do not let the agent keep working
+          // against the server's default allowlist.
+          try { await reader.cancel(); } catch (_) { /* already closed */ }
         } else if (chunk.type === 'budget_exceeded' || chunk.type === 'rounds_exhausted') {
           runStoppedEarly = chunk.type === 'budget_exceeded' ? 'tool budget exhausted' : 'round cap reached';
           logLine(`◌ stopped early — ${runStoppedEarly}`, 'is-error');
         } else if (chunk.type === 'ask_user') {
-          logLine(`? agent asks: ${chunk.question || chunk.text || '(no question text)'}`, 'is-error');
+          const ask = chunk.data && typeof chunk.data === 'object' ? chunk.data : chunk;
+          logLine(`? agent asks: ${ask.question || ask.text || '(no question text)'}`, 'is-error');
           setStatus('AGENT ASKED A QUESTION', true);
+          // An unanswered question is not a completed task — never auto-commit.
+          runStoppedEarly = runStoppedEarly || 'agent asked a question';
         } else if (chunk.type === 'fallback' || chunk.type === 'model_actual') {
           const name = chunk.model || chunk.actual || '';
           if (name) logLine(`▸ model in effect: ${name}`);
@@ -2327,7 +2430,7 @@ async function runAgent() {
       await collectCheckpointTouched(state.lastRun, runRootId, root.path);
     }
     await persistRunFinish(runId, {
-      status: runStatus,
+      status: runStatus === 'done' && runStoppedEarly ? 'aborted' : runStatus,
       ckpt_after: afterRef || null,
       files_touched: Array.from(state.lastRun.touched),
       // Joined per log row: textContent alone concatenates rows into one
@@ -2977,12 +3080,16 @@ function queueExtrasGroup(paths) {
 async function queueApply(path, runId = null) {
   const entry = queueEntry(path);
   if (!entry || entry.status === 'applied' || entry.status === 'rejected') return;
+  if (entry.busy) return;
+  entry.busy = true;
+  const verdictRoot = state.rootId;
   try {
-    const result = await fetchJson(api('/apply'), {
+    const result = await fetchJson(rootApi(verdictRoot, '/apply'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ paths: [path], message: '' })
     });
+    if (state.rootId !== verdictRoot) return;
     recordCommitRev(result.rev, runId || state.lastRun?.runId);
     const fresh = queueEntry(path) || entry;
     fresh.status = 'applied';
@@ -2992,18 +3099,24 @@ async function queueApply(path, runId = null) {
     flashStatus(`APPLIED ${result.rev || ''}`.trim());
   } catch (error) {
     flashStatus(`APPLY: ${error.message}`, true);
+  } finally {
+    entry.busy = false;
   }
 }
 
 async function queueReject(path) {
   const entry = queueEntry(path);
   if (!entry || entry.status === 'applied' || entry.status === 'rejected') return;
+  if (entry.busy) return;
+  entry.busy = true;
+  const verdictRoot = state.rootId;
   try {
-    const res = await fetchJson(api('/revert'), {
+    const res = await fetchJson(rootApi(verdictRoot, '/revert'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ paths: [path] })
     });
+    if (state.rootId !== verdictRoot) return;
     if (Array.isArray(res?.reverted) && !res.reverted.includes(path)) {
       flashStatus(`REVERT: ${path} was not revertable`, true);
       return;
@@ -3019,6 +3132,8 @@ async function queueReject(path) {
     }
   } catch (error) {
     flashStatus(`REVERT: ${error.message}`, true);
+  } finally {
+    entry.busy = false;
   }
 }
 
@@ -3138,10 +3253,9 @@ async function conductorFuel() {
       fuelCache = { at: Date.now(), payload: await fetchJson('/api/sntnl/fuel') };
     }
   } catch (_) {
-    return null;
+    fuelCache = { at: Date.now(), payload: null };
   }
   const fuel = fuelCache.payload;
-  if (!fuel?.codex && !fuel?.anthropic) return null;
   const title = document.createElement('div');
   title.className = 'code-cd-fuel-t';
   title.textContent = 'FUEL — USAGE REMAINING';
@@ -3173,12 +3287,14 @@ async function conductorFuel() {
     box.appendChild(pct);
   };
   for (const win of fuel?.codex?.windows || []) addRow('codex', win);
-  if (!fuel?.anthropic) {
+  const naRow = (text) => {
     const na = document.createElement('div');
     na.className = 'code-cd-fuel-row is-na';
-    na.textContent = 'anthropic — no local telemetry';
+    na.textContent = text;
     box.appendChild(na);
-  }
+  };
+  if (!fuel?.codex?.windows?.length) naRow('codex — no telemetry found');
+  if (!fuel?.anthropic) naRow('anthropic — no local telemetry');
   return box;
 }
 
@@ -3406,15 +3522,19 @@ function conductorNeedsYou(runs, persistent = []) {
       dismiss.className = 'hud-mini-button code-cd-resolve';
       dismiss.textContent = '✓';
       dismiss.title = 'Dismiss — stops flagging this failed run';
-      dismiss.addEventListener('click', (event) => {
+      dismiss.addEventListener('click', async (event) => {
         event.stopPropagation();
-        fetchJson(`/api/sntnl/workspace/runs/${encodeURIComponent(item.run.id)}/meta`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ merge: { attn_dismissed: true } })
-        }).catch(() => { /* best-effort; row is gone for this render */ });
-        row.remove();
-        updateTitle();
+        try {
+          await fetchJson(`/api/sntnl/workspace/runs/${encodeURIComponent(item.run.id)}/meta`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ merge: { attn_dismissed: true } })
+          });
+          row.remove();
+          updateTitle();
+        } catch (error) {
+          flashStatus(`DISMISS: ${error.message}`, true);
+        }
       });
       row.appendChild(dismiss);
       row.addEventListener('click', () => {
@@ -3480,9 +3600,13 @@ function conductorChapter(title, chapterRuns, opts = {}) {
   return box;
 }
 
+let loadRunsSeq = 0;
+
 async function loadRuns() {
   if (!state.rootId || !state.runsOpen) return;
   const rootId = state.rootId;
+  const seq = ++loadRunsSeq;
+  const railFresh = () => state.runsOpen && state.rootId === rootId && seq === loadRunsSeq;
   setDiffSource('tree');
   refs.applyBar.hidden = true;
   state.diffPaths = [];
@@ -3494,7 +3618,7 @@ async function loadRuns() {
       fetchJson(`/api/sntnl/workspace/${encodeURIComponent(rootId)}/diff`).catch(() => null),
       fetchJson(`/api/sntnl/workspace/${encodeURIComponent(rootId)}/needs-you`).catch(() => null)
     ]);
-    if (!state.runsOpen || state.rootId !== rootId) return;
+    if (!railFresh()) return;
     refs.diffCards.replaceChildren();
     const runs = Array.isArray(payload.runs) ? payload.runs : [];
 
@@ -3561,7 +3685,7 @@ async function loadRuns() {
     refs.diffCards.appendChild(conductorQueueBar());
     refs.diffCards.appendChild(conductorStats(runs));
     const fuelBox = await conductorFuel();
-    if (fuelBox && state.runsOpen && state.rootId === rootId) refs.diffCards.appendChild(fuelBox);
+    if (fuelBox && railFresh()) refs.diffCards.appendChild(fuelBox);
     const attn = conductorNeedsYou(runs, Array.isArray(needsPayload?.items) ? needsPayload.items : []);
     if (attn) refs.diffCards.appendChild(attn);
 
@@ -4529,9 +4653,12 @@ function dispatchLaneReview(title, paths, laneRunId) {
   const sections = [];
   for (const path of shown) {
     const entry = queueEntry(path);
-    const diff = (entry?.diff || '').slice(0, Math.max(0, diffBudget));
+    const full = entry?.diff || '';
+    const diff = full.slice(0, Math.max(0, diffBudget));
     diffBudget -= diff.length;
-    sections.push(`--- ${path} ---\n${diff || '(diff unavailable — read the file)'}`);
+    const cut = full.length - diff.length;
+    sections.push(`--- ${path} ---\n${diff || '(diff unavailable — read the file)'}`
+      + (cut > 0 ? `\n[TRUNCATED: ${cut} characters omitted]` : ''));
   }
   // The operator's draft and run mode are restored after launch (runAgent
   // captures both synchronously at entry).
@@ -4870,8 +4997,9 @@ async function scanChanges({ quiet } = {}) {
     // so lane attribution sees past the newest handful of runs (a file
     // owned by run 11+ used to fall into the manual lane).
     const runsPayload = await fetchJson(
-      `/api/sntnl/workspace/${encodeURIComponent(state.rootId)}/runs?limit=50&offset=0`
+      `/api/sntnl/workspace/${encodeURIComponent(scanRoot)}/runs?limit=50&offset=0`
     ).catch(() => null);
+    if (state.rootId !== scanRoot) return [];
     renderChangesLanes(files, Array.isArray(runsPayload?.runs) ? runsPayload.runs : []);
     refs.applyBar.hidden = files.length === 0;
     if (!quiet) {
@@ -5087,8 +5215,17 @@ function initCodePanel() {
   });
   refs.close?.addEventListener('click', closePanel);
   refs.rootSelect?.addEventListener('change', async () => {
+    if (state.dirty && state.openPath
+      && !window.confirm(`Discard unsaved edits to ${state.openPath}?`)) {
+      refs.rootSelect.value = state.rootId;
+      return;
+    }
     state.rootId = refs.rootSelect.value;
     state.openPath = '';
+    state.openTruncated = false;
+    state.dirty = false;
+    if (refs.causemapDock) { refs.causemapDock.hidden = true; refs.causemapDock.replaceChildren(); }
+    if (refs.activePane) refs.activePane.replaceChildren();
     state.lastRun = null;
     state.openTools = [];
     state.thisRun = false;
@@ -5108,6 +5245,9 @@ function initCodePanel() {
     await renderTree();
     await scanChanges({ quiet: true });
     await refreshWorktreeStrip(true);
+    // Root-scoped side/center surfaces re-render for the new root.
+    if (state.sideTab === 'active') renderActiveFiles();
+    if (state.centerTab === 'causemap') renderCauseMap();
   });
   refs.treeRefresh?.addEventListener('click', renderTree);
   refs.save?.addEventListener('click', saveFile);

@@ -1,6 +1,19 @@
 # S.N.T.N.L — HANDOFF
 
-Last updated: 2026-07-21 (live-smoke session). The 2026-07-20 mega-day
+Last updated: 2026-07-21 (composite arc close). THE CAUSE-MAP COMPOSITE
+IS BUILT — the CODE cockpit now matches the operator-blessed mockup
+(screenshot-refs/causemap-composite.html): left FILES/PROJECTS/ACTIVE
+tabs; center EDITOR·TERMINAL·⊚CAUSE MAP tabs (integrated xterm on the
+HUD PTY protocol; the loom with guide voice, orphans, and a docking
+diff/verdict view); CONDUCTOR + FUEL (real codex rate-limit telemetry;
+needs a PRODUCTION RESTART for /api/sntnl/fuel). VS Code sashes with
+snap-collapse. Closed by a 378k-token sol ULTRA review → ~25 findings
+fixed same-session (worst: truncated buffers were silently savable =
+data loss; stopped-early runs persisted done; root-switch races).
+Remaining findings ledgered with cites in docs/TODO.md. Plan:
+docs/superpowers/plans/2026-07-21-ide-layout-arc.md.
+
+Previous (same day, live-smoke session): The 2026-07-20 mega-day
 build is LIVE and now SMOKED END-TO-END on real qwen runs (4070 :17012):
 persistence, live rescan, live action line, ⊚ review → verdict chip →
 click-through, autopilot auto-commit + pause, codex bridge register →
