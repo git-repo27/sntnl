@@ -132,7 +132,15 @@ Last updated: 2026-07-20 — CONDUCTOR P1-P3 COMPLETE + view-iteration round
       LEDGER (W1b mono whisper of everything else; empty queue collapses
       the tab to one calm sentence). Rationale: prior rounds sorted
       state; the operator loop is notice→judge→act — the tab needed a
-      focal point, real liveness, and narration.
+      focal point, real liveness, and narration. DESK ROUND (7) on
+      changes-desk-iterations.html: D1 as pitched · D2 CONVERSATION
+      (shop speaks in bubbles, verdicts are replies) · D3 CENTER-PANE
+      DESK (diff IS the focus slot, verdict bar above it, rail thins) ·
+      D4 SPINDLE (queue physical, cards peek behind) · D5 QUIET DESK
+      (whole desk in W1b mono voice) · D6 SHIFT REPORT (dealer: living
+      prose paragraph, bold nouns open things, keys as punctuation) ·
+      D7 HEARTBEAT (dealer: breathing vitals strip + one interleaved
+      agent stream + project chips).
 - Superseded first-round sheet AWAITING PICK note:
       (`screenshot-refs/changes-tab-iterations.html` + preview):
       1 = QUEUE TREE (pre-approved: folder groups + tallies, queue bar,
