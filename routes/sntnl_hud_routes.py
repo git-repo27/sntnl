@@ -1144,6 +1144,9 @@ def setup_sntnl_hud_routes(task_scheduler=None) -> APIRouter:
         on = body.get("on")
         if not isinstance(on, bool):
             raise HTTPException(400, "on boolean required")
+        require_gate = body.get("require_gate")
+        if require_gate is not None and not isinstance(require_gate, bool):
+            raise HTTPException(400, "require_gate must be boolean")
         db = SessionLocal()
         try:
             chat = db.query(WorkspaceChat).filter(WorkspaceChat.id == chat_id).first()
@@ -1157,7 +1160,13 @@ def setup_sntnl_hud_routes(task_scheduler=None) -> APIRouter:
                 meta = {}
             if not isinstance(meta, dict):
                 meta = {}
-            meta["autopilot"] = {"on": on, "at": _to_iso(utcnow_naive())}
+            prev = meta.get("autopilot") if isinstance(meta.get("autopilot"), dict) else {}
+            meta["autopilot"] = {
+                "on": on,
+                "at": _to_iso(utcnow_naive()),
+                # Gate-first: auto-commit only runs whose own gate ran green.
+                "require_gate": bool(require_gate if require_gate is not None else prev.get("require_gate")),
+            }
             chat.meta = json.dumps(meta)
             db.commit()
             db.refresh(chat)

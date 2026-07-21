@@ -301,7 +301,11 @@ def test_gate_telemetry_is_never_faked():
     # Only bash commands whose exit code actually arrived can count.
     assert "exitKnown: succeeded || failed" in src
     assert "c.exitKnown && GATE_COMMAND_RE.test(String(c.command || ''))" in src
-    assert "merge.gate = { cmd: last.command, ok: last.ok }" in src
+    # Extracted to a shared detector 2026-07-21 (gate-first autopilot uses
+    # the same honest rule as the persisted telemetry).
+    assert "function detectRunGate(calls)" in src
+    assert "merge.gate = lastGate" in src
+    assert "return { cmd: last.command, ok: last.ok }" in src
 
 
 def test_conductor_fetches_needs_you_with_runs():

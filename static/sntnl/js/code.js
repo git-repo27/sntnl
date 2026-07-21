@@ -59,6 +59,8 @@ const refs = {
   skillPills: document.getElementById('code-skill-pills'),
   skillPicker: document.getElementById('code-skill-picker'),
   run: document.getElementById('code-run'),
+  stop: document.getElementById('code-stop'),
+  attnBadge: document.getElementById('code-attn-badge'),
   runMode: document.getElementById('code-run-mode'),
   isolated: document.getElementById('code-isolated'),
   modelSelect: document.getElementById('code-model'),
@@ -2724,13 +2726,8 @@ function persistTurnSummary(runId, files) {
   merge.calls = calls.slice(0, 60).map((c) => ({
     t: c.tool, n: c.path || c.command || '', ok: c.ok, ts: c.ts || null
   }));
-  const gates = calls.filter(
-    (c) => c.tool === 'bash' && c.exitKnown && GATE_COMMAND_RE.test(String(c.command || ''))
-  );
-  if (gates.length) {
-    const last = gates[gates.length - 1];
-    merge.gate = { cmd: last.command, ok: last.ok };
-  }
+  const lastGate = detectRunGate(calls);
+  if (lastGate) merge.gate = lastGate;
   return fetchJson(`/api/sntnl/workspace/runs/${encodeURIComponent(runId)}/meta`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -2777,7 +2774,9 @@ async function runAgent() {
   const runModel = selectedModel() || autoModel();
   const runModelExplicit = !!selectedModel();
   state.running = true;
+  state.stopRequested = false;
   refs.run.disabled = true;
+  if (refs.stop) refs.stop.hidden = false;
   refs.rootSelect.disabled = true;
   refs.isolated.disabled = true;
   refs.agentLog.replaceChildren();
@@ -2877,6 +2876,7 @@ async function runAgent() {
         }).catch(() => { /* persistence is best-effort; reuse still works this session */ });
       }
     }
+    state.lastRunSessionId = sessionId;
     await persistRunStart(runRootId, {
       run_id: runId,
       instruction,
@@ -2995,7 +2995,12 @@ async function runAgent() {
       }
     }
     if (textTail.trim()) logLine(textTail.trim());
-    if (!sawDone && !streamFailed) {
+    if (!sawDone && !streamFailed && state.stopRequested) {
+      // The operator pressed STOP — the server cancelled the task and the
+      // stream closed. Nothing to wait for; the run is aborted.
+      logLine('■ stopped by operator', 'is-error');
+      runStoppedEarly = runStoppedEarly || 'stopped by operator';
+    } else if (!sawDone && !streamFailed) {
       // The connection ended without the server's [DONE] — the backend
       // deliberately detaches runs, so the agent may still be editing.
       // Wait for the server to report the run settled before finalizing
@@ -3045,7 +3050,14 @@ async function runAgent() {
         .map((row) => row.textContent).join('\n').slice(-32768)
     });
     let summarized = false;
-    if (runAutopilot && runStatus === 'done' && !runStoppedEarly && !runIsolated && runMode === 'edit') {
+    const requireGate = !!state.activeChat?.meta?.autopilot?.require_gate;
+    const runGate = detectRunGate(state.lastRun?.toolCalls || []);
+    if (runAutopilot && requireGate && runStatus === 'done' && !runStoppedEarly
+      && !runIsolated && runMode === 'edit' && !(runGate && runGate.ok)) {
+      logLine('◇ autopilot withheld — gate-first is on and no green gate ran', 'is-error');
+    }
+    if (runAutopilot && runStatus === 'done' && !runStoppedEarly && !runIsolated && runMode === 'edit'
+      && (!requireGate || (runGate && runGate.ok))) {
       // Autopilot: summarize the run's OWN diff (checkpoint pair) before the
       // commit erases it from the working tree, then auto-apply those paths.
       let runFiles = [];
@@ -3099,9 +3111,25 @@ async function runAgent() {
     // still summarizing let A finalize against B's state.
     state.running = false;
     refs.run.disabled = false;
+    if (refs.stop) refs.stop.hidden = true;
     refs.rootSelect.disabled = false;
     refs.isolated.disabled = false;
     updateCheckpointControls();
+  }
+}
+
+async function stopActiveRun() {
+  const sessionId = state.lastRunSessionId;
+  if (!state.running || !sessionId) return;
+  state.stopRequested = true;
+  refs.stop.disabled = true;
+  try {
+    const res = await fetchJson(`/api/chat/stop/${encodeURIComponent(sessionId)}`, { method: 'POST' });
+    flashStatus(res.stopped ? 'STOP SENT — run cancelling' : 'STOP: run already finished', !res.stopped);
+  } catch (error) {
+    flashStatus(`STOP: ${error.message}`, true);
+  } finally {
+    refs.stop.disabled = false;
   }
 }
 
@@ -4003,6 +4031,37 @@ function conductorHeader(runs, liveTop, totalRuns = null) {
     pause.addEventListener('click', () => toggleAutopilot(liveTop));
   }
   head.append(pulse, label, info, pause);
+  if (liveTop?.meta?.autopilot?.on) {
+    const gateFirst = document.createElement('button');
+    gateFirst.type = 'button';
+    gateFirst.className = 'hud-mini-button code-cd-gatefirst';
+    const on = !!liveTop.meta.autopilot.require_gate;
+    gateFirst.textContent = on ? 'GATE-FIRST ✓' : 'GATE-FIRST OFF';
+    gateFirst.title = on
+      ? 'Auto-commit only runs whose own gate ran green — click to relax'
+      : 'Click to require a green gate before autopilot commits';
+    gateFirst.addEventListener('click', async () => {
+      try {
+        await fetchJson(`/api/sntnl/workspace/chats/${encodeURIComponent(liveTop.id)}/autopilot`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ on: true, require_gate: !on })
+        });
+        delete state.projectChats[liveTop.root_id];
+        if (state.activeChat?.id === liveTop.id) {
+          state.activeChat = {
+            ...state.activeChat,
+            meta: { ...state.activeChat.meta, autopilot: { ...liveTop.meta.autopilot, on: true, require_gate: !on } }
+          };
+        }
+        flashStatus(!on ? 'GATE-FIRST ON — autopilot needs a green gate' : 'GATE-FIRST OFF');
+        await loadRuns();
+      } catch (error) {
+        flashStatus(`GATE-FIRST: ${error.message}`, true);
+      }
+    });
+    head.append(gateFirst);
+  }
   return head;
 }
 
@@ -4493,6 +4552,16 @@ function derivePhases(calls) {
     }
     return redGate ? 'DEBUG' : (wrote ? 'BUILD' : 'EXPLORE');
   });
+}
+
+// Honest gate telemetry: only commands whose exit code actually arrived.
+function detectRunGate(calls) {
+  const gates = calls.filter(
+    (c) => c.tool === 'bash' && c.exitKnown && GATE_COMMAND_RE.test(String(c.command || ''))
+  );
+  if (!gates.length) return null;
+  const last = gates[gates.length - 1];
+  return { cmd: last.command, ok: last.ok };
 }
 
 const REPLAY_GLYPHS = { read_file: '⌕', grep: '⌕', glob: '⌕', ls: '⌕', write_file: '✎', edit_file: '✎', bash: '$', python: '$' };
@@ -5921,6 +5990,7 @@ function initCodePanel() {
   refs.treeRefresh?.addEventListener('click', renderTree);
   refs.save?.addEventListener('click', saveFile);
   refs.run?.addEventListener('click', runAgent);
+  refs.stop?.addEventListener('click', stopActiveRun);
   refs.runMode?.addEventListener('click', () => {
     setRunMode(state.runMode === 'edit' ? 'plan' : 'edit');
   });
@@ -6075,6 +6145,33 @@ function initCodePanel() {
 }
 
 initCodePanel();
+
+// Attention badge: while the panel is closed, a light poll surfaces
+// needs-you items (amber count) and a live run (pulse) on the CODE
+// toggle — the across-the-room glance test.
+async function pollAttnBadge() {
+  if (!refs.attnBadge || !refs.panel?.hidden) return;
+  try {
+    let rootId = state.rootId;
+    if (!rootId) {
+      const payload = await fetchJson(ROOTS_URL).catch(() => null);
+      rootId = payload?.roots?.[0]?.id || '';
+    }
+    if (!rootId) return;
+    const [needs, runs] = await Promise.all([
+      fetchJson(`/api/sntnl/workspace/${encodeURIComponent(rootId)}/needs-you`).catch(() => null),
+      fetchJson(`/api/sntnl/workspace/${encodeURIComponent(rootId)}/runs?limit=5&offset=0`).catch(() => null)
+    ]);
+    const needCount = (needs?.items || []).length
+      + (runs?.runs || []).filter((r) => r.status === 'error' && !r.meta?.attn_dismissed).length;
+    const running = (runs?.runs || []).some((r) => r.status === 'running');
+    refs.attnBadge.textContent = needCount ? String(needCount) : '';
+    refs.attnBadge.hidden = !needCount && !running;
+    refs.attnBadge.classList.toggle('is-live', running);
+  } catch (_) { /* quiet — the badge is a courtesy */ }
+}
+window.setInterval(pollAttnBadge, 90000);
+window.setTimeout(pollAttnBadge, 4000);
 
 // Voice dictation seam: transcript lands at the editor cursor.
 window.sntnlCode = {

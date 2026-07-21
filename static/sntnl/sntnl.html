@@ -66,7 +66,7 @@
             <span>FOCUS</span>
           </button>
           <button id="code-toggle" class="theme-toggle" type="button" aria-label="Open code workspace" aria-pressed="false">
-            <span>CODE</span>
+            <span>CODE</span><span id="code-attn-badge" class="code-attn-badge" hidden></span>
           </button>
         </div>
       </section>
@@ -470,6 +470,7 @@
         <div class="code-agent-actions">
           <div class="code-launch-group" role="group" aria-label="Launch">
             <button id="code-run" class="hud-mini-button code-run-primary" type="button">RUN AGENT</button>
+            <button id="code-stop" class="hud-mini-button is-danger" type="button" hidden>■ STOP</button>
             <button id="code-run-mode" class="hud-mini-button code-run-mode" type="button"
               aria-pressed="false" aria-label="Run mode: edit">EDIT</button>
             <button id="code-isolated" class="hud-mini-button code-isolated" type="button"

@@ -2606,6 +2606,21 @@ body.is-code-resizing { user-select: none; cursor: col-resize; }
 .code-cd-fuel-bar i.is-mid { background: var(--warn); }
 .code-cd-fuel-bar i.is-low { background: var(--danger); }
 .code-cd-fuel-pct { color: var(--text-dim); font-size: 10.5px; }
+.code-attn-badge {
+  display: inline-block;
+  min-width: 14px;
+  margin-left: 5px;
+  padding: 0 3px;
+  border-radius: 8px;
+  background: rgba(230,207,101,0.18);
+  border: 1px solid rgba(230,207,101,0.5);
+  color: var(--warn);
+  font-size: 10px;
+  line-height: 14px;
+  text-align: center;
+}
+.code-attn-badge.is-live { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.code-cd-gatefirst { font-size: 10px; }
 @keyframes cm-breathe { 0%, 100% { stroke-opacity: 0.45; } 50% { stroke-opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .code-cm-knotbox.is-live { animation: none; } }
 .code-causemap-dock {
