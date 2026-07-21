@@ -2097,11 +2097,264 @@ function ensureEditor() {
   });
 }
 
+// ── command palette: Ctrl+P quick-open · Ctrl+Shift+F content search ──
+const palette = { el: null, input: null, list: null, mode: 'files', files: null, sel: 0, timer: 0 };
+
+function fuzzyScore(query, path) {
+  // Subsequence match; contiguity and basename hits score higher.
+  const q = query.toLowerCase();
+  const p = path.toLowerCase();
+  let qi = 0;
+  let score = 0;
+  let streak = 0;
+  for (let pi = 0; pi < p.length && qi < q.length; pi++) {
+    if (p[pi] === q[qi]) {
+      qi++;
+      streak++;
+      score += 2 + streak;
+    } else {
+      streak = 0;
+    }
+  }
+  if (qi < q.length) return -1;
+  const base = p.slice(p.lastIndexOf('/') + 1);
+  if (base.includes(q)) score += 40;
+  if (base.startsWith(q)) score += 30;
+  return score - Math.floor(p.length / 8);
+}
+
+function ensurePalette() {
+  if (palette.el) return;
+  const el = document.createElement('div');
+  el.className = 'code-palette';
+  el.hidden = true;
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.className = 'code-palette-input';
+  input.setAttribute('aria-label', 'Quick open');
+  const list = document.createElement('div');
+  list.className = 'code-palette-list';
+  list.setAttribute('role', 'listbox');
+  el.append(input, list);
+  refs.panel.appendChild(el);
+  palette.el = el;
+  palette.input = input;
+  palette.list = list;
+  input.addEventListener('input', () => {
+    palette.sel = 0;
+    if (palette.mode === 'files') renderPaletteFiles();
+    else {
+      window.clearTimeout(palette.timer);
+      palette.timer = window.setTimeout(renderPaletteSearch, 400);
+    }
+  });
+  input.addEventListener('keydown', (event) => {
+    const rows = palette.list.querySelectorAll('.code-palette-row');
+    if (event.key === 'Escape') { event.preventDefault(); closePalette(); }
+    else if (event.key === 'ArrowDown') { event.preventDefault(); palette.sel = Math.min(rows.length - 1, palette.sel + 1); paintPaletteSel(); }
+    else if (event.key === 'ArrowUp') { event.preventDefault(); palette.sel = Math.max(0, palette.sel - 1); paintPaletteSel(); }
+    else if (event.key === 'Enter') { event.preventDefault(); rows[palette.sel]?.click(); }
+  });
+  el.addEventListener('pointerdown', (event) => {
+    if (event.target === el) closePalette();
+  });
+}
+
+function paintPaletteSel() {
+  palette.list.querySelectorAll('.code-palette-row').forEach((row, i) => {
+    row.classList.toggle('is-selected', i === palette.sel);
+    if (i === palette.sel) row.scrollIntoView({ block: 'nearest' });
+  });
+}
+
+function paletteRow(main, side, onOpen) {
+  const row = document.createElement('div');
+  row.className = 'code-palette-row';
+  row.setAttribute('role', 'option');
+  const name = document.createElement('span');
+  name.className = 'code-palette-main';
+  name.textContent = main;
+  row.appendChild(name);
+  if (side) {
+    const meta = document.createElement('span');
+    meta.className = 'code-palette-side';
+    meta.textContent = side;
+    row.appendChild(meta);
+  }
+  row.addEventListener('click', () => { closePalette(); onOpen(); });
+  return row;
+}
+
+async function renderPaletteFiles() {
+  const query = palette.input.value.trim();
+  if (!palette.files) {
+    const payload = await fetchJson(api('/files')).catch(() => null);
+    palette.files = payload?.files || [];
+    palette.filesTruncated = !!payload?.truncated;
+  }
+  const scored = !query
+    ? palette.files.slice(0, 40).map((path) => ({ path, score: 0 }))
+    : palette.files
+      .map((path) => ({ path, score: fuzzyScore(query, path) }))
+      .filter((x) => x.score >= 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 40);
+  palette.list.replaceChildren();
+  for (const item of scored) {
+    palette.list.appendChild(paletteRow(item.path, '', () => openFile(item.path, treeRowForPath(item.path))));
+  }
+  if (!scored.length) palette.list.appendChild(paletteRow('no matches', '', () => {}));
+  else if (palette.filesTruncated) palette.list.appendChild(paletteRow('… file list capped — narrow by typing', '', () => {}));
+  paintPaletteSel();
+}
+
+async function renderPaletteSearch() {
+  const query = palette.input.value.trim();
+  palette.list.replaceChildren();
+  if (query.length < 2) {
+    palette.list.appendChild(paletteRow('type at least 2 characters…', '', () => {}));
+    return;
+  }
+  palette.list.appendChild(paletteRow('searching…', '', () => {}));
+  const payload = await fetchJson(api(`/search?q=${encodeURIComponent(query)}`)).catch((e) => ({ error: e.message }));
+  if (palette.input.value.trim() !== query) return;
+  palette.list.replaceChildren();
+  if (payload?.error) {
+    palette.list.appendChild(paletteRow(`search failed: ${payload.error}`, '', () => {}));
+    return;
+  }
+  for (const m of payload?.matches || []) {
+    palette.list.appendChild(paletteRow(
+      `${m.path}:${m.line}`, m.text,
+      async () => {
+        await openFile(m.path, treeRowForPath(m.path));
+        const editor = state.split && state.activeGroup === 1 ? state.editor2 : state.editor;
+        editor?.setCursor({ line: Math.max(0, m.line - 1), ch: 0 });
+        editor?.focus();
+      }
+    ));
+  }
+  if (!payload?.matches?.length) palette.list.appendChild(paletteRow('no matches', '', () => {}));
+  else if (payload.truncated) palette.list.appendChild(paletteRow(`… capped at ${payload.matches.length} matches`, '', () => {}));
+  paintPaletteSel();
+}
+
+function openPalette(mode) {
+  ensurePalette();
+  palette.mode = mode;
+  palette.sel = 0;
+  palette.files = null;
+  palette.el.hidden = false;
+  palette.input.value = '';
+  palette.input.placeholder = mode === 'files'
+    ? 'jump to a file — fuzzy match' : 'search in project — literal, case-insensitive';
+  palette.list.replaceChildren();
+  if (mode === 'files') renderPaletteFiles();
+  palette.input.focus();
+}
+
+function closePalette() {
+  if (palette.el) palette.el.hidden = true;
+}
+
 // ── center split: two editor groups, vertical or horizontal ──
 // Group 0 is the historical editor (state.editor/openPath aliases stay);
 // group 1 is additive with its own buffer state. The focused group is the
 // target for tree clicks and SAVE.
 const SPLIT_KEY = 'sntnl-code-split';
+
+// Per-group file tabs (session-scoped): every successful open adds a tab;
+// clicking switches, × closes, drag starts the 5-zone flow.
+const groupTabs = [[], []];
+
+function tabStripFor(group) {
+  const mount = group === 0 ? refs.editorMount : refs.editorMount2;
+  if (!mount) return null;
+  let strip = mount.querySelector(':scope > .code-tabstrip');
+  if (!strip) {
+    strip = document.createElement('div');
+    strip.className = 'code-tabstrip';
+    strip.setAttribute('role', 'tablist');
+    strip.setAttribute('aria-label', `Open files (group ${group + 1})`);
+    mount.prepend(strip);
+  }
+  return strip;
+}
+
+function groupOpenPath(group) {
+  return group === 0 ? state.openPath : state.split?.path;
+}
+
+function recordGroupTab(group, path) {
+  if (!groupTabs[group].includes(path)) groupTabs[group].push(path);
+  renderGroupTabs(group);
+}
+
+function closeGroupTab(group, path) {
+  const dirty = group === 0 ? state.dirty : state.split?.dirty;
+  if (path === groupOpenPath(group) && dirty
+    && !window.confirm(`Discard unsaved edits to ${path}?`)) return;
+  groupTabs[group] = groupTabs[group].filter((p) => p !== path);
+  if (path === groupOpenPath(group)) {
+    const next = groupTabs[group][groupTabs[group].length - 1];
+    if (next) {
+      if (group === 0) { state.dirty = false; openFile(next, treeRowForPath(next)); }
+      else { state.split.dirty = false; openFileInGroup2(next); }
+    } else if (group === 0) {
+      state.openPath = '';
+      state.dirty = false;
+      refs.save.disabled = true;
+      state.editor?.setValue('');
+      refs.fileLabel.textContent = 'NO FILE OPEN — pick a file, or RUN AGENT and review the diffs';
+    } else if (state.split) {
+      state.split.path = '';
+      state.split.dirty = false;
+      state.editor2?.setValue('');
+    }
+  }
+  renderGroupTabs(group);
+}
+
+function renderGroupTabs(group) {
+  const strip = tabStripFor(group);
+  if (!strip) return;
+  strip.replaceChildren();
+  const open = groupOpenPath(group);
+  for (const path of groupTabs[group]) {
+    const wrap = document.createElement('span');
+    wrap.className = `code-tabwrap${path === open ? ' is-active' : ''}`;
+    const tab = document.createElement('button');
+    tab.type = 'button';
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-selected', path === open ? 'true' : 'false');
+    tab.className = 'code-tab';
+    tab.textContent = path.split('/').pop();
+    tab.title = path;
+    tab.draggable = true;
+    tab.addEventListener('dragstart', (event) => {
+      event.dataTransfer.setData('text/sntnl-path', path);
+      event.dataTransfer.effectAllowed = 'link';
+    });
+    tab.addEventListener('click', () => {
+      if (path === groupOpenPath(group)) return;
+      state.activeGroup = group;
+      if (group === 0) openFile(path, treeRowForPath(path));
+      else openFileInGroup2(path);
+    });
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'code-tab-close';
+    close.textContent = '×';
+    close.setAttribute('aria-label', `Close ${path}`);
+    close.addEventListener('click', (event) => {
+      event.stopPropagation();
+      closeGroupTab(group, path);
+    });
+    wrap.append(tab, close);
+    strip.appendChild(wrap);
+  }
+  strip.hidden = !groupTabs[group].length;
+}
 
 function ensureEditor2() {
   if (state.editor2 || !window.CodeMirror) return;
@@ -2268,6 +2521,7 @@ async function openFileInGroup2(path) {
     state.editor2.setValue(payload.content);
     state.editor2.markClean();
     state.split.dirty = false;
+    recordGroupTab(1, path);
     setStatus('READY');
   } catch (error) {
     setStatus(`OPEN: ${error.message}`, true);
@@ -2342,6 +2596,7 @@ async function openFile(path, row) {
     refs.save.disabled = true;
     refs.tree.querySelectorAll('.code-tree-row.is-active').forEach((el) => el.classList.remove('is-active'));
     row?.classList.add('is-active');
+    recordGroupTab(0, path);
     setStatus('READY');
   } catch (error) {
     if (seq === openFileSeq) setStatus(`OPEN: ${error.message}`, true);
@@ -6111,6 +6366,17 @@ function initCodePanel() {
     if (event.code === 'KeyS' && (event.ctrlKey || event.metaKey) && !refs.panel.hidden) {
       event.preventDefault();
       saveFile();
+    }
+    // Quick-open / search palette (Ctrl+P · Ctrl+Shift+F).
+    if (event.code === 'KeyP' && (event.ctrlKey || event.metaKey) && !event.shiftKey && !refs.panel.hidden) {
+      event.preventDefault();
+      openPalette('files');
+      return;
+    }
+    if (event.code === 'KeyF' && (event.ctrlKey || event.metaKey) && event.shiftKey && !refs.panel.hidden) {
+      event.preventDefault();
+      openPalette('search');
+      return;
     }
     // IDE sidebar toggles (VS Code muscle memory): Ctrl+B = explorer,
     // Ctrl+Alt+B = agent pane. Only while the CODE panel is open.

@@ -50,6 +50,8 @@ from services.workspace import (
     git_revert,
     list_dir,
     dir_entry_total,
+    flat_file_list,
+    search_content,
     list_roots,
     read_file,
     write_file,
@@ -1582,6 +1584,23 @@ def setup_sntnl_hud_routes(task_scheduler=None) -> APIRouter:
             }
         except (WorkspaceError, ValueError) as exc:
             raise HTTPException(400, str(exc))
+
+    @router.get("/api/sntnl/workspace/{root_id}/files")
+    async def workspace_files(request: Request, root_id: str):
+        """Flat file list for quick-open (bounded walk, heavy dirs pruned)."""
+        _workspace_guards(request)
+        root = _workspace_root(root_id)
+        return await asyncio.to_thread(flat_file_list, root["path"])
+
+    @router.get("/api/sntnl/workspace/{root_id}/search")
+    async def workspace_search(request: Request, root_id: str, q: str):
+        """Literal case-insensitive content search under the root."""
+        _workspace_guards(request)
+        root = _workspace_root(root_id)
+        query = (q or "").strip()
+        if len(query) < 2 or len(query) > 200:
+            raise HTTPException(400, "query must be 2-200 characters")
+        return await asyncio.to_thread(search_content, root["path"], query)
 
     @router.get("/api/sntnl/workspace/{root_id}/file")
     async def workspace_file(request: Request, root_id: str, path: str):

@@ -99,6 +99,67 @@ def list_dir(root_path: str, rel_path: str = "") -> List[Dict[str, Any]]:
     return entries
 
 
+MAX_FLAT_FILES = 8000
+MAX_SEARCH_MATCHES = 200
+MAX_SEARCH_FILE_BYTES = 512 * 1024
+
+
+def _walk_files(root_path: str):
+    """Bounded repo walk: heavy dirs pruned, symlinked dirs skipped."""
+    count = 0
+    for dirpath, dirnames, filenames in os.walk(root_path):
+        dirnames[:] = sorted(
+            d for d in dirnames
+            if d not in _HEAVY_DIRS and not os.path.islink(os.path.join(dirpath, d))
+        )
+        for name in sorted(filenames, key=str.casefold):
+            full = os.path.join(dirpath, name)
+            if os.path.islink(full):
+                continue
+            yield os.path.relpath(full, root_path)
+            count += 1
+            if count >= MAX_FLAT_FILES:
+                return
+
+
+def flat_file_list(root_path: str) -> Dict[str, Any]:
+    """Every file path under the root (for quick-open fuzzy matching)."""
+    files = list(_walk_files(root_path))
+    return {"files": files, "truncated": len(files) >= MAX_FLAT_FILES}
+
+
+def search_content(root_path: str, query: str) -> Dict[str, Any]:
+    """Literal case-insensitive content search, bounded and binary-safe."""
+    needle = query.lower()
+    matches: List[Dict[str, Any]] = []
+    scanned = 0
+    truncated = False
+    for rel in _walk_files(root_path):
+        scanned += 1
+        full = os.path.join(root_path, rel)
+        try:
+            if os.path.getsize(full) > MAX_SEARCH_FILE_BYTES:
+                continue
+            with open(full, "rb") as fh:
+                raw = fh.read()
+        except OSError:
+            continue
+        if b"\x00" in raw[:8192]:
+            continue
+        text = raw.decode("utf-8", errors="replace")
+        if needle not in text.lower():
+            continue
+        for lineno, line in enumerate(text.splitlines(), 1):
+            if needle in line.lower():
+                matches.append({"path": rel, "line": lineno, "text": line.strip()[:200]})
+                if len(matches) >= MAX_SEARCH_MATCHES:
+                    truncated = True
+                    break
+        if truncated:
+            break
+    return {"matches": matches, "truncated": truncated, "scanned": scanned}
+
+
 def dir_entry_total(root_path: str, rel_path: str = "") -> int:
     """Total names in a directory (for honest truncation labels when the
     listing itself is capped at MAX_TREE_ENTRIES)."""
