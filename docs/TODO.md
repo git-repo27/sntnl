@@ -34,7 +34,15 @@ Last updated: 2026-07-20 — CONDUCTOR P1-P3 COMPLETE + view-iteration round
       dash-ringed inferred moments, REGISTER CODEX RUN form). Plan:
       docs/superpowers/plans/2026-07-20-codex-bridge.md. Needs service
       restart; live local-fill smoke rides the model-plugged smoke.
-- [ ] NEXT — CHANGES-tab iteration (QUEUE TREE semantics pre-approved).
+- [ ] CHANGES-tab iteration — 3-up candidate sheet AWAITING PICK
+      (`screenshot-refs/changes-tab-iterations.html` + preview):
+      1 = QUEUE TREE (pre-approved: folder groups + tallies, queue bar,
+      dots, ‹ › tree-order walk, commit bar), 2 = COMMIT STAGER (✓ stages
+      files into a zone w/ live template commit draft; APPLY commits the
+      staged set — deliberate slices of a big tree), 3 = STATUS LANES +
+      PEEK (sticky DELETED/NEW/MODIFIED lanes, risk-first order, first
+      hunk peeks inline on engage). Service RESTARTED onto the bridge
+      build 2026-07-20 20:09 (routes live, zero tracebacks).
 - Superseded refinement round (sheets kept):
       · `thisrun-i1-iterations.html` — i1-a AS PITCHED (4-line cards),
         i1-b LIVE TAIL (running agents grow a 3-moment replay tail,
