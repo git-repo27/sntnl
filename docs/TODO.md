@@ -36,9 +36,17 @@ hud-shell == main; fixes are static JS — live on reload, NO restart needed.
 - [x] Harness: snap.py gained --then (ordered post-click actions),
       --wait-for/--wait-for-timeout (Python-side poll), --probe (transient
       UI capture per poll), 590s script timeout.
-- [ ] W1b mono skin for CHANGES lanes (optional taste item, not done).
-- [ ] P2: model selector silently ignored when a chat reuses its persisted
-      session (explicit pick should PATCH the session model on reuse).
+- [x] W1b mono skin SHIPPED (same session, later): lanes = borderless mono
+      ledger + quiet timeline rail (b1+b2 from
+      screenshot-refs/changes-w1b-iterations.html); scoped via new
+      `code-ln-card` class — AGENTS monitor keeps its framed cards; ⊚
+      REVIEW is a bare accent link inside lanes. Harness-verified.
+- [x] P2 FIXED (same session): explicit model pick now PATCHes the reused
+      chat session (model + endpoint) before the run; verified live —
+      PATCH 200, session row updated, run attributed. AUTO still leaves
+      the session's model alone. NOTE: the model picker is host-filtered;
+      with only the 4070 endpoint enabled you must flip the host selector
+      to 4070 to see (and pick) the qwen.
 
 ## View iterations (2026-07-20, after P3) — AWAITING OPERATOR PICK
 

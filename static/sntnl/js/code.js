@@ -1541,6 +1541,18 @@ async function runAgent() {
     // session, so follow-up instructions keep full conversational context.
     // Chat-less runs stay independent (fresh session each).
     let sessionId = state.activeChat?.meta?.session_id || '';
+    if (sessionId && selectedModel()) {
+      // An explicit pick must win over whatever model the reused session
+      // carries — otherwise the selector is silently ignored on reuse.
+      const swap = new FormData();
+      swap.append('model', runModel.modelId);
+      swap.append('endpoint_url', '');
+      if (runModel.endpointId) swap.append('endpoint_id', runModel.endpointId);
+      const swapRes = await fetch(`/api/session/${encodeURIComponent(sessionId)}`, {
+        method: 'PATCH', credentials: 'same-origin', body: swap
+      }).catch(() => null);
+      if (!swapRes?.ok) logLine('✕ model switch on chat session failed — run uses its previous model', 'is-error');
+    }
     if (!sessionId) {
       const sessionRes = await fetch(SESSION_URL, {
         method: 'POST',
@@ -3809,7 +3821,9 @@ function laneCard(run, files, allRuns = []) {
   const meta = run?.meta && typeof run.meta === 'object' ? run.meta : {};
   const status = run?.status || 'manual';
   const card = document.createElement('div');
-  card.className = `code-am-card is-${status === 'manual' ? 'aborted' : status}`;
+  // code-ln-card scopes the W1b mono skin to CHANGES lanes; the AGENTS
+  // monitor keeps the framed code-am-card look.
+  card.className = `code-am-card code-ln-card is-${status === 'manual' ? 'aborted' : status}`;
   const row1 = document.createElement('div');
   row1.className = 'code-am-row1';
   const pulse = document.createElement('span');

@@ -13,9 +13,11 @@ absorbed all old unreviewed work — unclaimed changes now live in their
 own collapsed "unattributed changes" chapter). Fixes are static JS —
 live on reload, NO service restart needed. Gate 5242/4/0. Harness:
 snap.py gained --then / --wait-for / --probe (drive+observe a full
-agent run in one invocation). Remaining taste item: W1b mono skin.
-P2 logged: explicit model pick is ignored when a chat reuses its
-persisted session.
+agent run in one invocation). Later same session: W1b mono skin SHIPPED
+(lanes = borderless mono ledger + rail, scoped by `code-ln-card`) and
+the model-pick-on-reuse P2 FIXED (explicit pick PATCHes the chat
+session; AUTO leaves it alone) — both harness-verified, gate 5242/4/0.
+The CODE cockpit backlog is EMPTY.
 
 ## CODE cockpit — CONDUCTOR sidebar (CURRENT WORK)
 

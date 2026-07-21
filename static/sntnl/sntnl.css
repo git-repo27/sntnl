@@ -3322,6 +3322,42 @@ button.code-touched-item:hover { color: var(--accent); background: var(--panel-s
   letter-spacing: 0.08em;
 }
 .code-ln-vitals.is-live { border-left-color: var(--accent); }
+
+/* ── W1b mono skin (lanes only): borderless ledger + timeline rail.
+   b1: no card chrome, ink only where work is. b2: one quiet rail line
+   down the lane; the header pulse and the row review-dots sit on it as
+   state nodes. screenshot-refs/changes-w1b-iterations.html. ── */
+.code-ln-card {
+  position: relative;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 2px 0 2px 16px;
+  margin-bottom: 12px;
+  cursor: default;
+}
+.code-ln-card::before {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 17px;
+  bottom: 6px;
+  width: 1px;
+  background: var(--hairline-strong);
+}
+.code-ln-card.is-running::before { background: var(--accent-line); }
+.code-ln-card .code-am-row1 { margin-left: -16px; }
+.code-ln-card .code-am-row1 .code-tl-rowname { color: var(--text-hi); font-weight: 600; }
+.code-ln-card .code-am-tail { border-left: 0; margin: 3px 0 0; padding-left: 0; }
+.code-ln-card .code-am-tail .code-tl-row { margin-left: -16px; }
+.code-ln-card .code-ln-meta { margin-left: 0; }
+.code-ln-card .code-ln-rev {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0;
+}
+.code-ln-card .code-ln-rev:hover { background: transparent; text-decoration: underline; }
 .code-am-cov { color: var(--text-dim); font-size: 11px; }
 .code-sb-mo.is-inferred::before { border-style: dashed; background: transparent; }
 .code-am-register { margin-top: 10px; }
