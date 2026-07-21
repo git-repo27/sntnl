@@ -2915,7 +2915,7 @@ function thisRunReplay(run, calls, files) {
   calls.forEach((c, i) => {
     const mo = document.createElement('div');
     const isWrite = c.t === 'write_file' || c.t === 'edit_file';
-    mo.className = `code-sb-mo${isWrite ? ' is-write' : ''}${c.ok === false ? ' is-fail' : ''}`;
+    mo.className = `code-sb-mo${isWrite ? ' is-write' : ''}${c.ok === false ? ' is-fail' : ''}${c.inf ? ' is-inferred' : ''}`;
     const row = document.createElement('div');
     row.className = 'code-tl-row';
     row.setAttribute('role', 'button');
@@ -3029,8 +3029,7 @@ function externalDocLinks(run) {
   if (!external) return null;
   const links = document.createElement('div');
   links.className = 'code-am-links';
-  for (const [kind, label] of [['prompt', 'prompt'], ['log', 'run log']]) {
-    if (!external[`${kind}_path`]) continue;
+  const addLink = (label, onClick) => {
     const lk = document.createElement('span');
     lk.className = 'code-sb-lk';
     lk.textContent = label;
@@ -3038,11 +3037,102 @@ function externalDocLinks(run) {
     lk.tabIndex = 0;
     lk.addEventListener('click', (event) => {
       event.stopPropagation();
-      openExternalDoc(run.id, kind);
+      onClick();
     });
     links.appendChild(lk);
+  };
+  for (const [kind, label] of [['prompt', 'prompt'], ['log', 'run log']]) {
+    if (external[`${kind}_path`]) addLink(label, () => openExternalDoc(run.id, kind));
+  }
+  if (external.log_path) {
+    const parse = external.parse;
+    if (!parse) {
+      addLink('parse log', () => parseExternalLog(run.id, 'deterministic'));
+    } else {
+      const cov = document.createElement('span');
+      cov.className = 'code-am-cov';
+      const pct = Math.round((parse.coverage ?? 1) * 100);
+      cov.textContent = `telemetry ${pct}%${parse.local_filled ? ` +${parse.local_filled} filled` : ''}`;
+      links.appendChild(cov);
+      addLink('re-parse', () => parseExternalLog(run.id, 'deterministic'));
+      const unresolved = (run.meta?.calls || []).some((c) => c.inf && !c.llm);
+      if (unresolved) addLink('fill gaps (local)', () => parseExternalLog(run.id, 'local'));
+    }
   }
   return links.childElementCount ? links : null;
+}
+
+async function parseExternalLog(runId, mode) {
+  try {
+    flashStatus(mode === 'local' ? 'FILLING GAPS (LOCAL MODEL)…' : 'PARSING LOG…');
+    await fetchJson(`/api/sntnl/workspace/runs/${encodeURIComponent(runId)}/parse-log`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode })
+    });
+    flashStatus('PARSED');
+    if (state.thisRun) await renderThisRunView();
+    else if (state.runsOpen) await loadRuns();
+  } catch (error) {
+    flashStatus(`PARSE: ${error.message}`, true);
+  }
+}
+
+// Minimal registration for a headless codex run: instruction + file paths.
+function registerCodexForm() {
+  const box = document.createElement('div');
+  box.className = 'code-am-register';
+  const head = document.createElement('button');
+  head.type = 'button';
+  head.className = 'code-touched-head';
+  const chev = document.createElement('span');
+  chev.className = 'code-project-caret';
+  chev.textContent = '▸';
+  head.append(chev, 'REGISTER CODEX RUN');
+  const form = document.createElement('div');
+  form.hidden = true;
+  head.addEventListener('click', () => {
+    form.hidden = !form.hidden;
+    chev.textContent = form.hidden ? '▸' : '▾';
+  });
+  const field = (placeholder) => {
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'code-am-input';
+    input.placeholder = placeholder;
+    form.appendChild(input);
+    return input;
+  };
+  const instruction = field('instruction (what was the run asked to do)');
+  const promptPath = field('prompt file path (…-prompt.txt)');
+  const logPath = field('run log path (…-codex-run.log)');
+  const submit = document.createElement('button');
+  submit.type = 'button';
+  submit.className = 'hud-mini-button';
+  submit.textContent = 'REGISTER';
+  submit.addEventListener('click', async () => {
+    try {
+      const created = await fetchJson(
+        `/api/sntnl/workspace/${encodeURIComponent(state.rootId)}/external-runs`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            instruction: instruction.value.trim(),
+            prompt_path: promptPath.value.trim() || null,
+            log_path: logPath.value.trim() || null,
+            chat_id: state.activeChat?.id || null
+          })
+        });
+      flashStatus(`REGISTERED ${created.id}`);
+      if (created.meta?.external?.log_path) await parseExternalLog(created.id, 'deterministic');
+      else if (state.thisRun) await renderThisRunView();
+    } catch (error) {
+      flashStatus(`REGISTER: ${error.message}`, true);
+    }
+  });
+  form.appendChild(submit);
+  box.append(head, form);
+  return box;
 }
 
 function agentCard(run) {
@@ -3150,9 +3240,11 @@ function agentsMonitor(runs) {
   const shown = runs.slice(0, 5);
   if (!shown.length) {
     box.appendChild(runMessage('NO AGENT RUNS YET'));
+    box.appendChild(registerCodexForm());
     return box;
   }
   for (const run of shown) box.appendChild(agentCard(run));
+  box.appendChild(registerCodexForm());
   return box;
 }
 

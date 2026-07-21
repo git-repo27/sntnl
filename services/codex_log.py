@@ -76,6 +76,7 @@ def parse_codex_log(text: str, start_line: int = 0) -> Dict[str, Any]:
                 "n": command.strip()[:160],
                 "ok": ok if ok is not None else True,
                 "ts": None,
+                "ln": i,  # exec-marker line — anchors local-fill windows
             }
             if ok is None:
                 call["inf"] = True  # status line missing → outcome inferred

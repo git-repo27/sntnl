@@ -3234,7 +3234,23 @@ button.code-touched-item:hover { color: var(--accent); background: var(--panel-s
 .code-am-times { flex: 0 0 auto; color: var(--text-dim); font-size: 11px; white-space: nowrap; }
 .code-am-row2 .code-sb-lk { flex: 0 0 auto; font-size: 11px; }
 .code-am-detail { margin-top: 4px; color: var(--text-lo); font-size: 11.5px; }
-.code-am-links { display: flex; gap: 10px; margin-top: 4px; font-size: 11px; }
+.code-am-links { display: flex; gap: 10px; margin-top: 4px; font-size: 11px; flex-wrap: wrap; align-items: baseline; }
+.code-am-cov { color: var(--text-dim); font-size: 11px; }
+.code-sb-mo.is-inferred::before { border-style: dashed; background: transparent; }
+.code-am-register { margin-top: 10px; }
+.code-am-input {
+  display: block;
+  width: 100%;
+  margin-top: 5px;
+  padding: 3px 8px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 3px;
+  background: var(--shade-soft);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+.code-am-register .hud-mini-button { margin-top: 6px; }
 
 .code-cd-gate { color: var(--good); }
 .code-cd-gate.is-bad { color: var(--danger); }
