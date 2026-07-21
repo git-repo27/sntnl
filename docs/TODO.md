@@ -47,7 +47,14 @@ Last updated: 2026-07-20 — CONDUCTOR P1-P3 COMPLETE + view-iteration round
       · changes-5-provenance-iterations.html — 5a flat lanes · 5b LANE
         CARDS (monitor-language cards w/ gate, APPLY LANE, doc links) ·
         5c TIMELINE BRAID (chronological segments by producer).
-      All +preview PNGs.
+      All +preview PNGs. CROSS-BREEDS (operator-requested) on
+      changes-crossbreed-iterations.html (+preview): A = LANE-CARD STAGER
+      (5b×2c×4c — lane cards stage as units, red-gate lanes withhold the
+      shortcut, DEBT band w/ bulk verbs), B = FRESH SLICES (2b×4b×5 —
+      multi-slice staging over a freshness-ordered pending list w/ decay
+      bars + provenance tags + DEBT LINE), C = BRAID STAGER (5c×2a×4a —
+      chronological segments stage as units, draft composes from staged
+      segment names).
 - Superseded first-round sheet AWAITING PICK note:
       (`screenshot-refs/changes-tab-iterations.html` + preview):
       1 = QUEUE TREE (pre-approved: folder groups + tallies, queue bar,
