@@ -240,7 +240,7 @@ class SessionManager:
         message.metadata.pop("_db_id", None)
 
         msg_id = str(uuid.uuid4())
-        msg_time = datetime.utcnow()
+        msg_time = datetime.now(timezone.utc).replace(tzinfo=None)
         message.metadata.setdefault("timestamp", _message_timestamp_iso(msg_time))
 
         last_error = None

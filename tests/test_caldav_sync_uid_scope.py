@@ -2,7 +2,7 @@
 import tempfile
 import sys
 import types
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import create_engine
@@ -144,7 +144,7 @@ class _FakeRemoteCalendar:
         self._hour = hour
 
     def date_search(self, start, end, expand=False):
-        day = datetime.utcnow() + timedelta(days=2)
+        day = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=2)
         begins = day.replace(hour=self._hour, minute=0, second=0, microsecond=0)
         finishes = begins + timedelta(hours=1)
         data = (
