@@ -419,8 +419,10 @@
           </div>
           <div class="code-settings-sect">KEYS</div>
           <div class="code-settings-keys" aria-label="Keyboard shortcuts">
-            <span>CTRL+P</span><span>open file</span>
+            <span>CTRL+P</span><span>open file · '&gt;' for actions</span>
+            <span>F1</span><span>actions palette</span>
             <span>CTRL+SHIFT+F</span><span>search project</span>
+            <span>↑ IN EMPTY BOX</span><span>recall past instructions</span>
             <span>CTRL+B</span><span>fold explorer</span>
             <span>CTRL+ALT+B</span><span>fold agent pane</span>
             <span>A / R</span><span>apply / reject</span>
@@ -524,6 +526,8 @@
             <button id="code-run" class="hud-mini-button code-run-primary" type="button">RUN AGENT</button>
             <button id="code-stop" class="hud-mini-button is-danger" type="button" hidden
               title="Stop the running agent — the run is kept and marked aborted">■ STOP</button>
+            <button id="code-queue-next" class="hud-mini-button" type="button" hidden
+              title="Park this instruction — it launches when the current run finishes clean">QUEUE ›</button>
             <button id="code-run-mode" class="hud-mini-button code-run-mode" type="button"
               aria-pressed="false" aria-label="Run mode: edit">EDIT</button>
             <button id="code-isolated" class="hud-mini-button code-isolated" type="button"
@@ -536,6 +540,7 @@
           </div>
           <button id="code-restore-pre-run" class="hud-mini-button is-danger code-restore" type="button" hidden>RESTORE PRE-RUN</button>
         </div>
+        <div id="code-run-queue" class="code-run-queue" hidden></div>
         <div id="code-agent-log" class="code-agent-log" aria-live="polite"></div>
         <div id="code-touched-row" class="code-touched-row" hidden></div>
         <div id="code-review-strip" class="code-review-strip" hidden>

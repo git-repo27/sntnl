@@ -86,6 +86,8 @@ const refs = {
   commitMsg: document.getElementById('code-commit-msg'),
   applyAll: document.getElementById('code-apply-all'),
   rejectAll: document.getElementById('code-reject-all'),
+  queueNext: document.getElementById('code-queue-next'),
+  runQueue: document.getElementById('code-run-queue'),
   worktreeStrip: document.getElementById('code-worktree-strip'),
   worktreeCount: document.getElementById('code-worktree-count'),
   worktreeList: document.getElementById('code-worktree-list'),
@@ -2325,8 +2327,11 @@ function ensurePalette() {
   palette.list = list;
   input.addEventListener('input', () => {
     palette.sel = 0;
-    if (palette.mode === 'files') renderPaletteFiles();
-    else {
+    if (palette.mode === 'files') {
+      // VS Code muscle memory: a leading ">" flips quick-open into actions.
+      if (input.value.trimStart().startsWith('>')) renderPaletteActions();
+      else renderPaletteFiles();
+    } else {
       window.clearTimeout(palette.timer);
       palette.timer = window.setTimeout(renderPaletteSearch, 400);
     }
@@ -2366,6 +2371,54 @@ function paletteRow(main, side, onOpen) {
   }
   row.addEventListener('click', () => { closePalette(); onOpen(); });
   return row;
+}
+
+// Curated command list for the ">" actions mode — every entry is an
+// existing control, made reachable without hunting for its button.
+function paletteActions() {
+  const actions = [
+    { label: 'EDITOR: SPLIT RIGHT', side: '⫽', fn: () => applySplit('v', state.split?.ratio ?? 0.5) },
+    { label: 'EDITOR: SPLIT DOWN', side: '⫟', fn: () => applySplit('h', state.split?.ratio ?? 0.5) },
+    { label: 'VIEW: EDITOR', side: 'center tab', fn: () => setCenterTab('editor') },
+    { label: 'VIEW: TERMINAL', side: 'center tab', fn: () => setCenterTab('terminal') },
+    { label: 'VIEW: CAUSE MAP', side: 'center tab', fn: () => setCenterTab('causemap') },
+    { label: 'TERMINAL: TOGGLE BOTTOM DOCK', side: '⇓ / ⇱', fn: toggleTermDock },
+    { label: 'TERMINAL: NEW', side: '+', fn: () => { if (!termDocked()) setCenterTab('terminal'); newCodeTerminal(); } },
+    { label: 'EXPLORER: FOLD / UNFOLD', side: 'ctrl+b', fn: () => togglePane('tree') },
+    { label: 'AGENT PANE: FOLD / UNFOLD', side: 'ctrl+alt+b', fn: () => togglePane('rail') },
+    { label: 'CHANGES: RESCAN', side: '↻', fn: () => scanChanges({ quiet: false }) },
+    { label: 'VIEW: CHANGES', side: 'rail', fn: () => refs.scan?.click() },
+    { label: 'VIEW: RUNS', side: 'rail', fn: () => refs.runs?.click() },
+    { label: `GUIDE: TURN ${guideOn() ? 'OFF' : 'ON'}`, side: 'plain words', fn: () => {
+      try { localStorage.setItem(GUIDE_KEY, guideOn() ? '0' : '1'); } catch (_) { /* private mode */ }
+      if (state.centerTab === 'causemap') renderCauseMap();
+    } },
+    { label: `CAUSE MAP: ${causeLens() === 'loom' ? 'CONSTELLATION' : 'LOOM'} LENS`, side: '✦ / ☰', fn: () => {
+      storeSet(CM_LENS_KEY, causeLens() === 'loom' ? 'constellation' : 'loom');
+      if (state.centerTab === 'causemap') renderCauseMap();
+    } },
+    { label: 'SETTINGS: OPEN', side: '⚙', fn: () => toggleSettings(true) },
+    { label: 'LAYOUT: RESET PANES + SPLITS', side: 'settings', fn: resetCodeLayout }
+  ];
+  if (state.split) actions.splice(2, 0, { label: 'EDITOR: CLOSE SPLIT', side: '×', fn: () => refs.splitClose?.click() });
+  return actions;
+}
+
+function renderPaletteActions() {
+  const query = palette.input.value.trimStart().replace(/^>/, '').trim();
+  const all = paletteActions();
+  const scored = !query
+    ? all
+    : all
+      .map((a) => ({ ...a, score: fuzzyScore(query, a.label) }))
+      .filter((a) => a.score >= 0)
+      .sort((a, b) => b.score - a.score);
+  palette.list.replaceChildren();
+  for (const action of scored) {
+    palette.list.appendChild(paletteRow(action.label, action.side, action.fn));
+  }
+  if (!scored.length) palette.list.appendChild(paletteRow('no matching action', '', () => {}));
+  paintPaletteSel();
 }
 
 async function renderPaletteFiles() {
@@ -2430,10 +2483,17 @@ function openPalette(mode) {
   palette.el.hidden = false;
   palette.input.value = '';
   palette.input.placeholder = mode === 'files'
-    ? 'jump to a file — fuzzy match' : 'search in project — literal, case-insensitive';
+    ? "jump to a file — fuzzy match · '>' for actions" : 'search in project — literal, case-insensitive';
   palette.list.replaceChildren();
   if (mode === 'files') renderPaletteFiles();
   palette.input.focus();
+}
+
+// F1 = straight to actions (Firefox owns Ctrl+Shift+P, so it can't be that).
+function openActionsPalette() {
+  openPalette('files');
+  palette.input.value = '>';
+  renderPaletteActions();
 }
 
 function closePalette() {
@@ -3224,10 +3284,149 @@ function setLaunchControlsLocked(locked) {
   if (refs.hostSelect) refs.hostSelect.disabled = locked;
 }
 
+// ── run queue: turn-scheduled follow-ups ──
+// Park instructions while a run is in flight; each launches when the
+// current run finishes CLEAN. A failed or stopped run pauses the queue —
+// follow-ups never barrel on over a wreck. Session-only, local models
+// only (the same RUN AGENT path — no metered engines are reachable here).
+const runQueue = { items: [], paused: false };
+
+function renderRunQueue() {
+  const box = refs.runQueue;
+  if (!box) return;
+  box.replaceChildren();
+  box.hidden = !runQueue.items.length && !runQueue.paused;
+  if (box.hidden) return;
+  const label = document.createElement('div');
+  label.className = 'code-rq-label';
+  label.textContent = runQueue.paused
+    ? 'QUEUE PAUSED — LAST RUN DID NOT FINISH CLEAN'
+    : 'QUEUED — LAUNCHES WHEN THIS RUN ENDS CLEAN';
+  if (runQueue.paused) label.classList.add('is-paused');
+  box.appendChild(label);
+  runQueue.items.forEach((item, i) => {
+    const chip = document.createElement('div');
+    chip.className = 'code-rq-chip';
+    const n = document.createElement('span');
+    n.className = 'code-rq-n';
+    n.textContent = String(i + 1);
+    const text = document.createElement('span');
+    text.className = 'code-rq-text';
+    text.textContent = item.instruction;
+    text.title = item.instruction;
+    const tag = document.createElement('span');
+    tag.className = 'code-rq-tag';
+    tag.textContent = `${item.runMode.toUpperCase()}${item.isolated ? ' · ISO' : ''}`;
+    const x = document.createElement('button');
+    x.type = 'button';
+    x.className = 'code-rq-x';
+    x.textContent = '×';
+    x.setAttribute('aria-label', `Remove queued instruction ${i + 1}`);
+    x.addEventListener('click', () => {
+      runQueue.items.splice(i, 1);
+      if (!runQueue.items.length) runQueue.paused = false;
+      renderRunQueue();
+    });
+    chip.append(n, text, tag, x);
+    box.appendChild(chip);
+  });
+  if (runQueue.paused && runQueue.items.length) {
+    const row = document.createElement('div');
+    row.className = 'code-rq-actions';
+    const resume = document.createElement('button');
+    resume.type = 'button';
+    resume.className = 'hud-mini-button';
+    resume.textContent = 'RESUME QUEUE';
+    resume.addEventListener('click', () => {
+      runQueue.paused = false;
+      renderRunQueue();
+      if (!state.running) launchNextQueued();
+    });
+    const clear = document.createElement('button');
+    clear.type = 'button';
+    clear.className = 'hud-mini-button is-danger';
+    clear.textContent = 'CLEAR';
+    clear.addEventListener('click', () => {
+      runQueue.items = [];
+      runQueue.paused = false;
+      renderRunQueue();
+    });
+    row.append(resume, clear);
+    box.appendChild(row);
+  }
+}
+
+function queueNextInstruction() {
+  const text = refs.instruction?.value.trim();
+  if (!text) { flashStatus('NOTHING TO QUEUE — type the follow-up first', true); return; }
+  runQueue.items.push({ instruction: text, runMode: state.runMode, isolated: state.isolated });
+  refs.instruction.value = '';
+  renderRunQueue();
+  flashStatus(`QUEUED #${runQueue.items.length} — launches after this run`);
+  // Race guard: if the run finalized in the same breath (its queue check
+  // ran before this item existed), drain now instead of stranding it.
+  if (!state.running && !runQueue.paused) launchNextQueued();
+}
+
+function launchNextQueued() {
+  if (state.running || runQueue.paused || !runQueue.items.length) return;
+  const item = runQueue.items.shift();
+  renderRunQueue();
+  if (refs.instruction) refs.instruction.value = item.instruction;
+  setRunMode(item.runMode);
+  setIsolated(item.isolated);
+  flashStatus('QUEUED RUN LAUNCHING…');
+  window.setTimeout(() => { runAgent(); }, 400);
+}
+
+// ── instruction history: the box remembers what was asked (per root) ──
+// Shell semantics: ↑ from an empty box walks backward, Esc restores the
+// draft. Recorded at launch, capped at 50, newest first.
+const instrHist = { nav: -1, draft: '' };
+
+function instrHistKey() { return `sntnl-code-instr-hist:${state.rootId || ''}`; }
+
+function instrHistList() {
+  try { return JSON.parse(storeGet(instrHistKey()) || '[]').filter((x) => typeof x === 'string'); }
+  catch (_) { return []; }
+}
+
+function recordInstruction(text) {
+  const list = instrHistList();
+  if (list[0] === text) return; // consecutive repeat adds nothing
+  list.unshift(text);
+  storeSet(instrHistKey(), JSON.stringify(list.slice(0, 50)));
+}
+
+function instrHistStep(delta) {
+  const list = instrHistList();
+  if (!list.length || !refs.instruction) return false;
+  if (instrHist.nav === -1) {
+    if (delta < 0) return false; // ↓ before any ↑ does nothing
+    instrHist.draft = refs.instruction.value;
+  }
+  const next = instrHist.nav + delta;
+  if (next < -1) return true; // already at the draft end
+  if (next >= list.length) return true; // already at the oldest
+  instrHist.nav = next;
+  refs.instruction.value = next === -1 ? instrHist.draft : list[next];
+  return true;
+}
+
+function instrHistExit(restoreDraft) {
+  if (instrHist.nav === -1) return false;
+  if (restoreDraft && refs.instruction) refs.instruction.value = instrHist.draft;
+  instrHist.nav = -1;
+  instrHist.draft = '';
+  return true;
+}
+
 async function runAgent() {
   const root = currentRoot();
   const instruction = refs.instruction.value.trim();
   if (!root || !instruction || state.running) return;
+  recordInstruction(instruction);
+  instrHistExit(false);
   const runRootId = state.rootId;
   const runId = `r${Date.now().toString(36)}`;
   const runSkills = [...state.selectedSkills];
@@ -3254,6 +3453,7 @@ async function runAgent() {
   state.stopRequested = false;
   refs.run.disabled = true;
   if (refs.stop) refs.stop.hidden = false;
+  if (refs.queueNext) refs.queueNext.hidden = false;
   setLaunchControlsLocked(true);
   refs.agentLog.replaceChildren();
   state.openTools = [];
@@ -3286,8 +3486,11 @@ async function runAgent() {
       setStatus('ISOLATION FAILED', true);
       state.running = false;
       refs.run.disabled = false;
+      if (refs.stop) refs.stop.hidden = true;
+      if (refs.queueNext) refs.queueNext.hidden = true;
       setLaunchControlsLocked(false);
       updateCheckpointControls();
+      if (runQueue.items.length) { runQueue.paused = true; renderRunQueue(); }
       await refreshWorktreeStrip();
       return;
     }
@@ -3593,8 +3796,19 @@ async function runAgent() {
     state.running = false;
     refs.run.disabled = false;
     if (refs.stop) refs.stop.hidden = true;
+    if (refs.queueNext) refs.queueNext.hidden = true;
     setLaunchControlsLocked(false);
     updateCheckpointControls();
+    // Turn-scheduled follow-ups: a clean finish launches the next queued
+    // instruction; anything else parks the queue for a human look.
+    if (runQueue.items.length) {
+      if (runStatus === 'done' && !runStoppedEarly && !state.stopRequested) {
+        launchNextQueued();
+      } else {
+        runQueue.paused = true;
+        renderRunQueue();
+      }
+    }
   }
 }
 
@@ -6697,6 +6911,19 @@ function initCodePanel() {
   });
   if (typeof window.sntnlGetHost === 'function') setCodeHost(window.sntnlGetHost(), false);
   refs.instruction?.addEventListener('input', updateSkillPicker);
+  // Typing while walking history makes the recalled text the new working
+  // draft — navigation ends, nothing is restored over the edit.
+  refs.instruction?.addEventListener('input', () => { instrHist.nav = -1; });
+  refs.instruction?.addEventListener('keydown', (event) => {
+    if (state.skillToken && !refs.skillPicker?.hidden) return; // picker owns keys
+    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+      const navigating = instrHist.nav !== -1;
+      if (!navigating && refs.instruction.value.trim() !== '') return; // free cursor movement in a draft
+      if (instrHistStep(event.key === 'ArrowUp' ? 1 : -1)) event.preventDefault();
+    } else if (event.key === 'Escape' && instrHistExit(true)) {
+      event.preventDefault();
+    }
+  });
   refs.instruction?.addEventListener('keydown', (event) => {
     if (!state.skillToken || refs.skillPicker?.hidden) return;
     const matches = skillMatches();
@@ -6751,6 +6978,7 @@ function initCodePanel() {
   });
   refs.worktreeDiscard?.addEventListener('click', discardStaleWorktrees);
   refs.worktreeCount?.addEventListener('click', toggleWorktreeList);
+  refs.queueNext?.addEventListener('click', queueNextInstruction);
   refs.reviewSend?.addEventListener('click', sendCommentsToAgent);
   refs.reviewClear?.addEventListener('click', clearReviewComments);
   refs.tabFiles?.addEventListener('click', () => setSideTab('files'));
@@ -6799,6 +7027,11 @@ function initCodePanel() {
     if (event.code === 'KeyF' && (event.ctrlKey || event.metaKey) && event.shiftKey && !refs.panel.hidden) {
       event.preventDefault();
       openPalette('search');
+      return;
+    }
+    if (event.key === 'F1' && !refs.panel.hidden) {
+      event.preventDefault();
+      openActionsPalette();
       return;
     }
     // IDE sidebar toggles (VS Code muscle memory): Ctrl+B = explorer,
@@ -6874,5 +7107,8 @@ window.sntnlCode = {
   // Harness seam (like window.sntnlVoiceStream): the browser rig drives
   // session-only states (THIS RUN needs an in-session lastRun) that clicks
   // alone can't reach. Admin-only page; no behavior rides on this.
-  debug: { state: () => state, renderThisRunView, updateCheckpointControls, codeTerm, termLinkToWorkspacePath }
+  debug: {
+    state: () => state, renderThisRunView, updateCheckpointControls, codeTerm,
+    termLinkToWorkspacePath, runQueue, renderRunQueue
+  }
 };
