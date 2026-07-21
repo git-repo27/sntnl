@@ -508,42 +508,93 @@ function autoModel() {
   return offHost || offline;
 }
 
-// ── resizable panes ──
+// ── resizable panes (VS Code-grade sashes: snap-collapse + reveal) ──
+// Feel contract (docs/research/2026-07-21-cursor-vscode-layout-ux.md):
+// dragging a sash past HALF the pane's minimum snaps it closed (width 0);
+// the 4px sash stays grabbable at the edge, and dragging back out past the
+// same threshold snaps it open at min, then tracks. No animation anywhere.
+
+function paneCollapseKey(which) { return `${PANE_LIMITS[which].key}-collapsed`; }
+
+function paneCollapsed(which) {
+  return localStorage.getItem(paneCollapseKey(which)) === '1';
+}
+
+function paneWidthOf(which) {
+  const cfg = PANE_LIMITS[which];
+  const main = document.querySelector('.code-main');
+  if (!main) return cfg.def;
+  const raw = parseInt(getComputedStyle(main).getPropertyValue(cfg.cssVar), 10);
+  return Number.isNaN(raw) ? cfg.def : raw;
+}
 
 function applyPaneWidth(which, px) {
   const cfg = PANE_LIMITS[which];
   const clamped = Math.max(cfg.min, Math.min(cfg.max, Math.round(px)));
   document.querySelector('.code-main')?.style.setProperty(cfg.cssVar, `${clamped}px`);
+  localStorage.removeItem(paneCollapseKey(which));
   return clamped;
+}
+
+function collapsePane(which) {
+  document.querySelector('.code-main')?.style.setProperty(PANE_LIMITS[which].cssVar, '0px');
+  localStorage.setItem(paneCollapseKey(which), '1');
+}
+
+function togglePane(which) {
+  if (paneCollapsed(which) || paneWidthOf(which) === 0) {
+    const saved = parseInt(localStorage.getItem(PANE_LIMITS[which].key) || '', 10);
+    applyPaneWidth(which, Number.isNaN(saved) ? PANE_LIMITS[which].def : saved);
+  } else {
+    collapsePane(which);
+  }
+}
+
+function restorePaneLayout(which) {
+  if (paneCollapsed(which)) {
+    document.querySelector('.code-main')?.style.setProperty(PANE_LIMITS[which].cssVar, '0px');
+    return;
+  }
+  const saved = parseInt(localStorage.getItem(PANE_LIMITS[which].key) || '', 10);
+  if (!Number.isNaN(saved)) applyPaneWidth(which, saved);
 }
 
 function initPaneResizer(divider, which) {
   if (!divider) return;
   const cfg = PANE_LIMITS[which];
-  const saved = parseInt(localStorage.getItem(cfg.key) || '', 10);
-  if (!Number.isNaN(saved)) applyPaneWidth(which, saved);
+  restorePaneLayout(which);
   divider.addEventListener('pointerdown', (event) => {
     event.preventDefault();
     try { divider.setPointerCapture(event.pointerId); } catch (_) { /* synthetic/stale pointer */ }
     divider.classList.add('is-dragging');
     document.body.classList.add('is-code-resizing');
     const startX = event.clientX;
-    const startW = parseInt(getComputedStyle(document.querySelector('.code-main'))
-      .getPropertyValue(cfg.cssVar), 10) || cfg.def;
+    const startW = paneWidthOf(which);
     const onMove = (move) => {
       const delta = which === 'tree' ? move.clientX - startX : startX - move.clientX;
-      applyPaneWidth(which, startW + delta);
+      const raw = startW + delta;
+      // Snap zone: below half-min the pane is closed; crossing back out
+      // reopens at min and then tracks the pointer. Live during the drag.
+      if (raw < cfg.min / 2) {
+        collapsePane(which);
+        divider.classList.add('is-at-min');
+      } else {
+        const applied = applyPaneWidth(which, raw);
+        divider.classList.toggle('is-at-min', applied === cfg.min && raw < cfg.min);
+        divider.classList.toggle('is-at-max', applied === cfg.max && raw > cfg.max);
+      }
     };
     const onUp = () => {
-      divider.classList.remove('is-dragging');
+      divider.classList.remove('is-dragging', 'is-at-min', 'is-at-max');
       document.body.classList.remove('is-code-resizing');
       divider.removeEventListener('pointermove', onMove);
       divider.removeEventListener('pointerup', onUp);
       divider.removeEventListener('pointercancel', onUp);
       divider.removeEventListener('lostpointercapture', onUp);
-      const main = document.querySelector('.code-main');
-      const current = parseInt(getComputedStyle(main).getPropertyValue(cfg.cssVar), 10);
-      if (!Number.isNaN(current)) localStorage.setItem(cfg.key, String(current));
+      // Persist the open width only — collapse state has its own key, so
+      // reopening restores the last real width.
+      const current = paneWidthOf(which);
+      if (current >= cfg.min) localStorage.setItem(cfg.key, String(current));
     };
     divider.addEventListener('pointermove', onMove);
     divider.addEventListener('pointerup', onUp);
@@ -559,10 +610,11 @@ function initPaneResizer(divider, which) {
   // Scroll on a divider resizes its pane — no drag precision needed.
   divider.addEventListener('wheel', (event) => {
     event.preventDefault();
-    const main = document.querySelector('.code-main');
-    const current = parseInt(getComputedStyle(main).getPropertyValue(cfg.cssVar), 10) || cfg.def;
+    const current = paneCollapsed(which) ? 0 : paneWidthOf(which);
     const step = event.deltaY > 0 ? -32 : 32;
-    const applied = applyPaneWidth(which, current + step);
+    const raw = current + step;
+    if (raw < cfg.min / 2) { collapsePane(which); return; }
+    const applied = applyPaneWidth(which, raw);
     localStorage.setItem(cfg.key, String(applied));
   }, { passive: false });
 }
@@ -4557,6 +4609,13 @@ function initCodePanel() {
     if (event.code === 'KeyS' && (event.ctrlKey || event.metaKey) && !refs.panel.hidden) {
       event.preventDefault();
       saveFile();
+    }
+    // IDE sidebar toggles (VS Code muscle memory): Ctrl+B = explorer,
+    // Ctrl+Alt+B = agent pane. Only while the CODE panel is open.
+    if (event.code === 'KeyB' && (event.ctrlKey || event.metaKey) && !refs.panel.hidden) {
+      event.preventDefault();
+      togglePane(event.altKey ? 'rail' : 'tree');
+      return;
     }
     // Desk verdict keys: only while the center review walk is open and the
     // operator isn't typing somewhere.

@@ -2347,11 +2347,21 @@ body.is-dock-resizing { user-select: none; cursor: ns-resize; }
 .code-divider {
   cursor: col-resize;
   background: transparent;
-  transition: background 0.15s ease;
 }
-.code-divider:hover,
-.code-divider.is-dragging { background: var(--accent-line); }
+/* VS Code feel: hover highlight arrives late (casual passes don't flash),
+   fades fast; an active drag highlights immediately with no delay. */
+.code-divider:hover {
+  background: var(--accent-line);
+  transition: background 0.1s ease-out 0.3s;
+}
+.code-divider.is-dragging { background: var(--accent-line); transition: none; }
+.code-divider.is-at-min { cursor: e-resize; }
+.code-divider.is-at-max { cursor: w-resize; }
 body.is-code-resizing { user-select: none; cursor: col-resize; }
+/* A collapsed pane's grid column is 0px — its content must clip fully so
+   the 4px sash at the edge stays the only visible remnant. */
+.code-main > .code-tree-pane,
+.code-main > .code-agent-pane { min-width: 0; overflow: hidden; }
 
 .code-side-tabs { display: inline-flex; gap: 0; border: 1px solid var(--border); border-radius: 3px; overflow: hidden; }
 .code-side-tab {
