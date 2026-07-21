@@ -41,8 +41,11 @@ Last updated: 2026-07-20 — CONDUCTOR P1-P3 COMPLETE + view-iteration round
       into a STAGED zone, commit bar = APPLY STAGED (n); ⊚ REVIEW =
       one-click PLAN-mode review agent per lane; desk keys a/r/j/k in
       the center walk. Worktree view keeps flat cards. Frontend live on
-      reload; mtime change needs restart. NEXT candidates: verdict chips
-      when review runs land; W1b mono skin; vitals strip.
+      reload; mtime change needs restart. Verdict chips + vitals strip SHIPPED @ cf38bc3
+      (review_of linkage, chip = review run's last words, breathing
+      vitals line). Frontend COMPLETE — cold start = backend wiring only:
+      service restart (mtime ages), model-plugged smokes (⊚ dispatch,
+      autopilot auto-apply, local log-fill). W1b mono skin = optional.
 - [ ] (superseded) CHANGES-tab FINALIST round (operator kept 2 stager / 4 freshness /
       5 provenance) — 3 variants each, AWAITING PICK:
       · changes-2-stager-iterations.html — 2a as pitched · 2b MULTI-SLICE

@@ -8,9 +8,10 @@ CHANGES tab rebuilt as 5b2a4a v1 provenance lanes (staged zone, ⊚
 one-click PLAN-mode review dispatch, mtime freshness, a/r/j/k verdict
 keys). Service runs the P3+bridge build; ONE MORE RESTART picks up the
 git_changes mtime field (ages show then). Design exploration sheets
-(~20) in screenshot-refs/. NEXT: review-verdict chips on lanes, W1b
-mono skin option, vitals strip, model-plugged smoke (incl live
-autopilot auto-apply + local log-fill). Detail: docs/TODO.md top.
+(~20) in screenshot-refs/. Verdict chips + vitals strip ALSO shipped @ cf38bc3 —
+frontend COMPLETE. Cold start = backend wiring only: service restart
+(mtime ages live then), model-plugged smokes (⊚ review dispatch,
+autopilot auto-apply, codex local log-fill). W1b mono skin optional. Detail: docs/TODO.md top.
 
 ## CODE cockpit — CONDUCTOR sidebar (CURRENT WORK)
 
