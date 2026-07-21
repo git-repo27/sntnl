@@ -964,6 +964,7 @@ async function renderActiveFiles() {
         row.className = 'code-tl-row';
         row.style.color = 'var(--text-dim)';
         row.textContent = `${runTime(item.run.finished_at || item.run.started_at)} ${item.path}`;
+        stampWhen(row, item.run.finished_at || item.run.started_at);
         refs.activePane.appendChild(row);
       }
     }
@@ -1868,6 +1869,7 @@ function projectRunItem(rootId, run) {
   const when = document.createElement('span');
   when.className = 'code-project-run-when';
   when.textContent = relTime(run.started_at);
+  stampWhen(when, run.started_at);
   item.append(glyph, text, when);
   item.addEventListener('click', () => openProjectRun(rootId, run.id));
   return item;
@@ -2099,7 +2101,12 @@ async function refreshWorktreeStrip(resetDismissed = false) {
   try {
     const rows = await fetchJson(rootApi(rootId, '/worktrees'));
     if (state.rootId !== rootId) return;
-    const active = state.running && state.lastRun?.isolated ? state.lastRun.runId : '';
+    // "Stale" means no longer actionable from this session. The last run's
+    // worktree stays actionable (THIS RUN → TRANSFER/DISCARD) until it is
+    // dealt with — listing it here invited DISCARD ALL to delete the very
+    // work under review.
+    const active = state.lastRun?.isolated && !state.lastRun.worktreeDiscarded
+      ? state.lastRun.runId : '';
     state.staleWorktrees = (Array.isArray(rows) ? rows : [])
       .filter((row) => row.run_id !== active);
     const count = state.staleWorktrees.length;
@@ -3613,6 +3620,13 @@ function setDiffSource(source) {
   if (refs.rejectAll) {
     refs.rejectAll.textContent = state.diffSource === 'worktree' ? 'DISCARD WORKTREE' : 'REJECT ALL';
   }
+  // Worktree verdicts are transfers (copy into the real tree + commit),
+  // not in-place applies — both sides of the bar say what they do.
+  if (refs.applyAll) {
+    refs.applyAll.textContent = state.diffSource === 'worktree' ? 'TRANSFER ALL' : 'APPLY ALL';
+    refs.applyAll.title = state.diffSource === 'worktree'
+      ? 'Copy every worktree change into your tree and commit' : '';
+  }
   updateViewButtons();
 }
 
@@ -3634,6 +3648,14 @@ function runTime(value) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '--:--';
   return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+}
+
+// Compact times (14:32, 5m ago, 6h) answer "roughly when" — the hover
+// answers "exactly when" without spending any row width.
+function stampWhen(el, value) {
+  const date = new Date(value);
+  if (!Number.isNaN(date.getTime())) el.title = date.toLocaleString();
+  return el;
 }
 
 function runPreview(instruction) {
@@ -3905,6 +3927,7 @@ function runRow(run) {
   const when = document.createElement('span');
   when.className = 'code-tl-when';
   when.textContent = runTime(run.started_at) + (run.status === 'error' ? ' ✕' : '');
+  stampWhen(when, run.started_at);
   summary.append(chev, preview, when);
   if (meta.run_mode === 'plan') {
     const badge = document.createElement('span');
@@ -4040,6 +4063,22 @@ function runRow(run) {
     showDiff.textContent = 'FULL DIFF';
     showDiff.addEventListener('click', () => showRunDiff(run));
     actions.appendChild(showDiff);
+  }
+  if (run.instruction) {
+    const fork = document.createElement('button');
+    fork.type = 'button';
+    fork.className = 'hud-mini-button';
+    fork.textContent = 'FORK';
+    fork.title = 'Refill this instruction and arm an isolated worktree run';
+    fork.addEventListener('click', () => {
+      if (state.running) { flashStatus('AGENT BUSY — wait for the current run', true); return; }
+      if (!refs.instruction) return;
+      refs.instruction.value = run.instruction;
+      setIsolated(true);
+      refs.instruction.focus();
+      flashStatus('FORK ARMED — isolated run ready · RUN AGENT launches it');
+    });
+    actions.appendChild(fork);
   }
   const remove = document.createElement('button');
   remove.type = 'button';
@@ -4805,6 +4844,7 @@ function conductorChapter(title, chapterRuns, opts = {}) {
   const when = document.createElement('span');
   when.className = 'code-tl-when';
   when.textContent = opts.live ? 'live' : (chapterRuns[0] ? relTime(chapterRuns[0].started_at) : '—');
+  if (!opts.live && chapterRuns[0]) stampWhen(when, chapterRuns[0].started_at);
   if (opts.live) when.classList.add('is-fresh');
   const withStats = chapterRuns.filter((r) => r.meta?.diffstat);
   const extras = !chapterRuns.length ? (opts.queueExtras || []) : [];
@@ -5400,6 +5440,7 @@ function agentCard(run) {
   const times = document.createElement('span');
   times.className = 'code-am-times';
   times.textContent = `${run.finished_at ? runTime(run.finished_at) : '—'} · ran ${fmtDuration(finished - started)}`;
+  if (run.finished_at) stampWhen(times, run.finished_at);
   const more = document.createElement('span');
   more.className = 'code-sb-lk';
   more.textContent = 'replay ›';
@@ -5468,6 +5509,7 @@ function thisRunHeader(run, files) {
   const when = document.createElement('span');
   when.className = 'code-tl-when';
   when.textContent = run.started_at ? runTime(run.started_at) : '';
+  if (run.started_at) stampWhen(when, run.started_at);
   head.append(glyph, title, when);
   if (meta.run_mode === 'plan') {
     const badge = document.createElement('span');
@@ -5560,7 +5602,8 @@ function diffCard(file, { readOnly = false } = {}) {
     const apply = document.createElement('button');
     apply.type = 'button';
     apply.className = 'hud-mini-button';
-    apply.textContent = 'APPLY';
+    apply.textContent = state.diffSource === 'worktree' ? 'TRANSFER' : 'APPLY';
+    if (state.diffSource === 'worktree') apply.title = 'Copy this file into your tree and commit';
     apply.addEventListener('click', () => {
       if (state.diffSource === 'worktree') transferWorktreePaths([file.path]);
       else applyPaths([file.path]);
@@ -5976,6 +6019,7 @@ function laneFileRow(file, laneRun = null) {
     const span = document.createElement('span');
     span.className = `code-ln-age ${age.cls}`;
     span.textContent = age.text;
+    stampWhen(span, file.mtime * 1000);
     row.appendChild(span);
     if (age.cls === 'is-stale') row.classList.add('is-stale-row');
   }
@@ -6106,6 +6150,26 @@ function laneCard(run, files, allRuns = []) {
     scanChanges({ quiet: true });
   });
   actions.appendChild(stageAll);
+  if (run?.instruction) {
+    // Termic's duplicate-worktree idea, with the operator on the trigger:
+    // refill this lane's instruction and arm ISOLATED — a second attempt
+    // that cannot touch the tree until it earns a TRANSFER.
+    const fork = document.createElement('span');
+    fork.className = 'code-sb-lk';
+    fork.textContent = '⑂ fork isolated';
+    fork.title = 'Refill this instruction and arm an isolated worktree run';
+    fork.setAttribute('role', 'button');
+    fork.tabIndex = 0;
+    fork.addEventListener('click', () => {
+      if (state.running) { flashStatus('AGENT BUSY — wait for the current run', true); return; }
+      if (!refs.instruction) return;
+      refs.instruction.value = run.instruction;
+      setIsolated(true);
+      refs.instruction.focus();
+      flashStatus('FORK ARMED — isolated run ready · RUN AGENT launches it');
+    });
+    actions.appendChild(fork);
+  }
   if (run) {
     const replay = document.createElement('span');
     replay.className = 'code-sb-lk';
@@ -6336,10 +6400,29 @@ async function renderWorktreeChanges() {
     );
     if (!worktreeWindow()) return [];
     refs.diffCards.replaceChildren();
+    // Orientation line: where these changes live and what the verdicts do.
+    const head = document.createElement('div');
+    head.className = 'code-wt-head';
+    head.textContent = `isolated worktree · run ${run.runId} — TRANSFER copies a file into your tree`;
+    refs.diffCards.appendChild(head);
     const files = payload.files || [];
     state.diffPaths = files.map((file) => file.path);
     for (const file of files) refs.diffCards.appendChild(diffCard(file));
     refs.applyBar.hidden = files.length === 0;
+    if (!files.length) {
+      // A clean worktree still needs its exit — without this the only
+      // path to cleanup was the stale strip after a reload.
+      refs.diffCards.appendChild(runMessage('ISOLATED WORKTREE CLEAN — nothing to transfer'));
+      const done = document.createElement('div');
+      done.className = 'code-wt-done';
+      const discard = document.createElement('button');
+      discard.type = 'button';
+      discard.className = 'hud-mini-button';
+      discard.textContent = 'DISCARD WORKTREE';
+      discard.addEventListener('click', discardWorktree);
+      done.appendChild(discard);
+      refs.diffCards.appendChild(done);
+    }
     setStatus(files.length ? `${files.length} ISOLATED CHANGE${files.length === 1 ? '' : 'S'}` : 'ISOLATED WORKTREE CLEAN');
     return files;
   } catch (error) {
@@ -6381,6 +6464,22 @@ async function transferWorktreePaths(paths) {
     }
     state.diffPaths = state.diffPaths.filter((path) => !applied.includes(path));
     refs.applyBar.hidden = state.diffPaths.length === 0;
+    // The last transfer used to strand the spent worktree: the bar (and its
+    // DISCARD button) hid, and nothing offered the cleanup until a reload
+    // relisted it as stale. Close the loop right here instead.
+    if (!state.diffPaths.length) {
+      refs.diffCards.appendChild(runMessage('ALL CHANGES TRANSFERRED'));
+      const done = document.createElement('div');
+      done.className = 'code-wt-done';
+      const discard = document.createElement('button');
+      discard.type = 'button';
+      discard.className = 'hud-mini-button';
+      discard.textContent = 'DISCARD SPENT WORKTREE';
+      discard.title = 'Everything is in your tree — remove the leftover worktree copy';
+      discard.addEventListener('click', discardWorktree);
+      done.appendChild(discard);
+      refs.diffCards.appendChild(done);
+    }
     refs.commitMsg.value = '';
     recordCommitRev(result.rev);
     flashStatus(`TRANSFERRED ${result.rev || ''}`.trim());

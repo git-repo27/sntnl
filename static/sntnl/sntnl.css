@@ -3886,6 +3886,9 @@ button.code-touched-item:hover { color: var(--accent); background: var(--panel-s
 .code-tl-toolline.is-cap-note { color: var(--text-dim); }
 /* Trail-cap disclosure at the foot of the THIS RUN replay lane. */
 .code-sb-capnote { color: var(--text-dim); font-size: 11.5px; padding: 2px 0 0 2px; }
+/* Isolated-worktree view: orientation line + spent-worktree cleanup. */
+.code-wt-head { color: var(--text-dim); font-size: 11.5px; letter-spacing: 0.05em; margin: 0 2px 8px; }
+.code-wt-done { display: flex; justify-content: center; margin-top: 8px; }
 .code-tl-toolline.is-error { color: var(--danger); }
 
 /* explorer flash (folder click-through) — matches the hover look */
