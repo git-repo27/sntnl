@@ -1542,6 +1542,7 @@ async function runAgent() {
         run_mode: runMode,
         isolated: runIsolated,
         chat_id: state.activeChat?.id || null,
+        review_of: pendingReviewOf,
         model: runModel ? runModel.modelId : null
       }
     });
@@ -3690,11 +3691,14 @@ function toggleStage(path) {
 }
 
 // One-click review agent: a PLAN-mode (read-only) run over the lane's diffs.
-function dispatchLaneReview(title, paths) {
+let pendingReviewOf = null;
+
+function dispatchLaneReview(title, paths, laneRunId) {
   if (!refs.instruction || state.running) {
     if (state.running) flashStatus('AGENT BUSY — review queued behind it', true);
     return;
   }
+  pendingReviewOf = laneRunId || 'manual';
   const list = paths.slice(0, 20).join(', ');
   refs.instruction.value =
     `Review the current working-tree changes for: ${list}. ` +
@@ -3705,6 +3709,7 @@ function dispatchLaneReview(title, paths) {
   setRunMode('plan');
   flashStatus(`⊚ REVIEW DISPATCHED — ${title}`);
   runAgent();
+  pendingReviewOf = null;
 }
 
 function laneFileRow(file) {
@@ -3748,7 +3753,7 @@ function laneFileRow(file) {
   return row;
 }
 
-function laneCard(run, files) {
+function laneCard(run, files, allRuns = []) {
   const meta = run?.meta && typeof run.meta === 'object' ? run.meta : {};
   const status = run?.status || 'manual';
   const card = document.createElement('div');
@@ -3800,6 +3805,28 @@ function laneCard(run, files) {
       metaRow.appendChild(line);
     }
   }
+  // ⊚ verdict chip: the latest review run targeting this lane reports back.
+  const laneKey = run?.id || 'manual';
+  const review = allRuns.find((r) => r.meta?.review_of === laneKey);
+  if (review) {
+    const chip = document.createElement('span');
+    chip.className = `code-ln-verdict${review.status === 'running' ? ' is-running' : ''}`;
+    chip.textContent = review.status === 'running'
+      ? '⊚ reviewing…'
+      : `⊚ ${lastOutputLine(review) || 'review finished'}`;
+    chip.title = 'Open the review run';
+    chip.setAttribute('role', 'button');
+    chip.tabIndex = 0;
+    chip.addEventListener('click', (event) => {
+      event.stopPropagation();
+      state.pendingExpandRun = review.id;
+      state.thisRun = false;
+      updateCheckpointControls();
+      setRunsOpen(true);
+      loadRuns();
+    });
+    metaRow.appendChild(chip);
+  }
   if (metaRow.childElementCount) card.appendChild(metaRow);
 
   const list = document.createElement('div');
@@ -3815,7 +3842,7 @@ function laneCard(run, files) {
   rev.textContent = '⊚ REVIEW';
   rev.title = 'Send a read-only review agent over this lane';
   rev.addEventListener('click', () =>
-    dispatchLaneReview(title.textContent, files.map((f) => f.path)));
+    dispatchLaneReview(title.textContent, files.map((f) => f.path), run?.id));
   actions.appendChild(rev);
   const stageAll = document.createElement('span');
   stageAll.className = 'code-sb-lk';
@@ -3869,6 +3896,24 @@ function renderChangesLanes(files, runs) {
   q.order = [...lanes.flatMap((l) => l.files.map((f) => f.path)), ...manual.map((f) => f.path)];
 
   refs.diffCards.replaceChildren();
+  // Vitals strip (D7): the shop's pulse in one breathing line.
+  const working = runs.filter((r) => r.status === 'running').length;
+  const gated = runs.filter((r) => r.meta?.gate);
+  const gatePass = gated.filter((r) => r.meta.gate.ok).length;
+  const vitals = document.createElement('div');
+  vitals.className = `code-ln-vitals${working ? ' is-live' : ''}`;
+  const vPulse = document.createElement('span');
+  vPulse.className = `code-cd-pulse${working ? ' is-live' : ''}`;
+  const vText = document.createElement('span');
+  const updateVitals = () => {
+    const qc = queueCounts();
+    vText.textContent = `${working} working · ${qc.pending} for you`
+      + (gated.length ? ` · gates ${gatePass}✓${gated.length - gatePass ? ` ${gated.length - gatePass}✕` : ''}` : '');
+  };
+  updateVitals();
+  queueUiUpdaters.push(updateVitals);
+  vitals.append(vPulse, vText);
+  refs.diffCards.appendChild(vitals);
   // Sumline + queue bar (conductor vocabulary).
   const sum = document.createElement('div');
   sum.className = 'code-ln-sumline';
@@ -3909,10 +3954,10 @@ function renderChangesLanes(files, runs) {
   refs.diffCards.appendChild(laneZone);
   for (const lane of lanes) {
     const rest = lane.files.filter((f) => !state.staged.has(f.path));
-    if (rest.length) refs.diffCards.appendChild(laneCard(lane.run, rest));
+    if (rest.length) refs.diffCards.appendChild(laneCard(lane.run, rest, runs));
   }
   const manualRest = manual.filter((f) => !state.staged.has(f.path));
-  if (manualRest.length) refs.diffCards.appendChild(laneCard(null, manualRest));
+  if (manualRest.length) refs.diffCards.appendChild(laneCard(null, manualRest, runs));
   if (!files.length) refs.diffCards.appendChild(runMessage('WORKING TREE CLEAN'));
 
   // Commit bar: staged set takes precedence over apply-all.

@@ -3296,6 +3296,32 @@ button.code-touched-item:hover { color: var(--accent); background: var(--panel-s
   cursor: pointer;
 }
 .code-ln-rev:hover { background: var(--panel-soft); }
+.code-ln-verdict {
+  color: var(--text-lo);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  cursor: pointer;
+}
+.code-ln-verdict:hover { color: var(--accent); }
+.code-ln-verdict.is-running { color: var(--accent); }
+.code-ln-vitals {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 4px 9px;
+  margin-bottom: 6px;
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--good);
+  border-radius: 3px;
+  background: var(--panel-soft);
+  font-size: 11.5px;
+  color: var(--text-lo);
+  letter-spacing: 0.08em;
+}
+.code-ln-vitals.is-live { border-left-color: var(--accent); }
 .code-am-cov { color: var(--text-dim); font-size: 11px; }
 .code-sb-mo.is-inferred::before { border-style: dashed; background: transparent; }
 .code-am-register { margin-top: 10px; }

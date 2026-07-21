@@ -48,7 +48,7 @@ def test_changes_lanes_seams():
     src = _src()
     # Provenance lanes claim files from recent runs; leftovers = manual lane.
     assert "function renderChangesLanes(files, runs)" in src
-    assert "laneCard(null, manualRest)" in src
+    assert "laneCard(null, manualRest, runs)" in src
     # Staged set commits before apply-all.
     assert "state.staged.size" in src and "applyPaths(staged)" in src
     # One-click review agent = PLAN-mode run, read-only by instruction.
@@ -58,6 +58,10 @@ def test_changes_lanes_seams():
     assert chr(34) + "mtime" + chr(34) + ": mtime," in services
     # Desk verdict keys only when the center walk is open and not typing.
     assert "if (!reviewOpen || typing" in src
+    # Review dispatch stamps review_of; verdict chips find it; vitals breathe.
+    assert "review_of: pendingReviewOf," in src
+    assert "r.meta?.review_of === laneKey" in src
+    assert "code-ln-vitals" in src
 
 
 def test_conductor_fetches_working_tree_diff_with_runs():
