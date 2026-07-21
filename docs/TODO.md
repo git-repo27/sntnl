@@ -140,7 +140,14 @@ Last updated: 2026-07-20 — CONDUCTOR P1-P3 COMPLETE + view-iteration round
       (whole desk in W1b mono voice) · D6 SHIFT REPORT (dealer: living
       prose paragraph, bold nouns open things, keys as punctuation) ·
       D7 HEARTBEAT (dealer: breathing vitals strip + one interleaved
-      agent stream + project chips).
+      agent stream + project chips). FUSION ROUND (desk × conductor)
+      on changes-desk-conductor.html: C1 CONDUCTOR DESK (trust header
+      breathes, NEEDS YOU feeds NOW, live chapter ticks, chapters =
+      mono ledger; autopilot drains NOW) · C2 CHAPTER ZERO (the desk is
+      the always-open first chapter; conductor unchanged below) · C3
+      TWO INSTRUMENTS (rail = conductor story untouched; center pane =
+      the desk/judgment; needs-you + file clicks feed one center
+      queue).
 - Superseded first-round sheet AWAITING PICK note:
       (`screenshot-refs/changes-tab-iterations.html` + preview):
       1 = QUEUE TREE (pre-approved: folder groups + tallies, queue bar,
