@@ -1359,11 +1359,14 @@ async function renderCauseMap() {
       });
       svg.appendChild(knot);
       if (guide) {
+        const firstNote = mine.map((path) => run.meta?.guide_notes?.files?.[path]).find(Boolean);
         const sentence = running
           ? '↳ this wish is being woven right now.'
           : failedGate
             ? '↳ the gate failed after this run — its changes need review.'
-            : `↳ ${mine.length ? `these words became ${mine.length} change${mine.length === 1 ? '' : 's'}.` : 'no pending changes remain from this run.'}`;
+            : firstNote
+              ? `↳ ${firstNote.slice(0, 70)}${firstNote.length > 70 ? '…' : ''}`
+              : `↳ ${mine.length ? `these words became ${mine.length} change${mine.length === 1 ? '' : 's'}.` : 'no pending changes remain from this run.'}`;
         svg.appendChild(svgEl('text', { x: 38, y: y + 74, class: 'code-cm-guide' }, sentence));
       } else {
         svg.appendChild(svgEl('text', { x: 286, y: y + 18, class: 'code-cm-info' }, 'ⓘ'));
@@ -1590,12 +1593,27 @@ function dockCauseLeaf(path, run) {
   renderDiffInto(pre, entry?.diff || '(no pending diff — file already settled)', path);
   refs.causemapDock.appendChild(pre);
   if (guideOn()) {
+    const cached = run?.meta?.guide_notes?.files?.[path];
     const note = document.createElement('div');
     note.className = 'code-cm-guide-note';
-    note.textContent = run
-      ? '↳ APPLY commits exactly this file; REJECT restores it. The thread above is why it exists.'
-      : '↳ a hand edit or another session left this. Investigate before applying.';
+    note.textContent = cached
+      ? `↳ ${cached}`
+      : run
+        ? '↳ APPLY commits exactly this file; REJECT restores it. The thread above is why it exists.'
+        : '↳ a hand edit or another session left this. Investigate before applying.';
     refs.causemapDock.appendChild(note);
+    if (cached === undefined && run?.id) {
+      // Generate on demand and refresh the note in place.
+      fetchJson(`/api/sntnl/workspace/runs/${encodeURIComponent(run.id)}/explain`, { method: 'POST' })
+        .then((res) => {
+          const fresh = res?.guide_notes?.files?.[path];
+          if (fresh && state.causeDockPath === path) note.textContent = `↳ ${fresh}`;
+          if (fresh && run.meta) {
+            run.meta.guide_notes = res.guide_notes;
+          }
+        })
+        .catch(() => { /* courtesy */ });
+    }
   }
 }
 
@@ -3362,6 +3380,12 @@ async function runAgent() {
       await openFile(state.openPath, active);
     }
     await refreshWorktreeStrip();
+    // Guide v2: with the guide on, ask the LOCAL model for one plain-words
+    // sentence per changed file (cached in run meta; best-effort).
+    if (guideOn() && runStatus === 'done' && !runIsolated) {
+      fetchJson(`/api/sntnl/workspace/runs/${encodeURIComponent(runId)}/explain`, { method: 'POST' })
+        .catch(() => { /* notes are a courtesy */ });
+    }
     // Unlock LAST: launching run B (or switching roots) while run A is
     // still summarizing let A finalize against B's state.
     state.running = false;
@@ -5666,7 +5690,7 @@ function dispatchLaneReview(title, paths, laneRunId) {
   setIsolated(wasIsolated);
 }
 
-function laneFileRow(file) {
+function laneFileRow(file, laneRun = null) {
   const row = document.createElement('div');
   row.className = 'code-tl-row';
   row.setAttribute('role', 'button');
@@ -5676,7 +5700,8 @@ function laneFileRow(file) {
   const name = document.createElement('span');
   name.className = 'code-tl-rowname';
   name.textContent = file.path;
-  name.title = file.path;
+  const guideNote = laneRun?.meta?.guide_notes?.files?.[file.path];
+  name.title = guideNote ? `${file.path} — ${guideNote}` : file.path;
   row.appendChild(name);
   const age = fmtAge(file.mtime);
   if (age) {
@@ -5790,7 +5815,7 @@ function laneCard(run, files, allRuns = []) {
 
   const list = document.createElement('div');
   list.className = 'code-am-tail';
-  for (const file of files) list.appendChild(laneFileRow(file));
+  for (const file of files) list.appendChild(laneFileRow(file, run));
   card.appendChild(list);
 
   const actions = document.createElement('div');

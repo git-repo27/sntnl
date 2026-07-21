@@ -4,7 +4,30 @@ Last updated: 2026-07-21 (late) — service RESTARTED onto 73014a9 with
 operator go (per-run token deltas LIVE); IDE-LAYOUT ARC STARTED, chunk 1
 SHIPPED @ 5da59f8 (gate 5242/4/0). hud-shell == main.
 
-## CAUSE-MAP COMPOSITE arc (CURRENT) — plan: docs/superpowers/plans/2026-07-21-ide-layout-arc.md
+## Post-completion enhancements 2026-07-21 (operator-picked 1-6) — ALL SHIPPED
+
+- [x] Arc A "control & confidence" @ 1411e71: ■ STOP beside RUN AGENT
+      (cancels the detached server run, persists aborted, autopilot
+      withheld); attention badge on the CODE toggle (needs-you count +
+      live pulse, 90s poll while the panel is closed); GATE-FIRST
+      autopilot chip (require_gate on the grant — auto-commit only runs
+      whose own gate ran green, shared detectRunGate).
+- [x] Arc B "IDE staples" @ fe8bb31: Ctrl+P fuzzy quick-open (new
+      GET /{root}/files, bounded+disclosed); Ctrl+Shift+F literal project
+      search (new GET /{root}/search, binary-safe, capped+disclosed,
+      opens at line); per-group FILE TABS (click/close/dirty-confirm,
+      draggable into the split zones).
+- [x] Arc C "guide v2": POST /runs/{id}/explain — the LOCAL qwen writes
+      one plain-words sentence per changed file into run meta
+      (write-per-note, resumable, never cloud, untrusted-diff guarded);
+      auto-fires after guided runs, generated on demand in the cause-map
+      dock; notes ride dock ↳ lines, lane-row hovers, and knot guide
+      sentences. Verified live: real note cached + rendered.
+- NOTE: Arc A/B/C include BACKEND routes (stop was existing; new: files,
+      search, explain, autopilot require_gate) — production restart
+      needed to serve them.
+
+## CAUSE-MAP COMPOSITE arc (previous) — plan: docs/superpowers/plans/2026-07-21-ide-layout-arc.md
 
 Operator blessed screenshot-refs/causemap-composite.html → "send it to
 completion". Chunks 1-6 SHIPPED (each gate 5242/4/0, harness-verified):
