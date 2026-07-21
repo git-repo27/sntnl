@@ -4,6 +4,22 @@ Last updated: 2026-07-21 (presentation round @ 3076ad0) — two polish
 batches today (gate 5248/4/0 both); all static JS/CSS/HTML, live on
 reload.
 
+## Worktree round 2026-07-21 (@ 535ff03) — the Termic-worktrees answer
+
+Isolation was already sound at the service layer (12 worktree tests
+green; live TRANSFER verified: plant → view → TRANSFER ALL → commit in
+the real repo). Fixed the presentation/lifecycle gaps: TRANSFER ALL /
+TRANSFER verbs in worktree mode (+tooltips), orientation line ("isolated
+worktree · run N — TRANSFER copies a file into your tree"), spent/clean
+worktrees end with an in-view DISCARD (were stranded until a reload
+relisted them as stale), stale strip excludes the run under review
+(DISCARD ALL could nuke it). NEW: ⑂ fork isolated on lanes + FORK on run
+rows — refill instruction + arm ISOLATED, operator launches (Termic
+duplicate-worktree, no auto-spend). Races stay QUEUED (needs concurrent
+runs — architectural). Plus: full date-time hover on every compact time.
+Note: an isolated qwen "write failure" was the 7B model emitting
+write_file inside python fences — tool path is sound, recorded honestly.
+
 ## Presentation round 2026-07-21 (@ 3076ad0, cyan-audited)
 
 Screenshot pass over every zone in the CYAN theme (operator's actual
